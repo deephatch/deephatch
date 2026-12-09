@@ -61,6 +61,12 @@ curl --disable --fail --silent --show-error \
 
 The CA is for this fixture only. Do not install it system-wide or bypass certificate verification. The committed configuration disables sign-up, invitations, and admin access. Stop the fixture without deleting its data with `docker compose -f dev/vaultwarden/compose.json down`.
 
+## Clipboard cleanup policy
+
+The native core has a tested clipboard expiry policy, but the locked preview does not read, write, or clear the system clipboard. For a write with a verified ownership token, the policy defaults to 20 seconds and also accepts a lock or suspend event from a future native caller. It can request only a conditional clear: the platform must compare the ownership token and clear within one operation or exclusion scope. Identical text, a privacy hint, or a separate read-before-clear check does not establish ownership. An unavailable or unverified backend leaves the clipboard untouched; there is no unconditional fallback.
+
+Run `cargo test --locked --offline --test clipboard_expiry` for the synthetic clock and race tests. No native backend is wired. If an already-copied entry cannot be cleared safely, this policy may leave it on the clipboard; it does not promise erasure. Before enabling auto-clear on a platform, verify its native ownership checks, lock/suspend wiring, and advisory history markers, including GNOME compositor limitations.
+
 ## License
 
 DeepHatch is licensed under the GNU General Public License, version 3 only: [GPL-3.0-only](LICENSE).

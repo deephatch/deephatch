@@ -1,5 +1,6 @@
 //! Native security boundaries for DeepHatch.
 
+pub mod clipboard_expiry;
 pub mod kdf_policy;
 
 use std::sync::Arc;
