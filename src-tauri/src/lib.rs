@@ -49,30 +49,33 @@ pub fn run() -> tauri::Result<()> {
                 })
                 .on_new_window(|_, _| NewWindowResponse::Deny);
             #[cfg(feature = "shell-smoke")]
-            let builder = builder.focused(false).on_page_load(|window, payload| {
-                use tauri::webview::PageLoadEvent;
-                if matches!(payload.event(), PageLoadEvent::Finished)
-                    && allows_shell_document(payload.url())
-                {
-                    let result = window.eval(concat!(
-                        r#"(async () => {
-  const preview = document.getElementById('locked-preview');
-  if (preview?.dataset.shell !== 'locked' || document.querySelector('h1')?.textContent !== 'Vault locked' || document.querySelector('form, input')) return;
-  const ipc = window.__TAURI_INTERNALS__;
-  if (typeof ipc?.invoke !== 'function') return;
-  for (const command of ['deephatch_unlock', 'plugin:window|close']) {
-    try { await ipc.invoke(command); return; } catch (_) { /* Expected. */ }
-  }
-  window.location.assign('"#,
-                        "https://deephatch-shell-test.invalid/denied",
-                        r#"');
-})();"#,
-                    ));
-                    if result.is_err() {
-                        eprintln!("DeepHatch smoke: could not evaluate the WebView probe");
+            let builder = builder
+                .focused(false)
+                .on_document_title_changed(|_, title| {
+                    // Only fixed test markers are relayed, never arbitrary page text.
+                    if matches!(
+                        title.as_str(),
+                        "DeepHatch smoke: UI readiness timed out"
+                            | "DeepHatch smoke: locked UI assertions failed"
+                            | "DeepHatch smoke: IPC probe unavailable"
+                            | "DeepHatch smoke: IPC probe could not run"
+                            | "DeepHatch smoke: IPC unexpectedly succeeded"
+                            | "DeepHatch smoke: requesting navigation denial"
+                    ) {
+                        println!("{title}");
                     }
-                }
-            });
+                })
+                .on_page_load(|window, payload| {
+                    use tauri::webview::PageLoadEvent;
+                    if matches!(payload.event(), PageLoadEvent::Finished)
+                        && allows_shell_document(payload.url())
+                    {
+                        let probe = include_str!("shell_smoke.js");
+                        if window.eval(format!("({probe})(\"{SMOKE_TARGET}\");")).is_err() {
+                            eprintln!("DeepHatch smoke: could not evaluate the WebView probe");
+                        }
+                    }
+                });
             builder.build()?;
             Ok(())
         })
