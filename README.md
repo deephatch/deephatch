@@ -23,6 +23,20 @@ The checks verify the architecture, README links, and repository license, then e
 
 Every change needs test evidence, including documentation and configuration changes. Record it in a GitHub issue and reference that issue in every commit (`Refs #<number>`).
 
+## Local Vaultwarden fixture
+
+For development only. Use Docker Compose v2 or later and OpenSSL on macOS or Linux. The [fixture definition](dev/vaultwarden/compose.json) pins Vaultwarden and publishes HTTPS only at `127.0.0.1:18280`. It uses dedicated Docker volumes and a separate bridge network. Do not put real vault data in it.
+
+```sh
+sh dev/vaultwarden/stage-tls.sh
+docker compose -f dev/vaultwarden/compose.json up -d --wait
+curl --disable --fail --silent --show-error \
+  --cacert "$HOME/.local/state/deephatch/vaultwarden/tls/ca.crt" \
+  https://127.0.0.1:18280/api/config
+```
+
+The CA is for this fixture only. Do not install it system-wide or bypass certificate verification. The committed configuration disables sign-up, invitations, and admin access. Stop the fixture without deleting its data with `docker compose -f dev/vaultwarden/compose.json down`.
+
 ## License
 
 DeepHatch is licensed under the GNU General Public License, version 3 only: [GPL-3.0-only](LICENSE).
