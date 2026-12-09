@@ -10,10 +10,15 @@ The [desktop architecture](docs/deephatch_cross_platform_desktop_client_architec
 
 ## Verify this checkout
 
-From the repository root with Git and Python 3.9 or newer (`python3` if your system does not provide `python`):
+From the repository root with Git, Python 3.9 or newer (`python3` if your system does not provide `python`), and Rust 1.89.0 or newer with `rustfmt` and Clippy:
 
 ```sh
 python -B -m unittest discover -s tests -p 'test_*.py' -v
+cargo fmt --all -- --check
+cargo clippy --locked --offline --all-targets -- -D warnings
+cargo test --locked --offline
 ```
 
-The tests verify that the architecture matches the supplied file and that repository-relative README links work. Record each change and its test evidence in a GitHub issue, and reference that issue in every commit.
+The checks verify the architecture and README links, then exercise a dependency-free Rust session gate with synthetic values. The gate starts locked, rejects stale unlock attempts and outstanding permits after lock, and drops its owned session. It does not authenticate anyone, wire OS lock events, cancel already-detached work, or guarantee secret memory erasure.
+
+Every change needs test evidence, including documentation and configuration changes. Record it in a GitHub issue and reference the issue in every commit (`Refs #<number>`).
