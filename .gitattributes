@@ -1,0 +1,2 @@
+# Keep the owner-supplied architecture identical on all checkouts.
+/docs/deephatch_cross_platform_desktop_client_architecture.md -text

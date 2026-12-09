@@ -1,0 +1,50 @@
+"""Repository contract for the architecture source and README entry point."""
+
+import hashlib
+from pathlib import Path
+import re
+import subprocess
+import unittest
+from urllib.parse import unquote, urlsplit
+
+
+ROOT = Path(__file__).resolve().parents[1]
+ARCHITECTURE = "docs/deephatch_cross_platform_desktop_client_architecture.md"
+# Update only when a replacement source-of-truth document is approved.
+ARCHITECTURE_SHA256 = "236ba287add3d794a7675a280562cc4fff6f6a18fd9b2d691d50fe3983cf26d0"
+
+
+class DocumentationTests(unittest.TestCase):
+    def test_architecture_matches_supplied_bytes(self):
+        self.assertTrue((ROOT / ARCHITECTURE).is_file(), "architecture file is missing")
+        self.assertEqual(
+            hashlib.sha256((ROOT / ARCHITECTURE).read_bytes()).hexdigest(),
+            ARCHITECTURE_SHA256,
+        )
+
+    def test_git_does_not_convert_architecture_line_endings(self):
+        attr = subprocess.run(
+            ["git", "check-attr", "text", "--", ARCHITECTURE],
+            cwd=ROOT,
+            check=True,
+            text=True,
+            capture_output=True,
+        ).stdout.strip()
+        self.assertEqual(attr, f"{ARCHITECTURE}: text: unset")
+
+    def test_readme_links_to_architecture_and_local_links_resolve(self):
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        relative_links = []
+        for target in re.findall(r"\[[^\]\n]+\]\(([^\s)]+)\)", readme):
+            url = urlsplit(target)
+            if not url.scheme and not url.netloc and url.path:
+                with self.subTest(target=target):
+                    path = (ROOT / unquote(url.path)).resolve()
+                    self.assertTrue(path.is_relative_to(ROOT), "link escapes the repo")
+                    self.assertTrue(path.exists(), "link target does not exist")
+                relative_links.append(url.path)
+        self.assertIn(ARCHITECTURE, relative_links)
+
+
+if __name__ == "__main__":
+    unittest.main()
