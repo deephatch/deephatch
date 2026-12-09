@@ -6,7 +6,7 @@ DeepHatch is a planned keyboard-first desktop password manager for Windows, macO
 
 Development only. There is no installable release, sign-in, or vault support yet. The native preview opens a locked window with no credential input. Do not use real credentials, vault data, or `.1pux` exports with this checkout. SSH agent, OS passkey-provider integration, and local `dhc` IPC are not enabled.
 
-The [desktop architecture](docs/deephatch_cross_platform_desktop_client_architecture.md) is the source of truth. Its hardening and release criteria are not yet met.
+The [desktop architecture](docs/deephatch_cross_platform_desktop_client_architecture.md) is the source of truth. Its hardening and release criteria are not yet met. The [prelogin KDF policy](docs/kdf-policy.md) documents the native validation guard and its limits; it is not a sign-in implementation.
 
 ## Verify this checkout
 

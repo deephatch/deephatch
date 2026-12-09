@@ -1,5 +1,7 @@
 //! Native security boundaries for DeepHatch.
 
+pub mod kdf_policy;
+
 use std::sync::Arc;
 
 /// One-shot native proof that an authentication attempt was started here.
