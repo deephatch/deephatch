@@ -1,2 +1,5 @@
 # Keep the owner-supplied architecture identical on all checkouts.
 /docs/deephatch_cross_platform_desktop_client_architecture.md -text
+
+# Keep the verbatim GNU license byte-identical on CRLF checkouts.
+/LICENSE text eol=lf

@@ -19,6 +19,10 @@ cargo clippy --locked --offline --all-targets -- -D warnings
 cargo test --locked --offline
 ```
 
-The checks verify the architecture and README links, then exercise a dependency-free Rust session gate with synthetic values. The gate starts locked, rejects stale unlock attempts and outstanding permits after lock, and drops its owned session. It does not authenticate anyone, wire OS lock events, cancel already-detached work, or guarantee secret memory erasure.
+The checks verify the architecture, README links, and repository license, then exercise a dependency-free Rust session gate with synthetic values. The gate starts locked, rejects stale unlock attempts and outstanding permits after lock, and drops its owned session. It does not authenticate anyone, wire OS lock events, cancel already-detached work, or guarantee secret memory erasure.
 
-Every change needs test evidence, including documentation and configuration changes. Record it in a GitHub issue and reference the issue in every commit (`Refs #<number>`).
+Every change needs test evidence, including documentation and configuration changes. Record it in a GitHub issue and reference that issue in every commit (`Refs #<number>`).
+
+## License
+
+DeepHatch is licensed under the GNU General Public License, version 3 only: [GPL-3.0-only](LICENSE).
