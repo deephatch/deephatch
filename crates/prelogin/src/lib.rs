@@ -5,7 +5,10 @@
 use deephatch_core::kdf_policy::{
     AdvertisedKdf, KdfRejection, ValidatedKdf, validate_prelogin_kdf,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
+
+#[cfg(feature = "vaultwarden-loopback-fixture")]
+pub mod vaultwarden_loopback_fixture;
 
 pub const MAX_PRELOGIN_BYTES: usize = 8192;
 pub const MAX_SALT_BYTES: usize = 1024;
@@ -19,12 +22,22 @@ pub enum PreloginError {
     InvalidSalt,
     ConflictingAliases,
     RejectedKdf(KdfRejection),
+    #[cfg(feature = "vaultwarden-loopback-fixture")]
+    FixtureScopeMismatch,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SaltSource {
+    Server,
+    #[cfg(feature = "vaultwarden-loopback-fixture")]
+    VaultwardenLoopbackAccount,
 }
 
 /// The exact salt and validated parameters, owned by the native caller.
 /// Deliberately not `Debug` or serializable: the salt can contain an identifier.
 pub struct PasswordPrelogin {
     salt: String,
+    salt_source: SaltSource,
     kdf: ValidatedKdf,
 }
 
@@ -33,15 +46,35 @@ impl PasswordPrelogin {
         &self.salt
     }
 
+    pub const fn salt_source(&self) -> SaltSource {
+        self.salt_source
+    }
+
     pub const fn kdf(&self) -> ValidatedKdf {
         self.kdf
     }
 }
 
+#[derive(Default)]
+enum WireSalt {
+    #[default]
+    Missing,
+    Null,
+    Explicit(String),
+}
+
+fn deserialize_salt<'de, D: Deserializer<'de>>(d: D) -> Result<WireSalt, D::Error> {
+    Ok(match Option::<String>::deserialize(d)? {
+        Some(salt) => WireSalt::Explicit(salt),
+        None => WireSalt::Null,
+    })
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct WirePrelogin {
-    salt: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_salt")]
+    salt: WireSalt,
     kdf_settings: WireKdf,
     kdf: Option<i64>,
     kdf_iterations: Option<u32>,
@@ -61,12 +94,22 @@ struct WireKdf {
 /// Decode exactly one bounded response. Transport must independently cap its
 /// read before buffering bytes; only the modern structured response is authoritative.
 pub fn decode_password_prelogin(bytes: &[u8]) -> Result<PasswordPrelogin, PreloginError> {
+    decode_with_salt(bytes, |salt| match salt {
+        WireSalt::Explicit(salt) => Ok((salt, SaltSource::Server)),
+        WireSalt::Missing | WireSalt::Null => Err(PreloginError::MissingSalt),
+    })
+}
+
+fn decode_with_salt(
+    bytes: &[u8],
+    select_salt: impl FnOnce(WireSalt) -> Result<(String, SaltSource), PreloginError>,
+) -> Result<PasswordPrelogin, PreloginError> {
     if bytes.len() > MAX_PRELOGIN_BYTES {
         return Err(PreloginError::ResponseTooLarge);
     }
     let wire: WirePrelogin =
         serde_json::from_slice(bytes).map_err(|_| PreloginError::InvalidResponse)?;
-    let salt = wire.salt.ok_or(PreloginError::MissingSalt)?;
+    let (salt, salt_source) = select_salt(wire.salt)?;
     if salt.len() > MAX_SALT_BYTES || salt.trim().is_empty() {
         return Err(PreloginError::InvalidSalt);
     }
@@ -95,5 +138,9 @@ pub fn decode_password_prelogin(bytes: &[u8]) -> Result<PasswordPrelogin, Prelog
     if supplied != (None, None, None, None) && supplied != expected {
         return Err(PreloginError::ConflictingAliases);
     }
-    Ok(PasswordPrelogin { salt, kdf })
+    Ok(PasswordPrelogin {
+        salt,
+        salt_source,
+        kdf,
+    })
 }

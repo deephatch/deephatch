@@ -6,6 +6,9 @@ rust-version = "1.89.0"
 license = "GPL-3.0-only"
 publish = false
 
+[features]
+vaultwarden-loopback-fixture = []
+
 [dependencies]
 deephatch-core = { path = "../.." }
 serde = { version = "=1.0.230", features = ["derive"] }
