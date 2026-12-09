@@ -1,0 +1,80 @@
+//! Native host for the locked DeepHatch preview.
+
+use deephatch_core::SessionGate;
+use tauri::{Manager, Url, WebviewWindowBuilder, webview::NewWindowResponse};
+
+#[cfg(feature = "shell-smoke")]
+const SMOKE_TARGET: &str = "https://deephatch-shell-test.invalid/denied";
+
+/// Only the platform's packaged application entry document may navigate.
+pub fn allows_shell_document(url: &Url) -> bool {
+    let (scheme, host) = if cfg!(windows) {
+        ("http", "tauri.localhost")
+    } else {
+        ("tauri", "localhost")
+    };
+    url.scheme() == scheme
+        && url.host_str() == Some(host)
+        && url.port().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.query().is_none()
+        && url.fragment().is_none()
+        && matches!(url.path(), "/" | "/index.html")
+}
+
+/// Creates the UI-only shell. No app commands, plugins, or vault operations are exposed.
+pub fn run() -> tauri::Result<()> {
+    tauri::Builder::default()
+        .manage(SessionGate::<()>::new())
+        .setup(|app| {
+            if app.state::<SessionGate<()>>().permit().is_some() {
+                return Err("desktop preview must start locked".into());
+            }
+            let config = app
+                .config()
+                .app
+                .windows
+                .iter()
+                .find(|window| window.label == "main" && !window.create)
+                .ok_or("missing guarded main window configuration")?;
+            let builder = WebviewWindowBuilder::from_config(app, config)?
+                .on_navigation(|url| {
+                    let allowed = allows_shell_document(url);
+                    #[cfg(feature = "shell-smoke")]
+                    if !allowed && url.as_str() == SMOKE_TARGET {
+                        println!("DeepHatch smoke: packaged UI locked, unknown IPC rejected, external navigation denied");
+                    }
+                    allowed
+                })
+                .on_new_window(|_, _| NewWindowResponse::Deny);
+            #[cfg(feature = "shell-smoke")]
+            let builder = builder.focused(false).on_page_load(|window, payload| {
+                use tauri::webview::PageLoadEvent;
+                if matches!(payload.event(), PageLoadEvent::Finished)
+                    && allows_shell_document(payload.url())
+                {
+                    let result = window.eval(concat!(
+                        r#"(async () => {
+  const preview = document.getElementById('locked-preview');
+  if (preview?.dataset.shell !== 'locked' || document.querySelector('h1')?.textContent !== 'Vault locked' || document.querySelector('form, input')) return;
+  const ipc = window.__TAURI_INTERNALS__;
+  if (typeof ipc?.invoke !== 'function') return;
+  for (const command of ['deephatch_unlock', 'plugin:window|close']) {
+    try { await ipc.invoke(command); return; } catch (_) { /* Expected. */ }
+  }
+  window.location.assign('"#,
+                        "https://deephatch-shell-test.invalid/denied",
+                        r#"');
+})();"#,
+                    ));
+                    if result.is_err() {
+                        eprintln!("DeepHatch smoke: could not evaluate the WebView probe");
+                    }
+                }
+            });
+            builder.build()?;
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+}

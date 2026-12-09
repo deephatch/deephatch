@@ -1,0 +1,39 @@
+:root {
+  color-scheme: light dark;
+  font: 100%/1.55 system-ui, sans-serif;
+  color: CanvasText;
+  background: Canvas;
+}
+
+body {
+  box-sizing: border-box;
+  display: grid;
+  min-height: 100vh;
+  margin: 0;
+  padding: 1.5rem;
+  place-items: center;
+}
+
+main {
+  width: min(100%, 27rem);
+  padding: 1.5rem;
+  box-sizing: border-box;
+  border: 1px solid GrayText;
+  border-radius: 0.75rem;
+}
+
+.app-name {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 700;
+}
+
+h1 {
+  margin: 0.5rem 0;
+  font-size: 2rem;
+  line-height: 1.2;
+}
+
+main > p:last-child {
+  margin: 0;
+}

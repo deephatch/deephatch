@@ -1,0 +1,22 @@
+[package]
+name = "deephatch-desktop"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.92"
+license = "GPL-3.0-only"
+publish = false
+
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+shell-smoke = []
+
+[dependencies]
+deephatch-core = { path = ".." }
+tauri = { version = "=2.13.0", default-features = false, features = ["wry"] }
+
+[build-dependencies]
+tauri-build = "=2.8.0"
+
+[lints.rust]
+unsafe_code = "forbid"

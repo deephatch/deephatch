@@ -4,7 +4,7 @@ DeepHatch is a planned keyboard-first desktop password manager for Windows, macO
 
 ## Current status
 
-Development only. There is no installable app, sign-in, or vault support yet. Do not use real credentials, vault data, or `.1pux` exports with this checkout. SSH agent, OS passkey-provider integration, and local `dhc` IPC are not enabled.
+Development only. There is no installable release, sign-in, or vault support yet. The native preview opens a locked window with no credential input. Do not use real credentials, vault data, or `.1pux` exports with this checkout. SSH agent, OS passkey-provider integration, and local `dhc` IPC are not enabled.
 
 The [desktop architecture](docs/deephatch_cross_platform_desktop_client_architecture.md) is the source of truth. Its hardening and release criteria are not yet met.
 
@@ -22,6 +22,25 @@ cargo test --locked --offline
 The checks verify the architecture, README links, and repository license, then exercise a dependency-free Rust session gate with synthetic values. The gate starts locked, rejects stale unlock attempts and outstanding permits after lock, and drops its owned session. It does not authenticate anyone, wire OS lock events, cancel already-detached work, or guarantee secret memory erasure.
 
 Every change needs test evidence, including documentation and configuration changes. Record it in a GitHub issue and reference that issue in every commit (`Refs #<number>`).
+
+## Run the locked desktop preview
+
+From the repository root, with Node.js 22 or newer, Rust 1.100.1, and the [Tauri platform prerequisites](https://v2.tauri.app/start/prerequisites/):
+
+```sh
+npm ci --ignore-scripts --no-fund --no-audit
+npm run build
+cargo run --manifest-path src-tauri/Cargo.toml --locked
+```
+
+The window should show **Vault locked** and **No vault is connected**. There is no sign-in, vault connection, or import in this preview; the local Vaultwarden fixture is not required to launch it. Close the window to quit. The frontend is built and packaged locally; no frontend development server is used.
+
+To exercise the actual macOS WebView checks separately:
+
+```sh
+cargo build --manifest-path src-tauri/Cargo.toml --locked --features shell-smoke
+python3 tests/run_desktop_smoke.py src-tauri/target/debug/deephatch-desktop
+```
 
 ## Local Vaultwarden fixture
 
