@@ -14,12 +14,17 @@ Bitwarden documents a PBKDF2-SHA256 default of 600,000 iterations and an Argon2i
 
 The Argon2id floor is stricter than the cited baseline and preserves the pinned defaults. The combined ceiling rejects combinations that fit the individual bounds but would request excessive work (for example, 256 MiB × five passes). The ceilings are local resource guardrails, not latency promises, and do not substitute for limiting concurrent derivations.
 
-Unknown algorithm IDs, missing required fields, and Argon2id fields on PBKDF2 are rejected. Accepted values are passed through unchanged: no clamping, implicit values, or fallback. The future adapter must reject invalid numeric encodings during decoding, check agreement between authentication and unlock parameters when both are present, and require a `ValidatedKdf` before calling the pinned SDK. Keep that adapter gated until it has verified integration tests.
+Unknown algorithm IDs, missing required fields, and Argon2id fields on PBKDF2 are rejected. Accepted values are passed through unchanged: no clamping, implicit values, or fallback.
 
-From the repository root, run `cargo test --locked --offline --test kdf_policy` for the boundary tests and `cargo test --locked --offline --doc` for the construction guard.
+The isolated `crates/prelogin` decoder requires `kdfSettings` and a nonblank explicit `salt`, caps input at 8,192 bytes and salt at 1,024 UTF-8 bytes, rejects unknown or duplicate fields, and checks the wire integer types before invoking this policy. A valid non-null flat alias set must match the structured settings exactly; null aliases are treated as absent, never as a fallback source. The decoder returns only categorized errors, with no server text or salt in diagnostics. It is not linked to the desktop preview or SDK. The future transport must cap its read before buffering; the SDK adapter must also check agreement between authentication and unlock parameters when both are present.
+
+The local Vaultwarden 1.37.5 fixture returned `salt: null`. The pinned SDK has a compatibility rule for absent salt based on the account email.[4] This decoder reports `MissingSalt` for null or missing salt and does not apply that rule. A future, explicit adapter must prove that compatibility path against the synthetic fixture before using it, without relaxing any KDF check.
+
+From the repository root, run `cargo test --locked --offline --test kdf_policy` for the policy tests, `cargo test --locked --offline --doc` for the construction guard, and `cargo test --manifest-path crates/prelogin/Cargo.toml --locked` for the wire decoder tests.
 
 ## Sources
 
 [1] https://bitwarden.com/help/kdf-algorithms — Bitwarden: Encryption Key Derivation
 [2] https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html — OWASP: Password Storage Cheat Sheet
 [3] https://github.com/bitwarden/sdk-internal/blob/b4467706d9e45c555f8183bc0040cdda5fc5034e/crates/bitwarden-crypto/src/keys/kdf.rs — Pinned Bitwarden SDK KDF defaults
+[4] https://github.com/bitwarden/sdk-internal/blob/b4467706d9e45c555f8183bc0040cdda5fc5034e/crates/bitwarden-auth/src/login/login_via_password/password_prelogin_response.rs — Pinned SDK modern prelogin response conversion

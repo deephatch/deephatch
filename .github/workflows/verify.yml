@@ -39,3 +39,11 @@ jobs:
         run: cargo +1.89.0 clippy --locked --offline --all-targets -- -D warnings
       - name: Test
         run: cargo +1.89.0 test --locked --offline
+      - name: Fetch locked prelogin decoder dependencies
+        run: cargo +1.89.0 fetch --manifest-path crates/prelogin/Cargo.toml --locked
+      - name: Check prelogin decoder formatting
+        run: cargo +1.89.0 fmt --manifest-path crates/prelogin/Cargo.toml -- --check
+      - name: Lint prelogin decoder
+        run: cargo +1.89.0 clippy --manifest-path crates/prelogin/Cargo.toml --locked --offline --all-targets -- -D warnings
+      - name: Test prelogin decoder
+        run: cargo +1.89.0 test --manifest-path crates/prelogin/Cargo.toml --locked --offline
