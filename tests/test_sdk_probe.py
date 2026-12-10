@@ -1,0 +1,214 @@
+"""Repository boundary for the opt-in offline SDK development probe (#4).
+
+The probe package is test-only: its ordinary build graph must have no
+dependencies at all, the pinned SDK may only enter through dev-dependencies,
+and the SDK graph may only be built behind an explicit off-by-default feature
+on a single test target. These checks fail before the probe exists and keep
+the boundary from silently widening later.
+"""
+
+from pathlib import Path
+import re
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+PROBE_DIR = ROOT / "crates" / "sdk-development-probe"
+MANIFEST = PROBE_DIR / "Cargo.toml"
+LOCK = PROBE_DIR / "Cargo.lock"
+SDK_REV = "b4467706d9e45c555f8183bc0040cdda5fc5034e"
+SDK_GIT = "https://github.com/bitwarden/sdk-internal"
+FEATURE = "sdk-development-probe"
+TEST_TARGET = "offline_sdk_probe"
+# Versions from the independently reviewed handoff resolution
+# (consumer/Cargo.lock SHA-256 3f2e3242114ea7de7c15c0a74255c97a9913eb74258a
+# 841af536770061d61d40). A regeneration must not silently move them.
+REVIEWED_VERSIONS = {
+    "serde_json": "1.0.157",
+    "url": "2.5.9",
+    "base64": "0.23.1",
+    "chrono": "0.4.45",
+    "p521": "0.14.0",
+}
+
+
+def section(manifest, name):
+    """Return the body of a `[section]` block, or None when absent."""
+    match = re.search(
+        r"(?ms)^\[%s\]\s*$(.*?)(?=^\[|\Z)" % re.escape(name), manifest
+    )
+    return None if match is None else match.group(1)
+
+
+def dev_dependency_names(manifest):
+    body = section(manifest, "dev-dependencies") or ""
+    return [line.split("=", 1)[0].strip() for line in body.splitlines() if line.strip()]
+
+
+class ProbeManifestBoundary(unittest.TestCase):
+    def setUp(self):
+        self.assertTrue(MANIFEST.is_file(), "probe manifest is missing")
+        self.manifest = MANIFEST.read_text(encoding="utf-8")
+
+    def test_package_is_unpublishable_gpl_and_forbids_unsafe(self):
+        package = section(self.manifest, "package")
+        if package is None:
+            self.fail("probe manifest has no [package] section")
+        self.assertRegex(package, r'(?m)^publish\s*=\s*false\s*$')
+        self.assertRegex(package, r'(?m)^license\s*=\s*"GPL-3\.0-only"\s*$')
+        self.assertRegex(package, r'(?m)^edition\s*=\s*"2024"\s*$')
+        self.assertRegex(package, r'(?m)^rust-version\s*=\s*"1\.89\.0"\s*$')
+        lints = section(self.manifest, "lints.rust")
+        if lints is None:
+            self.fail("probe manifest has no [lints.rust] section")
+        self.assertRegex(lints, r'(?m)^unsafe_code\s*=\s*"forbid"\s*$')
+
+    def test_ordinary_build_graph_has_no_dependencies(self):
+        for banned in ("dependencies", "build-dependencies"):
+            self.assertIsNone(
+                section(self.manifest, banned),
+                "probe declares [%s]; only dev-dependencies are allowed" % banned,
+            )
+        self.assertIsNotNone(
+            section(self.manifest, "dev-dependencies"),
+            "probe manifest has no [dev-dependencies] section",
+        )
+
+    def test_sdk_enters_only_as_dev_dependency_at_the_exact_rev(self):
+        for crate in ("bitwarden-auth", "bitwarden-core", "bitwarden-crypto",
+                      "bitwarden-vault"):
+            pattern = re.compile(
+                r"(?m)^%s\s*=\s*\{[^}]*git\s*=\s*\"%s\"[^}]*"
+                r"rev\s*=\s*\"%s\"[^}]*default-features\s*=\s*false[^}]*\}\s*$"
+                % (re.escape(crate), re.escape(SDK_GIT), SDK_REV)
+            )
+            self.assertIsNotNone(
+                pattern.search(self.manifest),
+                "%s dev-dependency must pin %s at %s with default features off"
+                % (crate, SDK_GIT, SDK_REV),
+            )
+
+    def test_local_and_registry_dev_dependencies_stay_reviewed(self):
+        body = section(self.manifest, "dev-dependencies") or ""
+        self.assertRegex(
+            body,
+            r'(?m)^deephatch-core\s*=\s*\{\s*path\s*=\s*"\.\./\.\."\s*\}\s*$',
+        )
+        self.assertRegex(
+            body,
+            r'(?m)^deephatch-prelogin\s*=\s*\{\s*path\s*=\s*"\.\./prelogin"'
+            r'[^}]*features\s*=\s*\[\s*"vaultwarden-loopback-login-fixture"\s*\]'
+            r"[^}]*\}\s*$",
+        )
+        self.assertRegex(body, r'(?m)^serde_json\s*=\s*"=1\.0\.157"\s*$')
+        self.assertRegex(body, r'(?m)^url\s*=\s*"=2\.5\.9"\s*$')
+        self.assertEqual(
+            sorted(dev_dependency_names(self.manifest)),
+            [
+                "bitwarden-auth",
+                "bitwarden-core",
+                "bitwarden-crypto",
+                "bitwarden-vault",
+                "deephatch-core",
+                "deephatch-prelogin",
+                "serde_json",
+                "url",
+            ],
+            "probe dev-dependency set must not grow without review",
+        )
+
+
+class ProbeOptInGate(unittest.TestCase):
+    def setUp(self):
+        self.assertTrue(MANIFEST.is_file(), "probe manifest is missing")
+        self.manifest = MANIFEST.read_text(encoding="utf-8")
+
+    def test_feature_is_declared_empty_and_off_by_default(self):
+        features = section(self.manifest, "features")
+        self.assertIsNotNone(features, "probe manifest has no [features] section")
+        self.assertRegex(features, r'(?m)^%s\s*=\s*\[\s*\]\s*$' % FEATURE)
+        self.assertIsNone(
+            re.search(r"(?m)^default\s*=", features),
+            "probe must not declare default features",
+        )
+
+    def test_single_test_target_requires_the_opt_in_feature(self):
+        targets = re.findall(
+            r"(?ms)^\[\[test\]\]\s*$(.*?)(?=^\[\[|\Z)", self.manifest
+        )
+        self.assertEqual(
+            len(targets), 1, "probe must declare exactly one [[test]] target"
+        )
+        target = targets[0]
+        self.assertRegex(target, r'(?m)^name\s*=\s*"%s"\s*$' % TEST_TARGET)
+        self.assertRegex(
+            target, r'(?m)^required-features\s*=\s*\[\s*"%s"\s*\]\s*$' % FEATURE
+        )
+
+    def test_probe_is_not_a_workspace_member_or_app_dependency(self):
+        for manifest in (ROOT / "Cargo.toml", ROOT / "src-tauri" / "Cargo.toml"):
+            text = manifest.read_text(encoding="utf-8")
+            self.assertNotIn("sdk-development-probe", text)
+            self.assertNotIn("sdk-internal", text)
+        root_lock = (ROOT / "Cargo.lock").read_text(encoding="utf-8")
+        self.assertNotIn("bitwarden", root_lock)
+        self.assertNotIn("sdk-internal", root_lock)
+        self.assertNotIn("sdk-development-probe", root_lock)
+
+
+class ProbeLockfile(unittest.TestCase):
+    def test_lockfile_pins_the_reviewed_resolution(self):
+        self.assertTrue(
+            LOCK.is_file(),
+            "probe lockfile is missing; commit-ready resolution is required",
+        )
+        lock = LOCK.read_text(encoding="utf-8")
+        sdk_sources = lock.count('source = "git+%s?rev=%s' % (SDK_GIT, SDK_REV))
+        self.assertGreaterEqual(
+            sdk_sources,
+            4,
+            "probe lock must source the four bitwarden crates from the pinned rev",
+        )
+        for crate in ("bitwarden-auth", "bitwarden-core", "bitwarden-crypto",
+                      "bitwarden-vault"):
+            entry = re.search(
+                r"(?ms)^name = \"%s\"$(.*?)(?=^name = |\Z)" % crate, lock
+            )
+            if entry is None:
+                self.fail("lock is missing %s" % crate)
+            self.assertIn(SDK_GIT, entry.group(1))
+        for crate, version in REVIEWED_VERSIONS.items():
+            entry = re.search(
+                r'(?m)^name = "%s"\s*\nversion = "([^"]+)"' % re.escape(crate),
+                lock,
+            )
+            if entry is None:
+                self.fail("lock is missing %s" % crate)
+            self.assertEqual(
+                entry.group(1),
+                version,
+                "%s moved off the reviewed resolution" % crate,
+            )
+
+
+class ProbeDocumentation(unittest.TestCase):
+    def test_readme_documents_exact_commands_and_limits(self):
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        for command in (
+            "cargo tree --manifest-path crates/sdk-development-probe/Cargo.toml"
+            " --locked -e normal,build",
+            "cargo test --manifest-path crates/sdk-development-probe/Cargo.toml"
+            " --locked --offline",
+            "cargo test --manifest-path crates/sdk-development-probe/Cargo.toml"
+            " --locked --features %s" % FEATURE,
+        ):
+            self.assertIn(command, readme, "README is missing exact command")
+        self.assertIn("crates/sdk-development-probe", readme)
+        self.assertIn(SDK_REV, readme)
+        self.assertIn("https://github.com/deephatch/deephatch/issues/4", readme)
+        self.assertIn("synthetic", readme.lower())
+        self.assertIn("RUSTSEC-2026-0543", readme)
+
+
+if __name__ == "__main__":
+    unittest.main()

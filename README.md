@@ -77,7 +77,32 @@ The tests use disposable loopback TLS servers, not the standing Vaultwarden fixt
 
 Run `cargo test --manifest-path crates/prelogin/Cargo.toml --locked --features vaultwarden-loopback-login-fixture --test fixture_login` to exercise the synthetic password-login response validator. No server or credentials are needed. The new feature does not activate through the existing prelogin fixture or the desktop preview.
 
-The validator checks only the [pinned Vaultwarden 1.37.5 response shape](https://github.com/dani-garcia/vaultwarden/blob/6ed6921cc2b0e03b4d74189574d2a5e71c512e97/src/api/identity.rs#L534-L595) for the designated loopback endpoint and account. It requires a previously validated fixture prelogin, independently validates the nested KDF, and compares the raw salt and KDF exactly. It rejects unknown and duplicate fields, conflict with legacy aliases, unsupported password states, and bodies over 16 KiB. It returns only validated KDF, salt, and a bounded encrypted key envelope. Token and account-key fields are not returned; neither parser temporaries nor the caller’s buffer are securely erased. The test envelopes contain dummy bytes. A passing test is not authentication, token or MAC verification, key decryption, or evidence of live sign-in. Future transport must bind the prelogin and token response to the same attempt and enforce its own TLS, HTTP and streaming limits. SDK integration is still gated by [#4](https://github.com/deephatch/deephatch/issues/4).
+The validator checks only the [pinned Vaultwarden 1.37.5 response shape](https://github.com/dani-garcia/vaultwarden/blob/6ed6921cc2b0e03b4d74189574d2a5e71c512e97/src/api/identity.rs#L534-L595) for the designated loopback endpoint and account. It requires a previously validated fixture prelogin, independently validates the nested KDF, and compares the raw salt and KDF exactly. It rejects unknown and duplicate fields, conflict with legacy aliases, unsupported password states, and bodies over 16 KiB. It returns only validated KDF, salt, and a bounded encrypted key envelope. Token and account-key fields are not returned; neither parser temporaries nor the caller’s buffer are securely erased. The validator tests use dummy envelopes. A passing test is not authentication, token or MAC verification, key decryption, or evidence of live sign-in. Future transport must bind the prelogin and token response to the same attempt and enforce its own TLS, HTTP and streaming limits. Full SDK qualification stays open in [#4](https://github.com/deephatch/deephatch/issues/4).
+
+## Offline SDK development probe
+
+Development only under the [#4](https://github.com/deephatch/deephatch/issues/4) SDK exception in [known issues](KNOWN_ISSUES.md). `crates/sdk-development-probe` is a standalone test-only package that exercises the unchanged Bitwarden SDK pinned to upstream `sdk-internal` revision `b4467706d9e45c555f8183bc0040cdda5fc5034e` against the reviewed prelogin decoder. It never signs in to a server, uses only synthetic data, and is not linked by the desktop preview, the prelogin crate, or any default workflow. Its ordinary build graph has no dependencies at all; the SDK, the decoder fixture, and the existing core enter only as dev-dependencies of one test target gated behind the off-by-default `sdk-development-probe` feature.
+
+```sh
+# The ordinary build graph: this must print only the probe package itself.
+cargo tree --manifest-path crates/sdk-development-probe/Cargo.toml --locked -e normal,build
+
+# Without the feature, no test target qualifies and nothing is compiled.
+cargo test --manifest-path crates/sdk-development-probe/Cargo.toml --locked --offline
+
+# Opt in: first run fetches the pinned SDK source and locked dependencies.
+cargo test --manifest-path crates/sdk-development-probe/Cargo.toml --locked --features sdk-development-probe
+
+# After the first fetch, rerun without Cargo fetching dependencies:
+cargo test --manifest-path crates/sdk-development-probe/Cargo.toml --locked --offline \
+  --features sdk-development-probe
+```
+
+Run with Rust 1.100.1, which was verified on macOS ARM64. Cargo's `--offline` mode prevents dependency fetching; it does not sandbox the test process. The macOS test binary was also run separately with networking denied by the host.
+
+The nine tests exercise KDF and raw-salt agreement, SDK unwrap and read-only decryption of one synthetic note, and denial of stale access after lock. They also confirm a wrong password or a bad envelope never unlocks the test session. Preserve the checked-in `Cargo.lock`: Bitwarden pins `p521 =0.14.0`, which has been yanked on crates.io, so a fresh resolution of this graph fails.
+
+Limits: this proves the narrow offline SDK handoff, not production support. No live Vaultwarden or Bitwarden Cloud sign-in, token validation, UI, or secure erasure is exercised. The opt-in test graph still contains the two open findings tracked in [KNOWN_ISSUES.md](KNOWN_ISSUES.md): unmaintained `chrono` 0.4.45 ([RUSTSEC-2026-0543](https://rustsec.org/advisories/RUSTSEC-2026-0543)) and `p521` 0.14.0 ([RUSTSEC-2026-0662](https://rustsec.org/advisories/RUSTSEC-2026-0662)); they are acceptable only inside this gated test target and must not reach the default or desktop graphs. Do not enable the feature in CI default jobs or reference the probe from any production manifest.
 
 ## Clipboard cleanup policy
 
