@@ -120,6 +120,16 @@ The nine tests exercise KDF and raw-salt agreement, SDK unwrap and read-only dec
 
 Limits: this proves the narrow offline SDK handoff, not production support. No live Vaultwarden or Bitwarden Cloud sign-in, token validation, UI, or secure erasure is exercised. The opt-in test graph still contains the two open findings tracked in [KNOWN_ISSUES.md](KNOWN_ISSUES.md): unmaintained `chrono` 0.4.45 ([RUSTSEC-2026-0543](https://rustsec.org/advisories/RUSTSEC-2026-0543)) and `p521` 0.14.0 ([RUSTSEC-2026-0662](https://rustsec.org/advisories/RUSTSEC-2026-0662)); they are acceptable only inside this gated test target and must not reach the default or desktop graphs. Do not enable the feature in CI default jobs or reference the probe from any production manifest.
 
+## Run the live synthetic SDK proof on macOS
+
+The [#16 developer probe](https://github.com/deephatch/deephatch/issues/16) uses only the dedicated loopback fixture described above, already provisioned with the single synthetic round-trip account and one Secure Note. It requires the fixture's private local `roundtrip-password` file and public CA under `$HOME/.local/state/deephatch/vaultwarden`; the command does not take the password, a server URL or an account as arguments. Do not substitute real data or credentials, and do not start or change registrations to make this check pass. Run from the repository root with Rust 1.100.1 (verified on macOS ARM64), after fetching locked dependencies if necessary:
+
+```sh
+DEEPHATCH_RUN_LIVE_SYNTHETIC_FIXTURE=1 cargo test --manifest-path crates/sdk-live-fixture-probe/Cargo.toml --locked --offline --features live-synthetic-fixture-probe --test native_fixture_note -- --ignored --exact live_synthetic_sign_in_read_one_note_then_lock --nocapture
+```
+
+This test makes network requests to the dedicated loopback server; Cargo's `--offline` only prevents dependency fetches. Without both the ignored-test selection and the environment opt-in, the live check cannot contact the fixture. It verifies rejection at the token stage for a known-wrong password, a succeeding read-only sync, SDK decryption of a nonempty synthetic note, and denial of the prior native session permit after local lock. It prints only a fixed result or a categorized failure. The test-only target is not a desktop client, release, or proof of platform lock notifications, remote token revocation, or secure erasure. Preserve its checked-in lock; the yanked `p521` pin and the other SDK findings remain tracked in [#4](https://github.com/deephatch/deephatch/issues/4).
+
 ## Clipboard cleanup policy
 
 The native core has a tested clipboard expiry policy, but the locked preview does not read, write, or clear the system clipboard. For a write with a verified ownership token, the policy defaults to 20 seconds and also accepts a lock or suspend event from a future native caller. It can request only a conditional clear: the platform must compare the ownership token and clear within one operation or exclusion scope. Identical text, a privacy hint, or a separate read-before-clear check does not establish ownership. An unavailable or unverified backend leaves the clipboard untouched; there is no unconditional fallback.

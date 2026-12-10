@@ -210,5 +210,27 @@ class ProbeDocumentation(unittest.TestCase):
         self.assertIn("RUSTSEC-2026-0543", readme)
 
 
+class LiveProbeBoundary(unittest.TestCase):
+    def test_live_probe_is_a_separate_unpublishable_opt_in_test(self):
+        manifest = ROOT / "crates" / "sdk-live-fixture-probe" / "Cargo.toml"
+        self.assertTrue(manifest.is_file())
+        text = manifest.read_text(encoding="utf-8")
+        self.assertRegex(section(text, "package") or "", r"(?m)^publish\s*=\s*false\s*$")
+        self.assertIsNone(section(text, "dependencies"))
+        self.assertIsNone(section(text, "build-dependencies"))
+        self.assertNotRegex(section(text, "features") or "", r"(?m)^default\s*=")
+        self.assertRegex(text, r'(?m)^required-features\s*=\s*\["live-synthetic-fixture-probe"\]$')
+        for path in (ROOT / "Cargo.toml", ROOT / "src-tauri" / "Cargo.toml", MANIFEST, *sorted((ROOT / ".github" / "workflows").glob("*.yml"))):
+            with self.subTest(path=path):
+                self.assertNotIn("sdk-live-fixture-probe", path.read_text(encoding="utf-8"))
+                self.assertNotIn("live-synthetic-fixture-probe", path.read_text(encoding="utf-8"))
+
+    def test_live_entry_point_requires_ignored_test_and_explicit_opt_in(self):
+        file = ROOT / "crates" / "sdk-live-fixture-probe" / "probe.rs"
+        source = file.read_text(encoding="utf-8")
+        self.assertRegex(source, r'(?m)^#\[ignore = "[^"\n]+"\]\nfn live_synthetic_sign_in_read_one_note_then_lock\(')
+        self.assertIn('env::var_os("DEEPHATCH_RUN_LIVE_SYNTHETIC_FIXTURE")', source)
+
+
 if __name__ == "__main__":
     unittest.main()
