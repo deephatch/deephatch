@@ -45,6 +45,18 @@ class DocumentationTests(unittest.TestCase):
                 relative_links.append(url.path)
         self.assertIn(ARCHITECTURE, relative_links)
 
+    def test_readme_links_to_root_known_issues(self):
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn("KNOWN_ISSUES.md", re.findall(r"\[[^\]\n]+\]\(([^\s)]+)\)", readme))
+
+    def test_known_issues_links_to_sdk_qualification_tracker(self):
+        known_issues = ROOT / "KNOWN_ISSUES.md"
+        self.assertTrue(known_issues.is_file(), "root known-issues file is missing")
+        self.assertIn(
+            "https://github.com/deephatch/deephatch/issues/4",
+            re.findall(r"\[[^\]\n]+\]\(([^\s)]+)\)", known_issues.read_text(encoding="utf-8")),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
