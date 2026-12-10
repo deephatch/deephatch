@@ -38,14 +38,13 @@ cargo run --manifest-path src-tauri/Cargo.toml --locked
 
 The window should show **Vault locked** and **No vault is connected**. There is no sign-in, vault connection, or import in this preview; the local Vaultwarden fixture is not required to launch it. Close the window to quit. The frontend is built and packaged locally; no frontend development server is used.
 
-To test the smoke probe logic without launching a window, run `node --test tests/test_shell_smoke.cjs`. To exercise the actual macOS WebView checks:
+To test the smoke probe logic without launching a window, run `node --test tests/test_shell_smoke.cjs`. To exercise the actual WebView in a logged-in desktop session, build the packaged frontend first with `npm run build`, then run:
 
 ```sh
-cargo build --manifest-path src-tauri/Cargo.toml --locked --features shell-smoke
-python3 tests/run_desktop_smoke.py src-tauri/target/debug/deephatch-desktop
+python3 tests/run_desktop_smoke.py
 ```
 
-The smoke probe allows up to five seconds for the packaged frontend to initialize, then requires the native IPC and external navigation denials. The Python runner still requires the native success marker. CI compiles the smoke code and tests the probe logic; it does not launch a WebView.
+The runner requests a locked Cargo build with `shell-smoke` and launches only the executable Cargo reports for that build. It honors custom target directories without guessing the path. Use `--offline` after Cargo's dependencies are cached. The smoke probe allows up to five seconds for frontend initialization and requires native IPC and external navigation denials. Real runtime evidence is macOS only so far. CI compiles the smoke code and tests the probe and runner logic; it does not launch a WebView.
 
 ## Local Vaultwarden fixture
 
