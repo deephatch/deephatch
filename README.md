@@ -130,6 +130,18 @@ DEEPHATCH_RUN_LIVE_SYNTHETIC_FIXTURE=1 cargo test --manifest-path crates/sdk-liv
 
 This test makes network requests to the dedicated loopback server; Cargo's `--offline` only prevents dependency fetches. Without both the ignored-test selection and the environment opt-in, the live check cannot contact the fixture. It verifies rejection at the token stage for a known-wrong password, a succeeding read-only sync, SDK decryption of a nonempty synthetic note, and denial of the prior native session permit after local lock. It prints only a fixed result or a categorized failure. The test-only target is not a desktop client, release, or proof of platform lock notifications, remote token revocation, or secure erasure. Preserve its checked-in lock; the yanked `p521` pin and the other SDK findings remain tracked in [#4](https://github.com/deephatch/deephatch/issues/4).
 
+## Test the offline 1PUX inventory preview
+
+[Issue #7](https://github.com/deephatch/deephatch/issues/7) tracks import preview and eventual crash-safe import. This isolated Rust crate currently inventories in-memory synthetic version 3 archives only. Run its synthetic fixtures from the repository root after fetching the locked dependencies:
+
+```sh
+cargo test --manifest-path crates/import-preview/Cargo.toml --locked --offline
+```
+
+The preview reports only counts of accounts, vaults, source categories and item states, plus item counts flagging password history, section fields, file references and unclassified categories. It does not return titles, credentials, notes, file names or raw parser errors. The file count is a ZIP-entry count; attachments are neither opened, validated, nor matched to items. No file extraction, vault writes, mappings, import resumption, SDK linkage or desktop integration. Do not try it with a real export; a 1PUX archive is unencrypted, and this preview is not a memory-erasure guarantee.
+
+The accepted subset is Stored or Deflate ZIP with exact `export.attributes`, `export.data`, and optional `files/` and direct children. Bounds: 8 MiB input, 128 entries, 256-byte entry names, 8 MiB per declared entry, 24 MiB declared expanded total, 200:1 declared per-entry ratio, 64 KiB attributes and 2 MiB data observed/declared JSON caps, and JSON nesting depth 32. Unsupported shapes or ambiguous archive entries are rejected without returning data.
+
 ## Clipboard cleanup policy
 
 The native core has a tested clipboard expiry policy, but the locked preview does not read, write, or clear the system clipboard. For a write with a verified ownership token, the policy defaults to 20 seconds and also accepts a lock or suspend event from a future native caller. It can request only a conditional clear: the platform must compare the ownership token and clear within one operation or exclusion scope. Identical text, a privacy hint, or a separate read-before-clear check does not establish ownership. An unavailable or unverified backend leaves the clipboard untouched; there is no unconditional fallback.

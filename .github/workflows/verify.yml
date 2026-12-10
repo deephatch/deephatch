@@ -63,3 +63,11 @@ jobs:
           ALL_PROXY: http://127.0.0.1:1
           NO_PROXY: ''
         run: cargo +1.89.0 test --manifest-path crates/fixture-prelogin/Cargo.toml --locked --offline
+      - name: Fetch locked 1PUX inventory dependencies
+        run: cargo +1.89.0 fetch --manifest-path crates/import-preview/Cargo.toml --locked
+      - name: Check 1PUX inventory formatting and lint
+        run: |
+          cargo +1.89.0 fmt --manifest-path crates/import-preview/Cargo.toml -- --check
+          cargo +1.89.0 clippy --manifest-path crates/import-preview/Cargo.toml --locked --offline --all-targets -- -D warnings
+      - name: Test offline synthetic 1PUX inventory
+        run: cargo +1.89.0 test --manifest-path crates/import-preview/Cargo.toml --locked --offline

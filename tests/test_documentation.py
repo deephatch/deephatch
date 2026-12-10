@@ -49,6 +49,18 @@ class DocumentationTests(unittest.TestCase):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         self.assertIn("KNOWN_ISSUES.md", re.findall(r"\[[^\]\n]+\]\(([^\s)]+)\)", readme))
 
+    def test_import_preview_is_isolated_and_has_a_reproducible_command(self):
+        manifest = "crates/import-preview/Cargo.toml"
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn(f"cargo test --manifest-path {manifest} --locked --offline", readme)
+        self.assertIn("https://github.com/deephatch/deephatch/issues/7", readme)
+        self.assertTrue((ROOT / manifest).with_name("Cargo.lock").is_file())
+        for path in ("Cargo.toml", "Cargo.lock", "src-tauri/Cargo.toml", "src-tauri/Cargo.lock", "package.json"):
+            with self.subTest(path=path):
+                self.assertNotIn("import-preview", (ROOT / path).read_text(encoding="utf-8"))
+        workflow = (ROOT / ".github/workflows/verify.yml").read_text(encoding="utf-8")
+        self.assertIn(f"cargo +1.89.0 test --manifest-path {manifest} --locked --offline", workflow)
+
     def test_known_issues_links_to_sdk_qualification_tracker(self):
         known_issues = ROOT / "KNOWN_ISSUES.md"
         self.assertTrue(known_issues.is_file(), "root known-issues file is missing")

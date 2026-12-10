@@ -1,0 +1,413 @@
+//! Test-first behavior suite for the bounded read-only `.1pux` inventory
+//! preview. Every fixture is synthetic and benign; no real exports.
+
+mod fixtures;
+
+use fixtures::*;
+use zip::CompressionMethod;
+
+use deephatch_import_preview::{Preview, PreviewError, preview_1pux};
+
+fn preview(bytes: &[u8]) -> Preview {
+    preview_1pux(bytes).expect("synthetic preview should succeed")
+}
+
+fn with_data(data: &[u8]) -> Vec<u8> {
+    build_1pux(
+        &[("export.attributes", ATTRIBUTES_V3), ("export.data", data)],
+        CompressionMethod::Deflated,
+    )
+}
+
+const ALL_SENTINELS: [&str; 11] = [
+    SENTINEL_ACCOUNT_NAME,
+    SENTINEL_ACCOUNT_EMAIL,
+    SENTINEL_VAULT_NAME,
+    SENTINEL_TITLE,
+    SENTINEL_PASSWORD,
+    SENTINEL_NOTES,
+    SENTINEL_PWH,
+    SENTINEL_SECTION,
+    SENTINEL_FIELD,
+    SENTINEL_DOC_NAME,
+    SENTINEL_FILE_CHILD,
+];
+
+fn assert_no_sentinels(text: &str) {
+    for sentinel in ALL_SENTINELS {
+        assert!(!text.contains(sentinel), "sentinel leaked: {sentinel}");
+    }
+}
+
+fn err(bytes: &[u8]) -> PreviewError {
+    preview_1pux(bytes).expect_err("preview should reject")
+}
+
+fn with_attrs(attrs: &[u8]) -> Vec<u8> {
+    build_1pux(
+        &[("export.attributes", attrs), ("export.data", DATA_FULL)],
+        CompressionMethod::Deflated,
+    )
+}
+
+#[test]
+fn accepted_archive_aggregates_counts() {
+    let preview = preview(&good_1pux());
+    assert_eq!(preview.accounts, 1);
+    assert_eq!(preview.vaults, 1);
+    assert_eq!(preview.active_items, 5);
+    assert_eq!(preview.archived_items, 1);
+    assert_eq!(preview.items.login, 2);
+    assert_eq!(preview.items.credit_card, 1);
+    assert_eq!(preview.items.secure_note, 1);
+    assert_eq!(preview.items.identity, 1);
+    assert_eq!(preview.items.unclassified, 1);
+    assert_eq!(preview.archive_files, 1);
+    assert_eq!(preview.warnings.items_with_password_history, 1);
+    // The same item exposes both a document and a file reference; it counts once.
+    assert_eq!(preview.warnings.items_with_documents_or_attachments, 1);
+    assert_eq!(preview.warnings.items_with_section_fields, 1);
+    assert_eq!(preview.warnings.items_unknown_category, 1);
+}
+
+#[test]
+fn success_debug_suppresses_all_content_sentinels() {
+    let text = format!("{:?}", preview(&good_1pux()));
+    assert_no_sentinels(&text);
+}
+
+#[test]
+fn failure_debug_suppresses_all_content_sentinels() {
+    // Same content, unsupported version: the error path must also stay
+    // aggregate-only in Debug output.
+    let text = format!("{:?}", err(&with_attrs(br#"{"version":2}"#)));
+    assert_no_sentinels(&text);
+}
+
+#[test]
+fn rejects_unexpected_export_version() {
+    assert_eq!(
+        err(&with_attrs(br#"{"version":2}"#)),
+        PreviewError::UnsupportedExportVersion
+    );
+    // A string version is not the declared integer shape.
+    assert_eq!(
+        err(&with_attrs(br#"{"version":"3"}"#)),
+        PreviewError::InvalidExportAttributes
+    );
+    assert_eq!(
+        err(&with_attrs(br#"{"description":"x"}"#)),
+        PreviewError::InvalidExportAttributes
+    );
+}
+
+#[test]
+fn rejects_unexpected_entries() {
+    let extra_root = build_1pux(
+        &[
+            ("export.attributes", ATTRIBUTES_V3),
+            ("export.data", DATA_FULL),
+            ("extra.json", b"{}"),
+        ],
+        CompressionMethod::Deflated,
+    );
+    assert_eq!(err(&extra_root), PreviewError::UnexpectedArchiveEntry);
+
+    // Only direct children of files/ count; deeper paths are rejected.
+    let deep = build_1pux(
+        &[
+            ("export.attributes", ATTRIBUTES_V3),
+            ("export.data", DATA_FULL),
+            ("files/a/b.png", b"x"),
+        ],
+        CompressionMethod::Deflated,
+    );
+    assert_eq!(err(&deep), PreviewError::UnexpectedArchiveEntry);
+}
+
+#[test]
+fn rejects_traversal_and_invalid_names() {
+    let traversal = build_1pux(
+        &[
+            ("export.attributes", ATTRIBUTES_V3),
+            ("export.data", DATA_FULL),
+            ("files/../escape.bin", b"x"),
+        ],
+        CompressionMethod::Deflated,
+    );
+    assert_eq!(err(&traversal), PreviewError::EntryNameInvalid);
+
+    // Raw non-UTF-8 entry name.
+    let mut bad_name = b"files/".to_vec();
+    bad_name.extend_from_slice(&[0xFF, 0xFE]);
+    bad_name.extend_from_slice(b".bin");
+    let crafted = craft_1pux(&[
+        stored("export.attributes", ATTRIBUTES_V3),
+        stored("export.data", DATA_FULL),
+        CraftedEntry {
+            name: &bad_name,
+            flags: 0,
+            method: 0,
+            compressed: 1,
+            declared_uncompressed: 1,
+            body: b"x",
+        },
+    ]);
+    assert_eq!(err(&crafted), PreviewError::EntryNameInvalid);
+}
+
+#[test]
+fn rejects_duplicate_names() {
+    let case_variant = build_1pux(
+        &[
+            ("export.attributes", ATTRIBUTES_V3),
+            ("export.data", DATA_FULL),
+            ("EXPORT.DATA", DATA_FULL),
+        ],
+        CompressionMethod::Deflated,
+    );
+    assert_eq!(err(&case_variant), PreviewError::DuplicateEntryName);
+
+    let exact = craft_1pux(&[
+        stored("export.attributes", ATTRIBUTES_V3),
+        stored("export.data", DATA_FULL),
+        stored("export.data", DATA_FULL),
+    ]);
+    assert_eq!(err(&exact), PreviewError::DuplicateEntryName);
+}
+
+#[test]
+fn rejects_encrypted_and_unsupported_compression() {
+    let encrypted = craft_1pux(&[
+        CraftedEntry {
+            name: b"export.attributes",
+            flags: 1, // bit 0: encrypted
+            method: 0,
+            compressed: ATTRIBUTES_V3.len() as u32,
+            declared_uncompressed: ATTRIBUTES_V3.len() as u32,
+            body: ATTRIBUTES_V3,
+        },
+        stored("export.data", DATA_FULL),
+    ]);
+    assert_eq!(err(&encrypted), PreviewError::EntryEncrypted);
+
+    let bzip2 = craft_1pux(&[
+        CraftedEntry {
+            name: b"export.attributes",
+            flags: 0,
+            method: 12, // bzip2, not enabled
+            compressed: ATTRIBUTES_V3.len() as u32,
+            declared_uncompressed: ATTRIBUTES_V3.len() as u32,
+            body: ATTRIBUTES_V3,
+        },
+        stored("export.data", DATA_FULL),
+    ]);
+    assert_eq!(err(&bzip2), PreviewError::UnsupportedEntryCompression);
+}
+
+#[test]
+fn rejects_declared_oversize_entry() {
+    // Declared 9 MiB uncompressed in both headers: rejected before any read.
+    let big = craft_1pux(&[
+        stored("export.attributes", ATTRIBUTES_V3),
+        CraftedEntry {
+            name: b"export.data",
+            flags: 0,
+            method: 0,
+            compressed: 64,
+            declared_uncompressed: 9 * 1024 * 1024,
+            body: &[0u8; 64],
+        },
+    ]);
+    assert_eq!(err(&big), PreviewError::DeclaredEntryTooLarge);
+}
+
+#[test]
+fn rejects_excessive_compression_ratio() {
+    // Declared 3000:10 exceeds the 200:1 cap.
+    let bomb = craft_1pux(&[
+        CraftedEntry {
+            name: b"export.attributes",
+            flags: 0,
+            method: 8,
+            compressed: 10,
+            declared_uncompressed: 3000,
+            body: &[0u8; 10],
+        },
+        stored("export.data", DATA_FULL),
+    ]);
+    assert_eq!(err(&bomb), PreviewError::CompressionRatioExcessive);
+}
+
+#[test]
+fn rejects_oversize_input() {
+    let over = vec![0u8; 8 * 1024 * 1024 + 1];
+    assert_eq!(err(&over), PreviewError::InputTooLarge);
+}
+
+#[test]
+fn rejects_too_many_entries() {
+    let names: Vec<_> = (0..126).map(|i| format!("files/c{i:03}")).collect();
+    let mut entries: Vec<(&str, &[u8])> = vec![
+        ("export.attributes", ATTRIBUTES_V3),
+        ("export.data", DATA_FULL),
+    ];
+    entries.extend(names.iter().map(|name| (name.as_str(), b"x".as_slice())));
+    assert_eq!(
+        preview(&build_1pux(&entries, CompressionMethod::Stored)).archive_files,
+        126
+    );
+    entries.push(("files/one-extra", b"x"));
+    assert_eq!(
+        err(&build_1pux(&entries, CompressionMethod::Stored)),
+        PreviewError::TooManyEntries
+    );
+}
+
+#[test]
+fn rejects_oversize_json() {
+    // Declared 100 KiB attributes exceeds the 64 KiB bound.
+    let big_attrs = craft_1pux(&[
+        CraftedEntry {
+            name: b"export.attributes",
+            flags: 0,
+            method: 0,
+            compressed: 64,
+            declared_uncompressed: 100 * 1024,
+            body: &[0u8; 64],
+        },
+        stored("export.data", DATA_FULL),
+    ]);
+    assert_eq!(err(&big_attrs), PreviewError::ExportAttributesTooLarge);
+
+    // Declared 3 MiB data exceeds the 2 MiB bound.
+    let big_data = craft_1pux(&[
+        stored("export.attributes", ATTRIBUTES_V3),
+        CraftedEntry {
+            name: b"export.data",
+            flags: 0,
+            method: 0,
+            compressed: 64,
+            declared_uncompressed: 3 * 1024 * 1024,
+            body: &[0u8; 64],
+        },
+    ]);
+    assert_eq!(err(&big_data), PreviewError::ExportDataTooLarge);
+}
+
+#[test]
+fn rejects_deep_json() {
+    // 40 nested arrays exceeds the depth-32 bound, including ignored data.
+    // Embed deep but otherwise uninspected data under a valid inventory root.
+    let mut deep = String::from(r#"{"accounts":[],"ignored":"#);
+    for _ in 0..40 {
+        deep.push('[');
+    }
+    for _ in 0..40 {
+        deep.push(']');
+    }
+    deep.push('}');
+    let bytes = build_1pux(
+        &[
+            ("export.attributes", ATTRIBUTES_V3),
+            ("export.data", deep.as_bytes()),
+        ],
+        CompressionMethod::Deflated,
+    );
+    assert_eq!(err(&bytes), PreviewError::ExportDepthExceeded);
+}
+
+#[test]
+fn rejects_missing_required_entries() {
+    let no_data = build_1pux(
+        &[("export.attributes", ATTRIBUTES_V3)],
+        CompressionMethod::Deflated,
+    );
+    assert_eq!(err(&no_data), PreviewError::MissingExportEntry);
+
+    let no_attrs = build_1pux(&[("export.data", DATA_FULL)], CompressionMethod::Deflated);
+    assert_eq!(err(&no_attrs), PreviewError::MissingExportEntry);
+}
+
+#[test]
+fn shape_and_duplicate_rules() {
+    let missing_vaults = with_data(br#"{"accounts":[{"categoryUuid":"001","state":"active"}]}"#);
+    assert_eq!(err(&missing_vaults), PreviewError::InvalidExportData);
+
+    let truncated = with_data(br#"{"accounts":"#);
+    assert_eq!(err(&truncated), PreviewError::InvalidExportData);
+
+    let duplicate = with_data(br#"{"accounts":[],"accounts":[]}"#);
+    assert_eq!(err(&duplicate), PreviewError::InvalidExportData);
+
+    let dup_item = with_data(
+        br#"{"accounts":[{"vaults":[{"items":[{"categoryUuid":"001","categoryUuid":"001","state":"active"}]}]}]}"#,
+    );
+    assert_eq!(err(&dup_item), PreviewError::InvalidExportData);
+
+    let bad_state = with_data(
+        br#"{"accounts":[{"vaults":[{"items":[{"categoryUuid":"001","state":"unrecognized"}]}]}]}"#,
+    );
+    assert_eq!(err(&bad_state), PreviewError::InvalidExportData);
+}
+
+#[test]
+fn rejects_not_a_zip() {
+    assert_eq!(
+        err(b"not a zip archive at all, just text"),
+        PreviewError::ArchiveUnreadable
+    );
+}
+
+#[test]
+fn accepts_empty_aggregates() {
+    let empty = with_data(br#"{"accounts":[]}"#);
+    let preview = preview(&empty);
+    assert_eq!(preview.accounts, 0);
+    assert_eq!(preview.vaults, 0);
+    assert_eq!(preview.active_items, 0);
+    assert_eq!(preview.archived_items, 0);
+    assert_eq!(preview.archive_files, 0);
+}
+
+#[test]
+fn blanks_and_nested_values_do_not_get_reported_as_imported() {
+    let data = br#"{"accounts":[{"vaults":[{"items":[
+        {"categoryUuid":"001","state":"active","trashed":true,"details":{"passwordHistory":[],"sections":[{"fields":[]}]}},
+        {"categoryUuid":"003","state":"trashed"},
+        {"categoryUuid":"004","state":"archived","details":{"passwordHistory":null}}
+    ]}]}]}"#;
+    let counts = preview(&with_data(data));
+    assert_eq!(
+        (
+            counts.active_items,
+            counts.archived_items,
+            counts.trashed_items
+        ),
+        (0, 1, 2)
+    );
+    assert_eq!(counts.warnings.items_with_password_history, 0);
+    assert_eq!(counts.warnings.items_with_section_fields, 0);
+}
+
+#[test]
+fn rejects_non_utf8_in_uninspected_json_values() {
+    assert_eq!(
+        err(&with_data(b"{\"accounts\":[],\"ignored\":\"\xff\"}")),
+        PreviewError::InvalidExportData
+    );
+}
+
+#[test]
+fn accepts_stored_archive() {
+    let stored_archive = build_1pux(
+        &[
+            ("export.attributes", ATTRIBUTES_V3),
+            ("export.data", DATA_FULL),
+        ],
+        CompressionMethod::Stored,
+    );
+    let preview = preview(&stored_archive);
+    assert_eq!(preview.accounts, 1);
+    assert_eq!(preview.items.login, 2);
+}
