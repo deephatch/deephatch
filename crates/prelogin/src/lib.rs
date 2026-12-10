@@ -7,6 +7,8 @@ use deephatch_core::kdf_policy::{
 };
 use serde::{Deserialize, Deserializer};
 
+#[cfg(feature = "vaultwarden-loopback-login-fixture")]
+pub mod fixture_login;
 #[cfg(feature = "vaultwarden-loopback-fixture")]
 pub mod vaultwarden_loopback_fixture;
 

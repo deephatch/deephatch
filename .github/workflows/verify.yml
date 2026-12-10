@@ -49,6 +49,8 @@ jobs:
         run: cargo +1.89.0 test --manifest-path crates/prelogin/Cargo.toml --locked --offline
       - name: Test opt-in local fixture policy
         run: cargo +1.89.0 test --manifest-path crates/prelogin/Cargo.toml --locked --offline --features vaultwarden-loopback-fixture
+      - name: Test offline synthetic password login fixtures and result contract
+        run: cargo +1.89.0 test --manifest-path crates/prelogin/Cargo.toml --locked --offline --features vaultwarden-loopback-login-fixture
       - name: Fetch locked fixture transport dependencies
         run: cargo +1.89.0 fetch --manifest-path crates/fixture-prelogin/Cargo.toml --locked
       - name: Check fixture transport formatting and lint
