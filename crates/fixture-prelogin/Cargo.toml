@@ -1,0 +1,18 @@
+[package]
+name = "deephatch-fixture-prelogin"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.89.0"
+license = "GPL-3.0-only"
+publish = false
+
+[dependencies]
+deephatch-prelogin = { path = "../prelogin", features = ["vaultwarden-loopback-fixture"] }
+ureq = { version = "=3.6.0", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "=0.23.48", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+
+[dev-dependencies]
+rcgen = { version = "=0.14.12", default-features = false, features = ["aws_lc_rs", "pem"] }
+
+[lints.rust]
+unsafe_code = "forbid"

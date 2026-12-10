@@ -61,6 +61,18 @@ curl --disable --fail --silent --show-error \
 
 The CA is for this fixture only. Do not install it system-wide or bypass certificate verification. The committed configuration disables sign-up, invitations, and admin access. Stop the fixture without deleting its data with `docker compose -f dev/vaultwarden/compose.json down`.
 
+### Verify the native fixture prelogin
+
+With the synthetic round-trip account from [fixture qualification](https://github.com/deephatch/deephatch/issues/8#issuecomment-7568277548) present, run:
+
+```sh
+cargo test --manifest-path crates/fixture-prelogin/Cargo.toml --locked
+cargo run --manifest-path crates/fixture-prelogin/Cargo.toml --locked --example fixture_prelogin_smoke -- \
+  "$HOME/.local/state/deephatch/vaultwarden/tls/ca.crt"
+```
+
+The tests use disposable loopback TLS servers, not the standing Vaultwarden fixture. The smoke example uses the standing fixture and prints only a fixed success message or categorized error. It requests metadata for the fixed synthetic account, submits no password, trusts only the supplied fixture CA for the request, and rejects redirects, proxies, and oversized or non-JSON replies. The five-second request deadline, 16 KiB response-header cap, and 8 KiB response-body cap apply before the existing KDF decoder. No sign-in, decryption, or desktop linkage is added. The isolated Rust crate needs a supported native C build toolchain for AWS-LC.
+
 ## Clipboard cleanup policy
 
 The native core has a tested clipboard expiry policy, but the locked preview does not read, write, or clear the system clipboard. For a write with a verified ownership token, the policy defaults to 20 seconds and also accepts a lock or suspend event from a future native caller. It can request only a conditional clear: the platform must compare the ownership token and clear within one operation or exclusion scope. Identical text, a privacy hint, or a separate read-before-clear check does not establish ownership. An unavailable or unverified backend leaves the clipboard untouched; there is no unconditional fallback.

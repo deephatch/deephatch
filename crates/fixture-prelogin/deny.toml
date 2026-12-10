@@ -1,0 +1,12 @@
+# Isolated synthetic-fixture tooling, not the desktop or Bitwarden SDK graph.
+[advisories]
+unmaintained = "all"
+yanked = "deny"
+
+[licenses]
+allow = ["Apache-2.0", "BSD-3-Clause", "CC0-1.0", "GPL-3.0-only", "ISC", "MIT", "MIT-0", "Unicode-3.0", "Unlicense"]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

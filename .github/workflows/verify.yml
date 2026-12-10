@@ -49,3 +49,15 @@ jobs:
         run: cargo +1.89.0 test --manifest-path crates/prelogin/Cargo.toml --locked --offline
       - name: Test opt-in local fixture policy
         run: cargo +1.89.0 test --manifest-path crates/prelogin/Cargo.toml --locked --offline --features vaultwarden-loopback-fixture
+      - name: Fetch locked fixture transport dependencies
+        run: cargo +1.89.0 fetch --manifest-path crates/fixture-prelogin/Cargo.toml --locked
+      - name: Check fixture transport formatting and lint
+        run: |
+          cargo +1.89.0 fmt --manifest-path crates/fixture-prelogin/Cargo.toml -- --check
+          cargo +1.89.0 clippy --manifest-path crates/fixture-prelogin/Cargo.toml --locked --offline --all-targets -- -D warnings
+      - name: Test fixture transport against disposable loopback TLS
+        env:
+          HTTPS_PROXY: http://127.0.0.1:1
+          ALL_PROXY: http://127.0.0.1:1
+          NO_PROXY: ''
+        run: cargo +1.89.0 test --manifest-path crates/fixture-prelogin/Cargo.toml --locked --offline
