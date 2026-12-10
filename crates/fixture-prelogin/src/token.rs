@@ -44,7 +44,7 @@ pub enum TokenTransportError {
 }
 
 #[derive(Clone, Copy)]
-enum FixtureOrigin {
+pub(crate) enum FixtureOrigin {
     Standing,
     #[cfg(test)]
     TestPort(u16),
@@ -64,6 +64,15 @@ impl FixtureOrigin {
             Self::Standing => FixtureEndpoint::Token,
             #[cfg(test)]
             Self::TestPort(port) => FixtureEndpoint::TokenPort(port),
+        }
+    }
+
+    #[cfg(feature = "vaultwarden-loopback-sync-fixture")]
+    pub(crate) fn sync(self) -> FixtureEndpoint {
+        match self {
+            Self::Standing => FixtureEndpoint::Sync,
+            #[cfg(test)]
+            Self::TestPort(port) => FixtureEndpoint::SyncPort(port),
         }
     }
 }
@@ -103,7 +112,10 @@ impl FixturePasswordAttempt {
         Self::begin_at(FixtureOrigin::Standing, fixture_ca_pem)
     }
 
-    fn begin_at(origin: FixtureOrigin, fixture_ca_pem: &[u8]) -> Result<Self, TokenTransportError> {
+    pub(crate) fn begin_at(
+        origin: FixtureOrigin,
+        fixture_ca_pem: &[u8],
+    ) -> Result<Self, TokenTransportError> {
         let trust = parse_single_ca(fixture_ca_pem).map_err(TokenTransportError::Prelogin)?;
         let prelogin = fetch_prelogin(origin.prelogin(), &trust, REQUEST_TIMEOUT)
             .map_err(TokenTransportError::Prelogin)?;
@@ -139,44 +151,84 @@ impl FixturePasswordAttempt {
         mut now: impl FnMut() -> Instant,
         derive: impl FnOnce(KdfParameters, &str) -> Result<Zeroizing<[u8; 32]>, ()>,
     ) -> Result<FixtureUnlock, TokenTransportError> {
-        if now() >= self.expires_at {
-            return Err(TokenTransportError::ExpiredAttempt);
-        }
-        let p = self.prelogin.kdf().parameters();
-        let form = {
-            let derived = derive(
-                (p.algorithm, p.iterations, p.memory_mib, p.parallelism),
-                self.prelogin.salt(),
-            )
-            .map_err(|()| TokenTransportError::DerivationFailed)?;
-            build_token_form(&derived)?
-        };
-        let mut bytes = Zeroizing::new(Vec::with_capacity(MAX_LOGIN_RESPONSE_BYTES + 1));
-        let now = now();
-        if now >= self.expires_at {
-            return Err(TokenTransportError::ExpiredAttempt);
-        }
-        let timeout = REQUEST_TIMEOUT.min(self.expires_at.duration_since(now));
-        bounded_exchange(
-            ExchangePlan {
-                endpoint: self.origin.token(),
-                trust: &self.trust,
-                body: form.as_bytes(),
-                content_type: "application/x-www-form-urlencoded",
-                cap: MAX_LOGIN_RESPONSE_BYTES,
-                timeout,
-            },
-            &mut bytes,
-        )?;
-        drop(form);
-        decode_fixture_login(
-            PASSWORD_TOKEN_URL,
-            ROUNDTRIP_ACCOUNT,
-            &self.prelogin,
-            &bytes,
+        let Self {
+            prelogin,
+            origin,
+            trust,
+            expires_at,
+        } = self;
+        exchange_parts(
+            &prelogin,
+            origin,
+            &trust,
+            expires_at,
+            &mut now,
+            derive,
+            |_| (),
         )
-        .map_err(TokenTransportError::Rejected)
+        .map(|(unlock, ())| unlock)
     }
+
+    /// Crate-internal view for the sync probe; nothing else may reach the
+    /// attempt's internals.
+    #[cfg(feature = "vaultwarden-loopback-sync-fixture")]
+    pub(crate) fn sync_parts(
+        &self,
+    ) -> (
+        &PasswordPrelogin,
+        FixtureOrigin,
+        &Certificate<'static>,
+        Instant,
+    ) {
+        (&self.prelogin, self.origin, &self.trust, self.expires_at)
+    }
+}
+
+/// One token POST over verified prelogin, origin and trust. Only the private
+/// sync path reads a bearer from the validated, bounded response.
+pub(crate) fn exchange_parts<T>(
+    prelogin: &PasswordPrelogin,
+    origin: FixtureOrigin,
+    trust: &Certificate<'static>,
+    expires_at: Instant,
+    mut now: impl FnMut() -> Instant,
+    derive: impl FnOnce(KdfParameters, &str) -> Result<Zeroizing<[u8; 32]>, ()>,
+    select: impl FnOnce(&[u8]) -> T,
+) -> Result<(FixtureUnlock, T), TokenTransportError> {
+    if now() >= expires_at {
+        return Err(TokenTransportError::ExpiredAttempt);
+    }
+    let p = prelogin.kdf().parameters();
+    let form = {
+        let derived = derive(
+            (p.algorithm, p.iterations, p.memory_mib, p.parallelism),
+            prelogin.salt(),
+        )
+        .map_err(|()| TokenTransportError::DerivationFailed)?;
+        build_token_form(&derived)?
+    };
+    let mut bytes = Zeroizing::new(Vec::with_capacity(MAX_LOGIN_RESPONSE_BYTES + 1));
+    let now = now();
+    if now >= expires_at {
+        return Err(TokenTransportError::ExpiredAttempt);
+    }
+    let timeout = REQUEST_TIMEOUT.min(expires_at.duration_since(now));
+    bounded_exchange(
+        ExchangePlan {
+            endpoint: origin.token(),
+            trust,
+            method: super::PlanMethod::Post,
+            body: form.as_bytes(),
+            content_type: "application/x-www-form-urlencoded",
+            cap: MAX_LOGIN_RESPONSE_BYTES,
+            timeout,
+        },
+        &mut bytes,
+    )?;
+    drop(form);
+    let unlock = decode_fixture_login(PASSWORD_TOKEN_URL, ROUNDTRIP_ACCOUNT, prelogin, &bytes)
+        .map_err(TokenTransportError::Rejected)?;
+    Ok((unlock, select(&bytes)))
 }
 
 impl From<HttpTransportError> for TokenTransportError {

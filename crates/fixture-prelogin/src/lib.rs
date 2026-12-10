@@ -17,6 +17,9 @@ use ureq::{
     tls::{Certificate, PemItem, RootCerts, TlsConfig, parse_pem},
 };
 
+#[cfg(all(test, feature = "vaultwarden-loopback-token-fixture"))]
+mod testing;
+
 pub const MAX_FIXTURE_CA_BYTES: usize = 16 * 1024;
 const MAX_RESPONSE_HEADERS: usize = 16 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
@@ -89,6 +92,7 @@ fn fetch_prelogin(
         ExchangePlan {
             endpoint,
             trust,
+            method: PlanMethod::Post,
             body: prelogin_request_body().as_bytes(),
             content_type: "application/json",
             cap: MAX_PRELOGIN_BYTES,
@@ -127,21 +131,41 @@ enum FixtureEndpoint {
     Standing,
     #[cfg(feature = "vaultwarden-loopback-token-fixture")]
     Token,
+    #[cfg(feature = "vaultwarden-loopback-sync-fixture")]
+    Sync,
     #[cfg(all(test, feature = "vaultwarden-loopback-token-fixture"))]
     TokenPort(u16),
+    #[cfg(all(test, feature = "vaultwarden-loopback-sync-fixture"))]
+    SyncPort(u16),
     #[cfg(test)]
     TestPort(u16),
 }
 
 impl FixtureEndpoint {
+    #[cfg(feature = "vaultwarden-loopback-sync-fixture")]
+    fn is_sync(&self) -> bool {
+        match self {
+            Self::Sync => true,
+            #[cfg(test)]
+            Self::SyncPort(_) => true,
+            _ => false,
+        }
+    }
+
     fn url(&self) -> std::borrow::Cow<'static, str> {
         match self {
             Self::Standing => PASSWORD_PRELOGIN_URL.into(),
             #[cfg(feature = "vaultwarden-loopback-token-fixture")]
             Self::Token => PASSWORD_TOKEN_URL.into(),
+            #[cfg(feature = "vaultwarden-loopback-sync-fixture")]
+            Self::Sync => crate::sync::sync_fixture_url(),
             #[cfg(all(test, feature = "vaultwarden-loopback-token-fixture"))]
             Self::TokenPort(port) => {
                 format!("https://127.0.0.1:{port}/identity/connect/token").into()
+            }
+            #[cfg(all(test, feature = "vaultwarden-loopback-sync-fixture"))]
+            Self::SyncPort(port) => {
+                format!("https://127.0.0.1:{port}{}", crate::sync::SYNC_FIXTURE_PATH).into()
             }
             #[cfg(test)]
             Self::TestPort(port) => {
@@ -157,13 +181,22 @@ impl FixtureEndpoint {
 /// Redirects, proxies, and retries are disabled. The buffer is left with
 /// whatever was read on failure; secret-handling callers must pre-wrap it.
 /// One planned bounded exchange: everything except the caller-owned buffer.
+/// The sync probe reuses this seam for its single authorized GET; the bearer
+/// value, if any, is supplied as an already-constructed sensitive header.
 struct ExchangePlan<'a> {
     endpoint: FixtureEndpoint,
     trust: &'a Certificate<'static>,
+    method: PlanMethod,
     body: &'a [u8],
     content_type: &'a str,
     cap: usize,
     timeout: Duration,
+}
+
+enum PlanMethod {
+    Post,
+    #[cfg(feature = "vaultwarden-loopback-sync-fixture")]
+    AuthorizedSync(HeaderValue),
 }
 
 fn bounded_exchange(
@@ -173,6 +206,7 @@ fn bounded_exchange(
     let ExchangePlan {
         endpoint,
         trust,
+        method,
         body,
         content_type,
         cap,
@@ -195,14 +229,30 @@ fn bounded_exchange(
         .timeout_global(Some(timeout))
         .build()
         .into();
-    let mut response = agent
-        .post(endpoint.url().as_ref())
-        .header(header::CONTENT_TYPE, content_type)
-        .header(header::ACCEPT, "application/json")
-        .header(header::ACCEPT_ENCODING, "identity")
-        .header(header::CONNECTION, "close")
-        .send(body)
-        .map_err(|_| HttpTransportError::RequestFailed)?;
+    let url = endpoint.url();
+    let mut response = match method {
+        PlanMethod::Post => agent
+            .post(url.as_ref())
+            .header(header::ACCEPT, "application/json")
+            .header(header::ACCEPT_ENCODING, "identity")
+            .header(header::CONNECTION, "close")
+            .header(header::CONTENT_TYPE, content_type)
+            .send(body),
+        #[cfg(feature = "vaultwarden-loopback-sync-fixture")]
+        PlanMethod::AuthorizedSync(authorization) => {
+            if !endpoint.is_sync() {
+                return Err(HttpTransportError::RequestFailed);
+            }
+            agent
+                .get(url.as_ref())
+                .header(header::ACCEPT, "application/json")
+                .header(header::ACCEPT_ENCODING, "identity")
+                .header(header::CONNECTION, "close")
+                .header(header::AUTHORIZATION, authorization)
+                .call()
+        }
+    }
+    .map_err(|_| HttpTransportError::RequestFailed)?;
     if response.status() != StatusCode::OK {
         return Err(HttpTransportError::UnexpectedStatus);
     }
@@ -261,6 +311,8 @@ fn bounded_exchange(
     Ok(())
 }
 
+#[cfg(feature = "vaultwarden-loopback-sync-fixture")]
+pub mod sync;
 #[cfg(test)]
 mod tests;
 #[cfg(feature = "vaultwarden-loopback-token-fixture")]

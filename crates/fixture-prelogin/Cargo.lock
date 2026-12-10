@@ -137,6 +137,8 @@ dependencies = [
  "deephatch-prelogin",
  "rcgen",
  "rustls",
+ "serde",
+ "serde_json",
  "ureq",
  "zeroize",
 ]

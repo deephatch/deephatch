@@ -12,6 +12,8 @@ ureq = { version = "=3.6.0", default-features = false, features = ["rustls-no-pr
 rustls = { version = "=0.23.48", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 base64 = { version = "=0.23.1", optional = true, default-features = false, features = ["std"] }
 zeroize = { version = "=1.9.2", optional = true, default-features = false, features = ["alloc"] }
+serde = { version = "=1.0.230", optional = true, features = ["derive"] }
+serde_json = { version = "=1.0.157", optional = true }
 
 [dev-dependencies]
 rcgen = { version = "=0.14.12", default-features = false, features = ["aws_lc_rs", "pem"] }
@@ -20,6 +22,14 @@ rcgen = { version = "=0.14.12", default-features = false, features = ["aws_lc_rs
 # Opt-in synthetic password-token exchange for the designated loopback
 # fixture only. Adds no SDK and stays out of the default graph.
 vaultwarden-loopback-token-fixture = ["dep:base64", "dep:zeroize", "deephatch-prelogin/vaultwarden-loopback-login-fixture"]
+# Opt-in one-shot read-only sync probe for the designated loopback fixture
+# only. Builds on the token feature, adds no SDK, and stays out of the
+# default graph.
+vaultwarden-loopback-sync-fixture = [
+    "vaultwarden-loopback-token-fixture",
+    "dep:serde",
+    "dep:serde_json",
+]
 
 [lints.rust]
 unsafe_code = "forbid"

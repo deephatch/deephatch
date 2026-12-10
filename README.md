@@ -87,6 +87,14 @@ cargo test --manifest-path crates/fixture-prelogin/Cargo.toml --locked --offline
 
 Fetch locked dependencies first if they are not cached. This opt-in test uses disposable loopback TLS servers and dummy derived values only. It neither starts nor connects to the standing Vaultwarden instance. Each attempt fetches its own bounded prelogin and uses the same fixed origin, fixture-only trust, and validated parameters for one token exchange. Failed prelogin never reaches derivation; an attempt expires after 30 seconds and is consumed by exchange, successful or not. An expired or failed derivation sends no token request. Each request is bounded to no more than five seconds, with separate 8 KiB prelogin and 16 KiB token response caps. No raw password enters the transport and no bearer or refresh token is returned. Owned derived, form, and token-response buffers are zeroized on drop; copies in TLS, HTTP, and JSON processing are not covered. This is not live sign-in, token validation, decryption, or vault access. The default transport and desktop preview do not enable it.
 
+## Verify the synthetic read-only sync transport
+
+```sh
+cargo test --manifest-path crates/fixture-prelogin/Cargo.toml --locked --offline --features vaultwarden-loopback-sync-fixture
+```
+
+This opt-in test uses disposable loopback TLS servers, not the standing fixture. It exercises one `GET /api/sync?excludeDomains=true` after a verified prelogin and token exchange for the fixed synthetic account. Only the encrypted note, optional encrypted item key, and previously validated unlock material leave the transport. Sync metadata cannot supply unlock keys. The fixture profile must contain one active personal Secure Note; vault states outside that subset are rejected. The 64 KiB sync body cap and the original attempt deadline still apply. Application-owned bearer buffers are zeroized; copies in HTTP, TLS, and JSON processing are outside that guarantee. This does not verify live sign-in, decrypt vault contents, or revoke a server token. The default transport and desktop do not enable it.
+
 ## Offline SDK development probe
 
 Development only under the [#4](https://github.com/deephatch/deephatch/issues/4) SDK exception in [known issues](KNOWN_ISSUES.md). `crates/sdk-development-probe` is a standalone test-only package that exercises the unchanged Bitwarden SDK pinned to upstream `sdk-internal` revision `b4467706d9e45c555f8183bc0040cdda5fc5034e` against the reviewed prelogin decoder. It never signs in to a server, uses only synthetic data, and is not linked by the desktop preview, the prelogin crate, or any default workflow. Its ordinary build graph has no dependencies at all; the SDK, the decoder fixture, and the existing core enter only as dev-dependencies of one test target gated behind the off-by-default `sdk-development-probe` feature.
