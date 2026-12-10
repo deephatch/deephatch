@@ -10,9 +10,16 @@ publish = false
 deephatch-prelogin = { path = "../prelogin", features = ["vaultwarden-loopback-fixture"] }
 ureq = { version = "=3.6.0", default-features = false, features = ["rustls-no-provider"] }
 rustls = { version = "=0.23.48", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+base64 = { version = "=0.23.1", optional = true, default-features = false, features = ["std"] }
+zeroize = { version = "=1.9.2", optional = true, default-features = false, features = ["alloc"] }
 
 [dev-dependencies]
 rcgen = { version = "=0.14.12", default-features = false, features = ["aws_lc_rs", "pem"] }
+
+[features]
+# Opt-in synthetic password-token exchange for the designated loopback
+# fixture only. Adds no SDK and stays out of the default graph.
+vaultwarden-loopback-token-fixture = ["dep:base64", "dep:zeroize", "deephatch-prelogin/vaultwarden-loopback-login-fixture"]
 
 [lints.rust]
 unsafe_code = "forbid"

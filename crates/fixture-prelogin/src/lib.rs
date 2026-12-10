@@ -3,6 +3,8 @@
 
 use std::{io::Read, sync::Arc, time::Duration};
 
+#[cfg(feature = "vaultwarden-loopback-token-fixture")]
+use deephatch_prelogin::fixture_login::PASSWORD_TOKEN_URL;
 use deephatch_prelogin::{
     MAX_PRELOGIN_BYTES, PasswordPrelogin, PreloginError,
     vaultwarden_loopback_fixture::{
@@ -12,12 +14,24 @@ use deephatch_prelogin::{
 use ureq::{
     Agent,
     http::{HeaderName, HeaderValue, StatusCode, header},
-    tls::{PemItem, RootCerts, TlsConfig, parse_pem},
+    tls::{Certificate, PemItem, RootCerts, TlsConfig, parse_pem},
 };
 
 pub const MAX_FIXTURE_CA_BYTES: usize = 16 * 1024;
 const MAX_RESPONSE_HEADERS: usize = 16 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Categorized transport failures only: no response text, URL, identifiers, or
+/// lower-level errors are retained.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum HttpTransportError {
+    RequestFailed,
+    UnexpectedStatus,
+    UnexpectedContentType,
+    UnexpectedEncoding,
+    ResponseTooLarge,
+    BodyReadFailed,
+}
 
 /// No response text, URL, identifiers, or lower-level errors are retained.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -32,38 +46,67 @@ pub enum TransportError {
     Rejected(PreloginError),
 }
 
-/// Fetch only password-prelogin metadata for the fixed synthetic account at
-/// the fixed fixture endpoint. The caller supplies the fixture's public CA
-/// PEM, not a private key. This blocking operation must not run on a UI thread.
-pub fn fetch_fixture_prelogin(fixture_ca_pem: &[u8]) -> Result<PasswordPrelogin, TransportError> {
-    fetch_at(FixtureEndpoint::Standing, fixture_ca_pem, REQUEST_TIMEOUT)
-}
-
-// The shipped library has no alternate endpoint. Only the test build can
-// select a disposable port on the same loopback address and request path.
-enum FixtureEndpoint {
-    Standing,
-    #[cfg(test)]
-    TestPort(u16),
-}
-
-impl FixtureEndpoint {
-    fn url(&self) -> std::borrow::Cow<'static, str> {
-        match self {
-            Self::Standing => PASSWORD_PRELOGIN_URL.into(),
-            #[cfg(test)]
-            Self::TestPort(port) => {
-                format!("https://127.0.0.1:{port}/identity/accounts/prelogin/password").into()
-            }
+impl From<HttpTransportError> for TransportError {
+    fn from(error: HttpTransportError) -> Self {
+        match error {
+            HttpTransportError::RequestFailed => Self::RequestFailed,
+            HttpTransportError::UnexpectedStatus => Self::UnexpectedStatus,
+            HttpTransportError::UnexpectedContentType => Self::UnexpectedContentType,
+            HttpTransportError::UnexpectedEncoding => Self::UnexpectedEncoding,
+            HttpTransportError::ResponseTooLarge => Self::ResponseTooLarge,
+            HttpTransportError::BodyReadFailed => Self::BodyReadFailed,
         }
     }
 }
 
+/// Fetch only password-prelogin metadata for the fixed synthetic account at
+/// the fixed fixture endpoint. The caller supplies the fixture's public CA
+/// PEM, not a private key. This blocking operation must not run on a UI thread.
+pub fn fetch_fixture_prelogin(fixture_ca_pem: &[u8]) -> Result<PasswordPrelogin, TransportError> {
+    let trust = parse_single_ca(fixture_ca_pem)?;
+    fetch_prelogin(FixtureEndpoint::Standing, &trust, REQUEST_TIMEOUT)
+}
+
+/// Test-only re-entry point mirroring `fetch_fixture_prelogin` at a
+/// disposable loopback port; the shipped path never sees an alternate endpoint.
+#[cfg(test)]
 fn fetch_at(
     endpoint: FixtureEndpoint,
     fixture_ca_pem: &[u8],
     timeout: Duration,
 ) -> Result<PasswordPrelogin, TransportError> {
+    let trust = parse_single_ca(fixture_ca_pem)?;
+    fetch_prelogin(endpoint, &trust, timeout)
+}
+
+fn fetch_prelogin(
+    endpoint: FixtureEndpoint,
+    trust: &Certificate<'static>,
+    timeout: Duration,
+) -> Result<PasswordPrelogin, TransportError> {
+    let mut bytes = Vec::with_capacity(MAX_PRELOGIN_BYTES + 1);
+    bounded_exchange(
+        ExchangePlan {
+            endpoint,
+            trust,
+            body: prelogin_request_body().as_bytes(),
+            content_type: "application/json",
+            cap: MAX_PRELOGIN_BYTES,
+            timeout,
+        },
+        &mut bytes,
+    )?;
+    decode_fixture_prelogin(PASSWORD_PRELOGIN_URL, ROUNDTRIP_ACCOUNT, &bytes)
+        .map_err(TransportError::Rejected)
+}
+
+fn prelogin_request_body() -> String {
+    // ROUNDTRIP_ACCOUNT is a compile-time synthetic identity, not user data.
+    format!(r#"{{"email":"{ROUNDTRIP_ACCOUNT}"}}"#)
+}
+
+/// Parse exactly one bounded certificate. Anything else is rejected offline.
+fn parse_single_ca(fixture_ca_pem: &[u8]) -> Result<Certificate<'static>, TransportError> {
     if fixture_ca_pem.len() > MAX_FIXTURE_CA_BYTES {
         return Err(TransportError::InvalidFixtureCa);
     }
@@ -74,8 +117,69 @@ fn fetch_at(
     if items.next().is_some() {
         return Err(TransportError::InvalidFixtureCa);
     }
+    Ok(cert)
+}
+
+// The shipped library has no alternate endpoint. Only the test build can
+// select a disposable port on the prelogin path, and only the opt-in token
+// feature can exchange at the fixed token origin or a disposable test port.
+enum FixtureEndpoint {
+    Standing,
+    #[cfg(feature = "vaultwarden-loopback-token-fixture")]
+    Token,
+    #[cfg(all(test, feature = "vaultwarden-loopback-token-fixture"))]
+    TokenPort(u16),
+    #[cfg(test)]
+    TestPort(u16),
+}
+
+impl FixtureEndpoint {
+    fn url(&self) -> std::borrow::Cow<'static, str> {
+        match self {
+            Self::Standing => PASSWORD_PRELOGIN_URL.into(),
+            #[cfg(feature = "vaultwarden-loopback-token-fixture")]
+            Self::Token => PASSWORD_TOKEN_URL.into(),
+            #[cfg(all(test, feature = "vaultwarden-loopback-token-fixture"))]
+            Self::TokenPort(port) => {
+                format!("https://127.0.0.1:{port}/identity/connect/token").into()
+            }
+            #[cfg(test)]
+            Self::TestPort(port) => {
+                format!("https://127.0.0.1:{port}/identity/accounts/prelogin/password").into()
+            }
+        }
+    }
+}
+
+/// One HTTPS POST to the endpoint with the fixture-only trust anchor. The
+/// response body is read into the caller-owned buffer, bounded to `cap`
+/// bytes, after enforcing status, media, encoding, and framing limits.
+/// Redirects, proxies, and retries are disabled. The buffer is left with
+/// whatever was read on failure; secret-handling callers must pre-wrap it.
+/// One planned bounded exchange: everything except the caller-owned buffer.
+struct ExchangePlan<'a> {
+    endpoint: FixtureEndpoint,
+    trust: &'a Certificate<'static>,
+    body: &'a [u8],
+    content_type: &'a str,
+    cap: usize,
+    timeout: Duration,
+}
+
+fn bounded_exchange(
+    request: ExchangePlan<'_>,
+    into: &mut Vec<u8>,
+) -> Result<(), HttpTransportError> {
+    let ExchangePlan {
+        endpoint,
+        trust,
+        body,
+        content_type,
+        cap,
+        timeout,
+    } = request;
     let tls = TlsConfig::builder()
-        .root_certs(RootCerts::new_with_certs(&[cert]))
+        .root_certs(RootCerts::new_with_certs(std::slice::from_ref(trust)))
         .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
         .build();
     let agent: Agent = Agent::config_builder()
@@ -91,18 +195,16 @@ fn fetch_at(
         .timeout_global(Some(timeout))
         .build()
         .into();
-    // ROUNDTRIP_ACCOUNT is a compile-time synthetic identity, not user data.
-    let request = format!(r#"{{"email":"{ROUNDTRIP_ACCOUNT}"}}"#);
     let mut response = agent
         .post(endpoint.url().as_ref())
-        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::CONTENT_TYPE, content_type)
         .header(header::ACCEPT, "application/json")
         .header(header::ACCEPT_ENCODING, "identity")
         .header(header::CONNECTION, "close")
-        .send(request.as_bytes())
-        .map_err(|_| TransportError::RequestFailed)?;
+        .send(body)
+        .map_err(|_| HttpTransportError::RequestFailed)?;
     if response.status() != StatusCode::OK {
-        return Err(TransportError::UnexpectedStatus);
+        return Err(HttpTransportError::UnexpectedStatus);
     }
     let headers = response.headers();
     let single = |name: HeaderName| -> Result<Option<&HeaderValue>, ()> {
@@ -114,21 +216,21 @@ fn fetch_at(
             Ok(first)
         }
     };
-    let json = single(header::CONTENT_TYPE)
+    let media = single(header::CONTENT_TYPE)
         .ok()
         .flatten()
         .and_then(|h| h.to_str().ok())
         .and_then(|s| s.split(';').next())
         .is_some_and(|s| s.trim().eq_ignore_ascii_case("application/json"));
-    if !json {
-        return Err(TransportError::UnexpectedContentType);
+    if !media {
+        return Err(HttpTransportError::UnexpectedContentType);
     }
     match single(header::CONTENT_ENCODING) {
         Ok(None) => (),
         Ok(Some(h)) if h.to_str().is_ok_and(|s| s.eq_ignore_ascii_case("identity")) => (),
-        _ => return Err(TransportError::UnexpectedEncoding),
+        _ => return Err(HttpTransportError::UnexpectedEncoding),
     }
-    let cap = MAX_PRELOGIN_BYTES as u64;
+    let cap = cap as u64;
     let declared = match single(header::CONTENT_LENGTH) {
         Ok(None) => None,
         Ok(Some(h)) => Some(
@@ -136,32 +238,30 @@ fn fetch_at(
                 .ok()
                 .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
                 .and_then(|s| s.parse::<u64>().ok())
-                .ok_or(TransportError::BodyReadFailed)?,
+                .ok_or(HttpTransportError::BodyReadFailed)?,
         ),
-        Err(()) => return Err(TransportError::BodyReadFailed),
+        Err(()) => return Err(HttpTransportError::BodyReadFailed),
     };
     if declared.is_some() && headers.contains_key(header::TRANSFER_ENCODING) {
-        return Err(TransportError::BodyReadFailed);
+        return Err(HttpTransportError::BodyReadFailed);
     }
     if declared.is_some_and(|len| len > cap) {
-        return Err(TransportError::ResponseTooLarge);
+        return Err(HttpTransportError::ResponseTooLarge);
     }
-    let mut bytes = Vec::with_capacity(MAX_PRELOGIN_BYTES + 1);
+    into.clear();
     response
         .body_mut()
         .as_reader()
         .take(cap + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| TransportError::BodyReadFailed)?;
-    if bytes.len() > MAX_PRELOGIN_BYTES {
-        return Err(TransportError::ResponseTooLarge);
+        .read_to_end(into)
+        .map_err(|_| HttpTransportError::BodyReadFailed)?;
+    if into.len() as u64 > cap {
+        return Err(HttpTransportError::ResponseTooLarge);
     }
-    // Redirects are disabled, so the verified production request is the
-    // canonical fixture origin above. Private tests substitute only the port
-    // to exercise this transport without touching the standing fixture.
-    decode_fixture_prelogin(PASSWORD_PRELOGIN_URL, ROUNDTRIP_ACCOUNT, &bytes)
-        .map_err(TransportError::Rejected)
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests;
+#[cfg(feature = "vaultwarden-loopback-token-fixture")]
+pub mod token;

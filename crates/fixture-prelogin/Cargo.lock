@@ -133,16 +133,19 @@ version = "0.0.0"
 name = "deephatch-fixture-prelogin"
 version = "0.0.0"
 dependencies = [
+ "base64",
  "deephatch-prelogin",
  "rcgen",
  "rustls",
  "ureq",
+ "zeroize",
 ]
 
 [[package]]
 name = "deephatch-prelogin"
 version = "0.0.0"
 dependencies = [
+ "base64",
  "deephatch-core",
  "serde",
  "serde_json",
