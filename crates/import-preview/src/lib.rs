@@ -1,5 +1,5 @@
-//! Offline inventory of a narrow, synthetic 1Password unencrypted export shape.
-//! Output is aggregate-only; this crate does not map or import any item data.
+//! Offline inventory and selected manual-review reasons for synthetic 1PUX.
+//! Outputs contain only counts, ordinals and fixed flags. No item data is mapped or imported.
 
 mod schema;
 
@@ -57,6 +57,34 @@ pub struct Warnings {
     pub items_unknown_category: usize,
 }
 
+const MAX_REVIEW_ITEMS: usize = 128;
+
+/// Selected manual-review reasons only, not an assessment of importability.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ReviewReport {
+    pub preview: Preview,
+    pub items: Vec<ReviewItem>,
+    /// Additional flagged items not shown; inventory counts still cover the whole archive.
+    pub omitted: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReviewItem {
+    /// One-based position across accounts, vaults and items in this input only.
+    /// Not a stable identifier, source UUID, or resume token.
+    pub ordinal: usize,
+    pub reasons: ReviewReasons,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ReviewReasons {
+    pub not_active: bool,
+    pub unclassified_category: bool,
+    pub password_history: bool,
+    pub section_fields: bool,
+    pub files_referenced: bool,
+}
+
 /// Fixed categories: errors never include source filenames, JSON or nested errors.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -94,6 +122,17 @@ impl std::error::Error for PreviewError {}
 /// Inventory a bounded version 3 archive supplied in memory. Opens no paths and
 /// uses no network. It does not sanitize or erase the caller's unencrypted input.
 pub fn preview_1pux(bytes: &[u8]) -> Result<Preview, PreviewError> {
+    inventory_1pux(bytes, false).map(|report| report.preview)
+}
+
+/// Report the first 128 flagged items in source order, without returning values.
+/// A missing row does not mean an item or any of its fields can be imported.
+/// The report uses the same bounds and validation as the aggregate inventory.
+pub fn review_1pux(bytes: &[u8]) -> Result<ReviewReport, PreviewError> {
+    inventory_1pux(bytes, true)
+}
+
+fn inventory_1pux(bytes: &[u8], include_review: bool) -> Result<ReviewReport, PreviewError> {
     use PreviewError as E;
     if bytes.len() > MAX_ARCHIVE {
         return Err(E::InputTooLarge);
@@ -198,7 +237,7 @@ pub fn preview_1pux(bytes: &[u8]) -> Result<Preview, PreviewError> {
     let attributes = read_json(&mut archive, "export.attributes", MAX_ATTRIBUTES)?;
     schema::check_version(&attributes)?;
     let data = read_json(&mut archive, "export.data", MAX_DATA)?;
-    schema::inventory(&data, files)
+    schema::inventory(&data, files, include_review)
 }
 
 fn validate_name(name: &str) -> Result<(), PreviewError> {

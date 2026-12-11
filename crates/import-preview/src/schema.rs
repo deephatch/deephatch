@@ -7,7 +7,9 @@ use serde::{
     de::{IgnoredAny, MapAccess, Visitor, value::MapAccessDeserializer},
 };
 
-use crate::{Preview, PreviewError as E};
+use crate::{
+    MAX_REVIEW_ITEMS, Preview, PreviewError as E, ReviewItem, ReviewReasons, ReviewReport,
+};
 
 const MAX_DEPTH: usize = 32;
 
@@ -151,20 +153,36 @@ pub(super) fn check_version(bytes: &[u8]) -> Result<(), E> {
     Ok(())
 }
 
-pub(super) fn inventory(bytes: &[u8], archive_files: usize) -> Result<Preview, E> {
+pub(super) fn inventory(
+    bytes: &[u8],
+    archive_files: usize,
+    include_review: bool,
+) -> Result<ReviewReport, E> {
     std::str::from_utf8(bytes).map_err(|_| E::InvalidExportData)?;
     check_depth(bytes)?;
     let Object(data): Object<Data> =
         serde_json::from_slice(bytes).map_err(|_| E::InvalidExportData)?;
-    let mut preview = Preview {
-        archive_files,
-        accounts: data.accounts.len(),
-        ..Preview::default()
+    let mut report = ReviewReport {
+        preview: Preview {
+            archive_files,
+            accounts: data.accounts.len(),
+            ..Preview::default()
+        },
+        ..ReviewReport::default()
     };
+    let preview = &mut report.preview;
+    let mut ordinal = 0;
     for Object(account) in data.accounts {
         preview.vaults += account.vaults.len();
         for Object(vault) in account.vaults {
             for Object(item) in vault.items {
+                ordinal += 1;
+                let mut reasons = ReviewReasons {
+                    not_active: item.trashed || !matches!(item.state, State::Active),
+                    unclassified_category: matches!(item.category_uuid, Category::Unclassified),
+                    files_referenced: item.file.is_some() || has_entries(item.attachments),
+                    ..ReviewReasons::default()
+                };
                 match (item.trashed, item.state) {
                     (true, _) | (_, State::Trashed) => preview.trashed_items += 1,
                     (false, State::Active) => preview.active_items += 1,
@@ -175,33 +193,36 @@ pub(super) fn inventory(bytes: &[u8], archive_files: usize) -> Result<Preview, E
                     Category::CreditCard => preview.items.credit_card += 1,
                     Category::SecureNote => preview.items.secure_note += 1,
                     Category::Identity => preview.items.identity += 1,
-                    Category::Unclassified => {
-                        preview.items.unclassified += 1;
-                        preview.warnings.items_unknown_category += 1;
-                    }
+                    Category::Unclassified => preview.items.unclassified += 1,
                 }
-                let mut has_files = item.file.is_some() || has_entries(item.attachments);
                 if let Some(Object(details)) = item.details {
-                    has_files |=
+                    reasons.files_referenced |=
                         details.document_attributes.is_some() || has_entries(details.attachments);
-                    if has_entries(details.password_history) {
-                        preview.warnings.items_with_password_history += 1;
-                    }
-                    if details.sections.is_some_and(|sections| {
+                    reasons.password_history = has_entries(details.password_history);
+                    reasons.section_fields = details.sections.is_some_and(|sections| {
                         sections
                             .into_iter()
                             .any(|Object(section)| has_entries(section.fields))
-                    }) {
-                        preview.warnings.items_with_section_fields += 1;
-                    }
+                    });
                 }
-                if has_files {
-                    preview.warnings.items_with_documents_or_attachments += 1;
+                preview.warnings.items_with_documents_or_attachments +=
+                    usize::from(reasons.files_referenced);
+                preview.warnings.items_with_password_history +=
+                    usize::from(reasons.password_history);
+                preview.warnings.items_with_section_fields += usize::from(reasons.section_fields);
+                preview.warnings.items_unknown_category +=
+                    usize::from(reasons.unclassified_category);
+                if include_review && reasons != ReviewReasons::default() {
+                    if report.items.len() < MAX_REVIEW_ITEMS {
+                        report.items.push(ReviewItem { ordinal, reasons });
+                    } else {
+                        report.omitted += 1;
+                    }
                 }
             }
         }
     }
-    Ok(preview)
+    Ok(report)
 }
 
 fn has_entries<T>(values: Option<Vec<T>>) -> bool {

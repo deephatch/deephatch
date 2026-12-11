@@ -71,6 +71,76 @@ fn accepted_archive_aggregates_counts() {
 }
 
 #[test]
+fn review_identifies_flagged_source_items_without_values() {
+    let archive = good_1pux();
+    let report = deephatch_import_preview::review_1pux(&archive).unwrap();
+    assert_eq!(report.preview, preview(&archive));
+    assert_eq!(report.omitted, 0);
+    assert_eq!(
+        report
+            .items
+            .iter()
+            .map(|item| item.ordinal)
+            .collect::<Vec<_>>(),
+        [2, 5, 6]
+    );
+
+    let [archived, unclassified, document] = report.items.as_slice() else {
+        panic!("expected three review rows");
+    };
+    assert!(archived.reasons.not_active);
+    assert!(unclassified.reasons.unclassified_category);
+    assert!(unclassified.reasons.password_history);
+    assert!(unclassified.reasons.section_fields);
+    assert!(!unclassified.reasons.files_referenced);
+    assert!(document.reasons.files_referenced);
+    assert!(!document.reasons.not_active);
+    assert_no_sentinels(&format!("{report:?}"));
+}
+
+#[test]
+fn review_keeps_first_128_flagged_rows_without_truncating_counts() {
+    // Start with an unflagged item in a separate account so the review-row
+    // ordinal cannot accidentally double as its source position.
+    let flagged = r#"{"categoryUuid":"unknown-local-category","state":"active"}"#;
+    let many = vec![flagged; 130].join(",");
+    // Stored fixture isolates row bounds from the deflate-ratio policy.
+    let data = format!(
+        r#"{{"accounts":[{{"vaults":[{{"items":[{{"categoryUuid":"001","state":"active"}}]}}]}},{{"vaults":[{{"items":[{many}]}}]}}]}}"#
+    );
+    let archive = build_1pux(
+        &[
+            ("export.attributes", ATTRIBUTES_V3),
+            ("export.data", data.as_bytes()),
+        ],
+        CompressionMethod::Stored,
+    );
+    let report = deephatch_import_preview::review_1pux(&archive).unwrap();
+    assert_eq!(report.preview.active_items, 131);
+    assert_eq!(report.preview.items.unclassified, 130);
+    assert_eq!(report.preview, preview(&archive));
+    assert_eq!(report.items.len(), 128);
+    assert_eq!(report.omitted, 2);
+    assert!(
+        report
+            .items
+            .iter()
+            .zip(2..=129)
+            .all(|(row, ordinal)| row.ordinal == ordinal)
+    );
+    assert!(!format!("{report:?}").contains("unknown-local-category"));
+}
+
+#[test]
+fn review_retains_no_partial_rows_for_a_rejected_archive() {
+    let invalid = with_data(br#"{"accounts":[{"vaults":[{"items":[{"categoryUuid":"001","state":"archived"},{"categoryUuid":"unknown-local-category","state":null}]}]}]}"#);
+    assert_eq!(
+        deephatch_import_preview::review_1pux(&invalid),
+        Err(PreviewError::InvalidExportData)
+    );
+}
+
+#[test]
 fn success_debug_suppresses_all_content_sentinels() {
     let text = format!("{:?}", preview(&good_1pux()));
     assert_no_sentinels(&text);

@@ -139,6 +139,8 @@ cargo test --manifest-path crates/import-preview/Cargo.toml --locked --offline
 
 The preview reports only counts of accounts, vaults, source categories and item states, plus item counts flagging password history, section fields, file references and unclassified categories. It does not return titles, credentials, notes, file names or raw parser errors. The file count is a ZIP-entry count; attachments are neither opened, validated, nor matched to items. No file extraction, vault writes, mappings, import resumption, SDK linkage or desktop integration. Do not try it with a real export; a 1PUX archive is unencrypted, and this preview is not a memory-erasure guarantee.
 
+For a more specific preflight, `review_1pux` returns the same aggregate inventory plus up to 128 flagged items in source order, with a count of additional flagged items not shown. Rows contain only a one-based item position and fixed reasons: non-active state, unclassified category, password history, section fields, or a file reference. Positions are specific to the input and cannot serve as stable identifiers or resume tokens. An unflagged item has not been approved for import; the flags identify selected fields that need review, not a complete mapping or loss assessment.
+
 The accepted subset is Stored or Deflate ZIP with exact `export.attributes`, `export.data`, and optional `files/` and direct children. Bounds: 8 MiB input, 128 entries, 256-byte entry names, 8 MiB per declared entry, 24 MiB declared expanded total, 200:1 declared per-entry ratio, 64 KiB attributes and 2 MiB data observed/declared JSON caps, and JSON nesting depth 32. Unsupported shapes or ambiguous archive entries are rejected without returning data.
 
 ## Clipboard cleanup policy
