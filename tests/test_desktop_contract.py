@@ -2,7 +2,9 @@
 
 from html.parser import HTMLParser
 import json
+import os
 from pathlib import Path
+import subprocess
 import unittest
 
 
@@ -29,6 +31,7 @@ class DesktopContractTests(unittest.TestCase):
         config = self.config()
         self.assertEqual(config["build"]["frontendDist"], "../dist")
         self.assertNotIn("devUrl", config["build"])
+        self.assertFalse(config["bundle"]["active"])
         app = config["app"]
         self.assertFalse(app["withGlobalTauri"])
         self.assertEqual(len(app["windows"]), 1)
@@ -56,9 +59,31 @@ class DesktopContractTests(unittest.TestCase):
         parser.feed(html)
         self.assertIn(("main", {"id": "locked-preview"}), parser.tags)
         self.assertIn("Vault locked", html)
+        self.assertIn("No vault is connected", html)
         self.assertFalse({tag for tag, _ in parser.tags} & {"form", "input", "textarea", "iframe", "a"})
         self.assertEqual([attrs for tag, attrs in parser.tags if tag == "script"], [{"type": "module", "src": "./main.js"}])
         self.assertEqual([attrs for tag, attrs in parser.tags if tag == "link"], [{"rel": "stylesheet", "href": "./shell.css"}])
+
+    def test_desktop_lockfile_excludes_sdk_and_fixture_packages(self):
+        lock = (HOST / "Cargo.lock").read_text(encoding="utf-8")
+        self.assertNotRegex(lock, r'(?m)^name = "(?:bitwarden-|deephatch-(?:sdk-|fixture-|prelogin|import-))')
+
+    def test_desktop_defaults_to_only_the_packaged_protocol(self):
+        manifest = (HOST / "Cargo.toml").read_text(encoding="utf-8")
+        self.assertRegex(manifest, r'(?m)^default\s*=\s*\[\s*"custom-protocol"\s*\]\s*$')
+
+    def test_repository_ignores_finder_metadata_at_any_depth(self):
+        for path in (".DS_Store", "src-tauri/tests/.DS_Store"):
+            with self.subTest(path=path):
+                result = subprocess.run(
+                    ["git", "-c", f"core.excludesFile={os.devnull}",
+                     "check-ignore", "-v", "--no-index", "--", path],
+                    cwd=ROOT,
+                    text=True,
+                    capture_output=True,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertRegex(result.stdout, r"^\.gitignore:\d+:\.DS_Store\t")
 
 
 if __name__ == "__main__":
