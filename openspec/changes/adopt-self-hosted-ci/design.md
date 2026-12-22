@@ -17,6 +17,24 @@ Use native architecture throughout. A lease is physical-host-wide, including Mac
 
 Passive preflight means read-only inventory, observing existing queue and host signals, and assessing capabilities without job execution, VM starts, container launches, dependency installations, or load generation. Run diagnostics that create load, provision dependencies or isolation, and start builds only in the approved execution stage after passive gates pass. Test cleanup and runtime ceilings on just one host at a time before platform CI. Set per-host limits based on measured capacity and verify them under a bounded representative run. Treat the proposed disk minimums as startup gates and retain margin for OS and Docker growth.
 
+## Operator preflight
+
+From the repository root, run the passive inventory on the Mac and send it over SSH standard input to Acer. Set `MAC_EXTERNAL_VOLUME_UUID` to the expected external volume UUID and `ACER_SSH_TARGET` to the approved SSH destination. Use the verified Docker data path if it differs from the example.
+
+```sh
+rtk python3 -B ci/local/host_readiness.py --mac-external-volume-uuid "$MAC_EXTERNAL_VOLUME_UUID"
+rtk ssh "$ACER_SSH_TARGET" 'python3 -B - --linux-docker-path /var/lib/docker' < ci/local/host_readiness.py
+rtk python3 -B -m unittest discover -s tests -p 'test_*ci*.py' -v
+```
+
+From the repository root in an already-running Windows guest with authorized console access, run the passive guest probe in PowerShell.
+
+```powershell
+.\ci\local\windows_readiness.ps1
+```
+
+Review the JSON hold reasons and omit volume IDs from shared evidence. The probes report inventory only and always set `workload_authorized` to `false`. The offline tests exercise admission and merge decisions. The in-process policy does not provide a live cross-process lock, independent watchdog, or workload launcher. Keep builds paused until the live controls and host gates are verified.
+
 ## Advoura priority and isolation
 
 Use an existing read-only view of all queued and running Advoura Forgejo jobs. Validate completeness, pagination, scheduling transitions, and freshness. Treat unknown, stale, inconsistent, rate-limited, or missing observations and unhealthy host signals as busy. Acquire a DeepHatch lease per physical host, then recheck Advoura and host pressure immediately before launch. For an eventual GitHub runner, also recheck before making it available and at assignment. Renew the lease only while conditions stay safe. An independent watchdog revokes the lease if the launcher stalls or loses its signal.
