@@ -1,0 +1,30 @@
+[
+  {
+    "id": "synthetic-note-south",
+    "kind": "secure_note",
+    "title": "Shared title",
+    "notes": "Synthetic detail for the south note."
+  },
+  {
+    "id": "synthetic-card",
+    "kind": "card",
+    "title": "Sample card"
+  },
+  {
+    "id": "synthetic-note-unicode",
+    "kind": "secure_note",
+    "title": "Café 東京 🐣",
+    "notes": "Synthetic Unicode detail. Mañana, 東京, 🐣."
+  },
+  {
+    "id": "synthetic-note-north",
+    "kind": "secure_note",
+    "title": "Shared title",
+    "notes": "Synthetic detail for the north note."
+  },
+  {
+    "id": "synthetic-identity",
+    "kind": "identity",
+    "title": "Sample identity"
+  }
+]
