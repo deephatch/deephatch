@@ -3,7 +3,9 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use deephatch_core::kdf_policy::{AdvertisedKdf, ValidatedKdf, validate_prelogin_kdf};
 use serde::Deserialize;
 
-use crate::{Object, PasswordPrelogin, SaltSource, vaultwarden_loopback_fixture::ROUNDTRIP_ACCOUNT};
+use crate::{
+    Object, PasswordPrelogin, SaltSource, vaultwarden_loopback_fixture::ROUNDTRIP_ACCOUNT,
+};
 
 pub const PASSWORD_TOKEN_URL: &str = "https://127.0.0.1:18280/identity/connect/token";
 pub const MAX_LOGIN_RESPONSE_BYTES: usize = 16 * 1024;
