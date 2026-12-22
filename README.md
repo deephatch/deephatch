@@ -42,6 +42,14 @@ Native title search uses an in-memory index of titles for all listed item kinds.
 
 The native owner binds a search request to the current unlock and collection before any delay. Lock, suspend, and collection replacement reject earlier requests. Search queries are used only during the call and produce no telemetry. The owner releases the in-memory index on lock or suspend.
 
+The offline browse tests also check all result pages and selection revocation on lock with 10,000 deterministic synthetic notes. To measure search latency with the same collection, run:
+
+```sh
+cargo test --locked --offline --release --test vault_browse measure_title_search_10k -- --ignored --exact --nocapture
+```
+
+The measurement reports local p50 and p95 for broad and narrow first pages, a search with no matches, and the broad last page. It times native request binding and result publication against an already installed in-memory collection. It excludes collection creation, sync, and desktop rendering. It prints only case labels and timings and imposes no timing assertions.
+
 ## Run the locked desktop preview
 
 From the repository root, with Node.js 22 or newer, Rust 1.100.1, and the [Tauri platform prerequisites](https://v2.tauri.app/start/prerequisites/):

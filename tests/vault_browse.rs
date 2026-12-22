@@ -539,3 +539,176 @@ fn delayed_title_search_requires_the_original_session_and_collection() {
         );
     }
 }
+
+const SCALE_ITEMS: usize = 10_000;
+const SCALE_BROAD_QUERY: &str = "CAFÉ";
+const SCALE_NARROW_QUERY: &str = "final marker";
+const SCALE_MISSING_QUERY: &str = "absent title";
+
+fn scale_collection() -> BrowseCollection {
+    let items = (1..=SCALE_ITEMS)
+        .rev()
+        .map(|number| {
+            let title = match number {
+                100 | 101 => "Café 東京 shared title".to_owned(),
+                SCALE_ITEMS => "Café 東京 final marker".to_owned(),
+                _ => format!("Café 東京 synthetic section {} 🐣", number % 24),
+            };
+            note(
+                &format!("synthetic-scale-{number:05}"),
+                &title,
+                &format!("Synthetic note contents for item {number}."),
+            )
+        })
+        .collect();
+    BrowseCollection::try_new(items).unwrap()
+}
+
+#[test]
+fn title_search_at_scale_keeps_page_selections_stable_until_lock() {
+    use deephatch_core::vault_browse::TITLE_SEARCH_PAGE_SIZE;
+
+    let mut service = Service::new();
+    let permit = unlock(&mut service);
+    assert!(service.complete_sync(&permit, scale_collection()));
+    let request = service.begin_title_search(&permit).unwrap();
+
+    let mut selections = Vec::new();
+    for offset in (0..SCALE_ITEMS).step_by(TITLE_SEARCH_PAGE_SIZE) {
+        service
+            .publish_title_search(&request, SCALE_BROAD_QUERY, offset, |results| {
+                let next_offset = (offset + TITLE_SEARCH_PAGE_SIZE).min(SCALE_ITEMS);
+                assert_eq!(results.matches.len(), next_offset - offset);
+                assert_eq!(results.has_more, next_offset < SCALE_ITEMS);
+                for (index, row) in results.matches.iter().enumerate() {
+                    let number = offset + index + 1;
+                    assert_eq!(row.id, format!("synthetic-scale-{number:05}"));
+                    if [100, 101, SCALE_ITEMS].contains(&number) {
+                        selections.push((number, row.selection.clone()));
+                    }
+                }
+            })
+            .unwrap();
+    }
+    assert_eq!(selections.len(), 3);
+
+    for (query, expected_id) in [
+        (SCALE_NARROW_QUERY, Some("synthetic-scale-10000")),
+        (SCALE_MISSING_QUERY, None),
+    ] {
+        service
+            .publish_title_search(&request, query, 0, |results| {
+                assert!(!results.has_more);
+                assert_eq!(results.matches.len(), usize::from(expected_id.is_some()));
+                assert_eq!(results.matches.first().map(|row| row.id), expected_id);
+            })
+            .unwrap();
+    }
+
+    for (number, selection) in &selections {
+        service
+            .publish_browse_detail(&permit, selection, |detail| {
+                let BrowseDetail::SecureNote { id, title, notes } = detail else {
+                    panic!("expected a Secure Note");
+                };
+                assert_eq!(id, format!("synthetic-scale-{number:05}"));
+                assert_eq!(notes, format!("Synthetic note contents for item {number}."));
+                if *number != SCALE_ITEMS {
+                    assert_eq!(title, "Café 東京 shared title");
+                }
+            })
+            .unwrap();
+    }
+
+    service.lock(&mut Clipboard);
+    assert!(service.permit().is_none());
+    assert!(permit.cancellation().is_cancelled());
+    assert_eq!(
+        service.publish_title_search(&request, SCALE_BROAD_QUERY, 0, |_| panic!(
+            "locked search published"
+        )),
+        Err(TitleSearchError::StaleSession)
+    );
+    for (_, selection) in &selections {
+        assert_eq!(
+            service
+                .publish_browse_detail(&permit, selection, |_| panic!("locked detail published")),
+            Err(BrowseError::StaleSession)
+        );
+    }
+
+    let new_permit = unlock(&mut service);
+    assert!(matches!(
+        service.begin_title_search(&new_permit),
+        Err(TitleSearchError::CollectionUnavailable)
+    ));
+    assert!(service.complete_sync(&new_permit, scale_collection()));
+    assert_eq!(
+        service.publish_title_search(&request, SCALE_BROAD_QUERY, 0, |_| panic!(
+            "old search published after re-unlock"
+        )),
+        Err(TitleSearchError::StaleSession)
+    );
+    for (_, selection) in &selections {
+        assert_eq!(
+            service.publish_browse_detail(&new_permit, selection, |_| panic!(
+                "old selection published after re-unlock"
+            )),
+            Err(BrowseError::StaleSelection)
+        );
+    }
+}
+
+#[test]
+#[ignore = "manual release-mode measurement"]
+fn measure_title_search_10k() {
+    use deephatch_core::vault_browse::TITLE_SEARCH_PAGE_SIZE;
+    use std::{hint::black_box, time::Instant};
+
+    const WARMUP: usize = 50;
+    const SAMPLES: usize = 500;
+
+    let mut service = Service::new();
+    let permit = unlock(&mut service);
+    assert!(service.complete_sync(&permit, scale_collection()));
+    println!("Native title search over {SCALE_ITEMS} synthetic items ({SAMPLES} samples per case)");
+
+    for (label, query, offset) in [
+        ("broad first page", SCALE_BROAD_QUERY, 0),
+        ("narrow first page", SCALE_NARROW_QUERY, 0),
+        ("no matches", SCALE_MISSING_QUERY, 0),
+        (
+            "broad last page",
+            SCALE_BROAD_QUERY,
+            SCALE_ITEMS - TITLE_SEARCH_PAGE_SIZE,
+        ),
+    ] {
+        let search = || {
+            let request = service.begin_title_search(&permit).unwrap();
+            service
+                .publish_title_search(&request, black_box(query), offset, |results| {
+                    black_box(results);
+                })
+                .unwrap();
+        };
+        for _ in 0..WARMUP {
+            search();
+        }
+        let mut elapsed: Vec<_> = (0..SAMPLES)
+            .map(|_| {
+                let start = Instant::now();
+                search();
+                start.elapsed()
+            })
+            .collect();
+        elapsed.sort_unstable();
+        let percentile_micros = |percentile: usize| {
+            elapsed[(SAMPLES * percentile).div_ceil(100) - 1].as_secs_f64() * 1_000_000.0
+        };
+        println!(
+            "{label:>18}  p50 {:>7.2} µs  p95 {:>7.2} µs",
+            percentile_micros(50),
+            percentile_micros(95)
+        );
+    }
+}
