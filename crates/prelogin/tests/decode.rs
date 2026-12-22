@@ -104,6 +104,19 @@ fn rejects_negative_fractional_string_and_out_of_range_wire_numbers_before_norma
 }
 
 #[test]
+fn requires_named_fields_at_both_prelogin_object_boundaries() {
+    for bad in [
+        br#"["synthetic",{"kdfType":0,"iterations":600000},null,null,null,null]"#.as_slice(),
+        br#"{"salt":"synthetic","kdfSettings":[0,600000,null,null]}"#,
+    ] {
+        assert_eq!(
+            decode_password_prelogin(bad).err(),
+            Some(PreloginError::InvalidResponse)
+        );
+    }
+}
+
+#[test]
 fn rejects_duplicate_extra_and_trailing_fields() {
     for bad in [
         br#"{"kdfSettings":{"kdfType":0,"iterations":600000,"iterations":600000},"salt":"synthetic"}"#.as_slice(),

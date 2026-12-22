@@ -96,6 +96,19 @@ fn explicit_server_salt_is_never_replaced() {
 }
 
 #[test]
+fn fixture_null_salt_still_requires_named_fields_at_both_object_boundaries() {
+    for bad in [
+        br#"[null,{"kdfType":1,"iterations":6,"memory":32,"parallelism":4},1,6,32,4]"#.as_slice(),
+        br#"{"salt":null,"kdfSettings":[1,6,32,4]}"#,
+    ] {
+        assert_eq!(
+            decode_fixture_prelogin(PASSWORD_PRELOGIN_URL, ROUNDTRIP_ACCOUNT, bad).err(),
+            Some(PreloginError::InvalidResponse)
+        );
+    }
+}
+
+#[test]
 fn null_salt_does_not_relax_kdf_alias_or_wire_validation() {
     let cases: &[(&[u8], PreloginError)] = &[
         (br#"{"kdfSettings":{"kdfType":0,"iterations":599999},"salt":null}"#, PreloginError::RejectedKdf(KdfRejection::BelowSecurityFloor)),
