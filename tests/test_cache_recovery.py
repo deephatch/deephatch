@@ -42,10 +42,13 @@ class Candidate:
 class CacheRecoveryTests(unittest.TestCase):
     def setUp(self):
         self.account = Account("vaultwarden", "https://one.invalid/vault", "account-a")
-        self.cache = CacheRecoveryModel(self.account)
-        self.session = self.cache.sign_in(self.account)
         self.first = Candidate(self.account, 1, 1)
         self.second = Candidate(self.account, 1, 2)
+        self.start_session()
+
+    def start_session(self):
+        self.cache = CacheRecoveryModel(self.account)
+        self.session = self.cache.sign_in(self.account)
         self.store(self.session, self.first)
 
     def store(self, session, candidate):
@@ -62,9 +65,6 @@ class CacheRecoveryTests(unittest.TestCase):
         ):
             with self.subTest(account=account):
                 self.assertIsNone(self.cache.sign_in(account))
-                self.cache.files[1] = replace(self.first, account=account)
-                self.assertIsNone(self.cache.read(self.session))
-        self.cache.files[1] = self.first
         self.assertIsNone(self.cache.sign_in(self.account, online=False))
         self.assertEqual(self.cache.read(self.session), self.first)
 
@@ -103,22 +103,51 @@ class CacheRecoveryTests(unittest.TestCase):
                 self.assertEqual(self.cache.read(self.session), self.first)
 
     def test_missing_corrupt_or_replayed_commit_requires_fresh_online_sync(self):
-        self.store(self.session, self.second)
+        third = replace(self.second, generation=3)
+        fourth = replace(self.second, generation=4)
         for current in (
             None,
             replace(self.second, complete=False),
             replace(self.second, authenticated=False),
             replace(self.second, supported=False),
             replace(self.second, meets_policy=False),
+            replace(self.second, account=replace(self.account, subject="account-b")),
+            replace(self.second, account=replace(self.account, endpoint="https://two.invalid/vault")),
+            replace(self.second, account=replace(self.account, endpoint="https://one.invalid/other")),
+            replace(self.second, account=replace(self.account, target="bitwarden-cloud")),
             self.first,
         ):
             with self.subTest(current=current):
+                self.start_session()
+                self.store(self.session, self.second)
+                stale = self.cache.begin_sync(self.session)
+                self.assertTrue(self.cache.prepare(stale, third))
+
                 self.cache.files[2] = current
                 self.assertIn(1, self.cache.files)
                 self.assertIsNone(self.cache.read(self.session))
-        third = replace(self.second, generation=3)
-        self.store(self.session, third)
-        self.assertEqual(self.cache.read(self.session), third)
+                self.assertIsNone(self.cache.begin_sync(self.session))
+                self.assertFalse(self.cache.prepare(stale, fourth))
+                self.assertFalse(self.cache.commit(stale, 3))
+                self.assertIsNone(self.cache.sign_in(self.account, online=False))
+
+                # Restoring the old bytes cannot make the old generation usable.
+                self.cache.files[2] = self.second
+                fresh = self.cache.sign_in(self.account)
+                self.assertIsNone(self.cache.read(fresh))
+                self.assertFalse(self.cache.commit(self.cache.begin_sync(fresh), 3))
+                self.store(fresh, fourth)
+                self.assertEqual(self.cache.read(fresh), fourth)
+                self.assertIsNone(self.cache.read(self.session))
+
+    def test_restart_requires_rebuild_when_commit_is_invalid(self):
+        self.cache.files[1] = replace(self.first, authenticated=False)
+        self.cache.restart()
+        self.cache.files[1] = self.first
+        fresh = self.cache.sign_in(self.account)
+        self.assertIsNone(self.cache.read(fresh))
+        self.store(fresh, self.second)
+        self.assertEqual(self.cache.read(fresh), self.second)
 
     def test_unavailable_commit_authority_never_falls_back_to_local_files(self):
         permit = self.cache.begin_sync(self.session)
@@ -182,6 +211,7 @@ class CacheRecoveryModel:
         self.logout_pending = False
         self.session = None
         self.committed = 0
+        self.recovery_required = False
         self.files = {}
         self.prepared_by = {}
 
@@ -217,14 +247,23 @@ class CacheRecoveryModel:
         if not self._valid(self.files.get(generation), generation):
             return False
         self.committed = generation
+        self.recovery_required = False
         del self.prepared_by[generation]
         return True
 
     def read(self, session):
-        if self._authorized(session) and self.committed:
-            candidate = self.files.get(self.committed)
-            if self._valid(candidate, self.committed):
-                return candidate
+        if self._authorized(session):
+            return self._read_committed()
+        return None
+
+    def _read_committed(self):
+        if not self.committed or self.recovery_required:
+            return None
+        candidate = self.files.get(self.committed)
+        if self._valid(candidate, self.committed):
+            return candidate
+        self.lock()
+        self.recovery_required = True
         return None
 
     def lock(self):
@@ -238,6 +277,7 @@ class CacheRecoveryModel:
             return False
         self.active = False
         self.committed = 0
+        self.recovery_required = False
         self.logout_pending = False
         return True
 
@@ -249,6 +289,7 @@ class CacheRecoveryModel:
                 number: candidate for number, candidate in self.files.items()
                 if number == self.committed and self.active
             }
+            self._read_committed()
 
     def enroll(self, account):
         assert self.authority_available and not self.active and account == self.account
