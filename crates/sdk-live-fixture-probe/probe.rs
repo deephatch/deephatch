@@ -29,6 +29,7 @@ enum ProbeError {
     LocalInput,
     Prelogin(TokenTransportError),
     Sync(SyncTransportError),
+    WrongPasswordExchange(TokenTransportError),
     WrongPasswordUnexpectedlyAccepted,
 }
 
@@ -225,11 +226,13 @@ fn run_live_fixture() -> Result<(), ProbeError> {
     };
     let mut gate: SessionGate<Zeroizing<String>> = SessionGate::new();
     let rejected = gate.begin_unlock().ok_or(ProbeError::Session)?;
-    match exchange_one_fixture_note(&ca, wrong) {
-        Err(ProbeError::Sync(SyncTransportError::Token(TokenTransportError::UnexpectedStatus))) => {
-        }
+    let wrong_attempt = FixturePasswordAttempt::begin(&ca).map_err(ProbeError::Prelogin)?;
+    match wrong_attempt
+        .exchange(|params, salt| derive_fixture_auth(params, salt, wrong).map_err(|_| ()))
+    {
+        Err(TokenTransportError::InvalidFixtureCredentials) => {}
         Ok(_) => return Err(ProbeError::WrongPasswordUnexpectedlyAccepted),
-        Err(error) => return Err(error),
+        Err(error) => return Err(ProbeError::WrongPasswordExchange(error)),
     }
     if gate.finish_unlock(rejected, None) || gate.permit().is_some() {
         return Err(ProbeError::Session);
@@ -246,7 +249,7 @@ fn run_live_fixture() -> Result<(), ProbeError> {
     // copying, displaying or embedding the fixture note's plaintext.
     check_and_lock(&mut gate, |note| !note.trim().is_empty())?;
     println!(
-        "Synthetic fixture: wrong password denied; read-only SDK note decryption passed; local lock denied the prior permit."
+        "Synthetic fixture: credential rejection confirmed; read-only SDK note decryption passed; local lock denied the prior permit."
     );
     Ok(())
 }

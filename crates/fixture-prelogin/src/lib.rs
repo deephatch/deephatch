@@ -142,6 +142,19 @@ enum FixtureEndpoint {
 }
 
 impl FixtureEndpoint {
+    fn response_cap(&self, status: StatusCode, success_cap: usize) -> Option<usize> {
+        match (status, self) {
+            (StatusCode::OK, _) => Some(success_cap),
+            #[cfg(feature = "vaultwarden-loopback-token-fixture")]
+            (StatusCode::BAD_REQUEST, Self::Token) => Some(token::MAX_REJECTION_RESPONSE_BYTES),
+            #[cfg(all(test, feature = "vaultwarden-loopback-token-fixture"))]
+            (StatusCode::BAD_REQUEST, Self::TokenPort(_)) => {
+                Some(token::MAX_REJECTION_RESPONSE_BYTES)
+            }
+            _ => None,
+        }
+    }
+
     #[cfg(feature = "vaultwarden-loopback-sync-fixture")]
     fn is_sync(&self) -> bool {
         match self {
@@ -202,7 +215,7 @@ enum PlanMethod {
 fn bounded_exchange(
     request: ExchangePlan<'_>,
     into: &mut Vec<u8>,
-) -> Result<(), HttpTransportError> {
+) -> Result<StatusCode, HttpTransportError> {
     let ExchangePlan {
         endpoint,
         trust,
@@ -253,9 +266,10 @@ fn bounded_exchange(
         }
     }
     .map_err(|_| HttpTransportError::RequestFailed)?;
-    if response.status() != StatusCode::OK {
-        return Err(HttpTransportError::UnexpectedStatus);
-    }
+    let status = response.status();
+    let cap = endpoint
+        .response_cap(status, cap)
+        .ok_or(HttpTransportError::UnexpectedStatus)? as u64;
     let headers = response.headers();
     let single = |name: HeaderName| -> Result<Option<&HeaderValue>, ()> {
         let mut values = headers.get_all(name).iter();
@@ -280,7 +294,6 @@ fn bounded_exchange(
         Ok(Some(h)) if h.to_str().is_ok_and(|s| s.eq_ignore_ascii_case("identity")) => (),
         _ => return Err(HttpTransportError::UnexpectedEncoding),
     }
-    let cap = cap as u64;
     let declared = match single(header::CONTENT_LENGTH) {
         Ok(None) => None,
         Ok(Some(h)) => Some(
@@ -292,8 +305,10 @@ fn bounded_exchange(
         ),
         Err(()) => return Err(HttpTransportError::BodyReadFailed),
     };
-    if declared.is_some() && headers.contains_key(header::TRANSFER_ENCODING) {
-        return Err(HttpTransportError::BodyReadFailed);
+    match single(header::TRANSFER_ENCODING) {
+        Ok(None) => (),
+        Ok(Some(h)) if declared.is_none() && h.as_bytes().eq_ignore_ascii_case(b"chunked") => (),
+        _ => return Err(HttpTransportError::BodyReadFailed),
     }
     if declared.is_some_and(|len| len > cap) {
         return Err(HttpTransportError::ResponseTooLarge);
@@ -308,7 +323,10 @@ fn bounded_exchange(
     if into.len() as u64 > cap {
         return Err(HttpTransportError::ResponseTooLarge);
     }
-    Ok(())
+    if declared.is_some_and(|len| len != into.len() as u64) {
+        return Err(HttpTransportError::BodyReadFailed);
+    }
+    Ok(status)
 }
 
 #[cfg(feature = "vaultwarden-loopback-sync-fixture")]

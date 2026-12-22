@@ -14,8 +14,8 @@ use super::{FixtureOrigin, FixturePasswordAttempt, TokenTransportError};
 use crate::{
     TransportError,
     testing::{
-        DUMMY, PRELOGIN, accept, bind, certificate, envelope, exchange, ok_json, prelogin_reply,
-        response, script, tls_server, token_body,
+        CREDENTIAL_REJECTION, DUMMY, PRELOGIN, accept, bind, certificate, envelope, exchange,
+        ok_json, prelogin_reply, response, script, tls_server, token_body,
     },
 };
 
@@ -136,6 +136,169 @@ fn token_redirect_is_not_followed() {
         canary.accept().unwrap_err().kind(),
         std::io::ErrorKind::WouldBlock
     );
+}
+
+#[test]
+fn recognizes_the_pinned_credential_rejection_only_at_the_token_endpoint() {
+    let headers = format!(
+        "Content-Type: application/json\r\nContent-Length: {}\r\n",
+        CREDENTIAL_REJECTION.len()
+    );
+    let rejection = response("400 Bad Request", &headers, CREDENTIAL_REJECTION);
+    assert!(matches!(
+        exchange(PRELOGIN, &rejection),
+        Err(TokenTransportError::InvalidFixtureCredentials)
+    ));
+    let cert = certificate("127.0.0.1");
+    let result = script(&cert, &[prelogin_reply(&rejection)], |origin| {
+        FixturePasswordAttempt::begin_at(origin, cert.cert.pem().as_bytes())
+    });
+    assert!(matches!(
+        result,
+        Err(TokenTransportError::Prelogin(
+            TransportError::UnexpectedStatus
+        ))
+    ));
+
+    for status in [
+        "302 Found",
+        "401 Unauthorized",
+        "429 Too Many Requests",
+        "503 Service Unavailable",
+    ] {
+        assert!(
+            matches!(
+                exchange(PRELOGIN, &response(status, &headers, CREDENTIAL_REJECTION)),
+                Err(TokenTransportError::UnexpectedStatus)
+            ),
+            "{status}"
+        );
+    }
+    assert!(matches!(
+        exchange(PRELOGIN, &ok_json(CREDENTIAL_REJECTION)),
+        Err(TokenTransportError::Rejected(_))
+    ));
+}
+
+#[test]
+fn unrelated_400_responses_do_not_establish_credential_rejection() {
+    const MESSAGE: &str = "Username or password is incorrect. Try again";
+    let changed_message = |other| CREDENTIAL_REJECTION.replace(MESSAGE, other);
+    let cases = [
+        ("request validation", changed_message("Scope not supported")),
+        (
+            "disabled user",
+            changed_message("This user has been disabled"),
+        ),
+        (
+            "login rate limit",
+            changed_message("Too many login requests"),
+        ),
+        (
+            "MFA required",
+            r#"{"error":"invalid_grant","TwoFactorProviders":[0]}"#.into(),
+        ),
+        ("malformed JSON", "{".into()),
+        ("trailing data", format!("{CREDENTIAL_REJECTION} {{}}")),
+        ("message only", format!(r#"{{"message":"{MESSAGE}"}}"#)),
+        (
+            "positional error model",
+            CREDENTIAL_REJECTION.replace(
+                &format!(r#"{{"message": "{MESSAGE}", "object": "error"}}"#),
+                &format!(r#"["{MESSAGE}", "error"]"#),
+            ),
+        ),
+        (
+            "conflicting messages",
+            CREDENTIAL_REJECTION.replacen(MESSAGE, "Policy violation", 1),
+        ),
+        (
+            "duplicated message",
+            CREDENTIAL_REJECTION.replace(
+                r#""object": "error""#,
+                &format!(r#""object": "error", "message": "{MESSAGE}""#),
+            ),
+        ),
+        (
+            "unknown field",
+            CREDENTIAL_REJECTION.replace(r#""error": """#, r#""policy": "blocked", "error": """#),
+        ),
+        (
+            "conflicting OAuth error",
+            CREDENTIAL_REJECTION.replace(r#""error": """#, r#""error": "invalid_request""#),
+        ),
+    ];
+    for (case, body) in cases {
+        assert!(
+            matches!(
+                exchange(
+                    PRELOGIN,
+                    &response(
+                        "400 Bad Request",
+                        "Content-Type: application/json\r\n",
+                        &body
+                    )
+                ),
+                Err(TokenTransportError::UnexpectedStatus)
+            ),
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn token_400_evidence_requires_a_bounded_well_framed_json_body() {
+    let json = "Content-Type: application/json\r\n";
+    let oversized = format!(
+        "{CREDENTIAL_REJECTION}{}",
+        " ".repeat(super::MAX_REJECTION_RESPONSE_BYTES + 1 - CREDENTIAL_REJECTION.len())
+    );
+    for (headers, body, expected) in [
+        (
+            "Content-Type: text/html\r\n".to_owned(),
+            CREDENTIAL_REJECTION.to_owned(),
+            TokenTransportError::UnexpectedContentType,
+        ),
+        (
+            format!("{json}Content-Encoding: gzip\r\n"),
+            CREDENTIAL_REJECTION.to_owned(),
+            TokenTransportError::UnexpectedEncoding,
+        ),
+        (
+            format!(
+                "{json}Content-Length: {}\r\n",
+                CREDENTIAL_REJECTION.len() + 1
+            ),
+            CREDENTIAL_REJECTION.to_owned(),
+            TokenTransportError::BodyReadFailed,
+        ),
+        (
+            format!(
+                "{json}Content-Length: {}\r\nTransfer-Encoding: chunked\r\n",
+                CREDENTIAL_REJECTION.len()
+            ),
+            CREDENTIAL_REJECTION.to_owned(),
+            TokenTransportError::BodyReadFailed,
+        ),
+        (
+            format!("{json}Content-Length: {}\r\n", oversized.len()),
+            oversized.clone(),
+            TokenTransportError::ResponseTooLarge,
+        ),
+        (
+            format!("{json}Transfer-Encoding: chunked\r\n"),
+            format!("{:X}\r\n{oversized}\r\n0\r\n\r\n", oversized.len()),
+            TokenTransportError::ResponseTooLarge,
+        ),
+    ] {
+        assert!(
+            matches!(
+                exchange(PRELOGIN, &response("400 Bad Request", &headers, &body)),
+                Err(error) if error == expected
+            ),
+            "{expected:?}"
+        );
+    }
 }
 
 #[test]
