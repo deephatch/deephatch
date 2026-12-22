@@ -241,9 +241,35 @@ fn duplicate_ids_across_types_and_ambiguous_ids_reject_whole_collections() {
         .err(),
         Some(BrowseInputError::DuplicateItemId)
     );
-    for id in ["", " ", " leading", "trailing ", "two words", "a\n", "a\0"] {
+    for id in [
+        "",
+        " ",
+        " leading",
+        "trailing ",
+        "two words",
+        "a\u{00A0}b",
+        "a\n",
+        "a\0",
+        "a\u{0085}b",
+    ] {
         assert_eq!(
             BrowseCollection::try_new(vec![note(id, "Title", "")]).err(),
+            Some(BrowseInputError::InvalidItemId),
+        );
+    }
+}
+
+#[test]
+fn collection_ids_are_bounded_in_utf8_bytes() {
+    for id in ["a".repeat(128), "é".repeat(64)] {
+        assert_eq!(id.len(), 128);
+        assert!(BrowseCollection::try_new(vec![note(&id, "Title", "")]).is_ok());
+    }
+
+    for id in ["a".repeat(129), format!("a{}", "é".repeat(64))] {
+        assert_eq!(id.len(), 129);
+        assert_eq!(
+            BrowseCollection::try_new(vec![note(&id, "Title", "")]).err(),
             Some(BrowseInputError::InvalidItemId),
         );
     }

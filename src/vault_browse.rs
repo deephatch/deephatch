@@ -4,6 +4,16 @@ use std::sync::Arc;
 
 use crate::{SessionPermit, vault_service::VaultService};
 
+pub const MAX_ITEM_ID_BYTES: usize = 128;
+
+/// Accepts opaque IDs of 1–128 UTF-8 bytes without whitespace or control characters.
+pub fn is_valid_item_id(item_id: &str) -> bool {
+    (1..=MAX_ITEM_ID_BYTES).contains(&item_id.len())
+        && !item_id
+            .chars()
+            .any(|ch| ch.is_whitespace() || ch.is_control())
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UnsupportedItemKind {
     Login,
@@ -55,17 +65,10 @@ pub struct BrowseCollection {
 }
 
 impl BrowseCollection {
-    /// IDs are exact and case-sensitive. Empty IDs, whitespace or control
-    /// characters in IDs, and repeated IDs invalidate the entire collection.
-    /// Titles and Secure Note text are preserved verbatim.
+    /// Invalid or repeated IDs reject the entire collection. IDs are compared
+    /// exactly. Titles and Secure Note text are preserved verbatim.
     pub fn try_new(mut items: Vec<BrowseItem>) -> Result<Self, BrowseInputError> {
-        if items.iter().any(|item| {
-            item.id().is_empty()
-                || item
-                    .id()
-                    .chars()
-                    .any(|ch| ch.is_whitespace() || ch.is_control())
-        }) {
+        if items.iter().any(|item| !is_valid_item_id(item.id())) {
             return Err(BrowseInputError::InvalidItemId);
         }
 
