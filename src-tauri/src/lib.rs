@@ -1,7 +1,12 @@
 //! Native host for the locked DeepHatch preview.
 
-use deephatch_core::SessionGate;
+pub mod command_boundary;
+
+use deephatch_core::{vault_browse::BrowseCollection, vault_service::VaultService};
 use tauri::{Manager, Url, WebviewWindowBuilder, webview::NewWindowResponse};
+
+const MAIN_WINDOW_LABEL: &str = "main";
+type PreviewVault = VaultService<(), BrowseCollection, ()>;
 
 #[cfg(feature = "shell-smoke")]
 const SMOKE_TARGET: &str = "https://deephatch-shell-test.invalid/denied";
@@ -26,9 +31,9 @@ pub fn allows_shell_document(url: &Url) -> bool {
 /// Creates the UI-only shell. No app commands, plugins, or vault operations are exposed.
 pub fn run() -> tauri::Result<()> {
     tauri::Builder::default()
-        .manage(SessionGate::<()>::new())
+        .manage(PreviewVault::new())
         .setup(|app| {
-            if app.state::<SessionGate<()>>().permit().is_some() {
+            if app.state::<PreviewVault>().permit().is_some() {
                 return Err("desktop preview must start locked".into());
             }
             let config = app
@@ -36,7 +41,7 @@ pub fn run() -> tauri::Result<()> {
                 .app
                 .windows
                 .iter()
-                .find(|window| window.label == "main" && !window.create)
+                .find(|window| window.label == MAIN_WINDOW_LABEL && !window.create)
                 .ok_or("missing guarded main window configuration")?;
             let builder = WebviewWindowBuilder::from_config(app, config)?
                 .on_navigation(|url| {
