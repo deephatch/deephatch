@@ -1,10 +1,12 @@
-//! Native read-only browsing of one validated collection in an unlocked vault.
+//! Native read-only browsing and title search in an unlocked vault.
 
 use std::sync::Arc;
 
 use crate::{SessionPermit, vault_service::VaultService};
 
 pub const MAX_ITEM_ID_BYTES: usize = 128;
+pub const MAX_TITLE_QUERY_BYTES: usize = 256;
+pub const TITLE_SEARCH_PAGE_SIZE: usize = 100;
 
 /// Accepts opaque IDs of 1–128 UTF-8 bytes without whitespace or control characters.
 pub fn is_valid_item_id(item_id: &str) -> bool {
@@ -45,6 +47,12 @@ pub enum BrowseItem {
 }
 
 impl BrowseItem {
+    fn title(&self) -> &str {
+        match self {
+            Self::SecureNote { title, .. } | Self::Unsupported { title, .. } => title,
+        }
+    }
+
     fn id(&self) -> &str {
         match self {
             Self::SecureNote { id, .. } | Self::Unsupported { id, .. } => id,
@@ -61,6 +69,7 @@ pub enum BrowseInputError {
 /// An immutable snapshot for the search-index slot in `VaultService`.
 pub struct BrowseCollection {
     items: Vec<BrowseItem>,
+    lowercase_titles: Vec<String>,
     identity: Arc<()>,
 }
 
@@ -77,10 +86,29 @@ impl BrowseCollection {
             return Err(BrowseInputError::DuplicateItemId);
         }
 
+        let lowercase_titles = items.iter().map(|item| lowercase(item.title())).collect();
         Ok(Self {
             items,
+            lowercase_titles,
             identity: Arc::new(()),
         })
+    }
+
+    fn summary(&self, position: usize) -> BrowseSummary<'_> {
+        let item = &self.items[position];
+        let kind = match item {
+            BrowseItem::SecureNote { .. } => BrowseItemKind::SecureNote,
+            BrowseItem::Unsupported { kind, .. } => BrowseItemKind::Unsupported(*kind),
+        };
+        BrowseSummary {
+            id: item.id(),
+            title: item.title(),
+            kind,
+            selection: BrowseSelection {
+                collection_identity: Arc::clone(&self.identity),
+                position,
+            },
+        }
     }
 }
 
@@ -119,6 +147,30 @@ pub enum BrowseError {
     StaleSelection,
 }
 
+/// A native request bound to the collection and unlock that issued it. The
+/// request contains no query, results, or reference to item contents.
+pub struct TitleSearchRequest {
+    permit: SessionPermit,
+    collection_identity: Arc<()>,
+}
+
+pub struct TitleSearchResults<'a> {
+    pub matches: &'a [BrowseSummary<'a>],
+    pub has_more: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TitleSearchError {
+    StaleSession,
+    CollectionUnavailable,
+    StaleCollection,
+    QueryTooLong,
+}
+
+fn lowercase(text: &str) -> String {
+    text.chars().flat_map(char::to_lowercase).collect()
+}
+
 impl<S, ClipboardToken> VaultService<S, BrowseCollection, ClipboardToken> {
     /// Publish summaries in ascending ID order on the serialized native owner.
     /// The callback must deliver synchronously and keep results native.
@@ -129,34 +181,78 @@ impl<S, ClipboardToken> VaultService<S, BrowseCollection, ClipboardToken> {
     ) -> Result<(), BrowseError> {
         self.with_session(permit, |_, collection| {
             let collection = collection.ok_or(BrowseError::CollectionUnavailable)?;
-            let summaries: Vec<_> = collection
-                .items
-                .iter()
-                .enumerate()
-                .map(|(position, item)| {
-                    let (id, title, kind) = match item {
-                        BrowseItem::SecureNote { id, title, .. } => {
-                            (id, title, BrowseItemKind::SecureNote)
-                        }
-                        BrowseItem::Unsupported { id, title, kind } => {
-                            (id, title, BrowseItemKind::Unsupported(*kind))
-                        }
-                    };
-                    BrowseSummary {
-                        id,
-                        title,
-                        kind,
-                        selection: BrowseSelection {
-                            collection_identity: Arc::clone(&collection.identity),
-                            position,
-                        },
-                    }
-                })
+            let summaries: Vec<_> = (0..collection.items.len())
+                .map(|position| collection.summary(position))
                 .collect();
             publish(&summaries);
             Ok(())
         })
         .ok_or(BrowseError::StaleSession)?
+    }
+
+    /// Bind a request before deferring it. A replacement collection or a new
+    /// unlock requires a new request.
+    pub fn begin_title_search(
+        &self,
+        permit: &SessionPermit,
+    ) -> Result<TitleSearchRequest, TitleSearchError> {
+        self.with_session(permit, |_, collection| {
+            let collection = collection.ok_or(TitleSearchError::CollectionUnavailable)?;
+            Ok(TitleSearchRequest {
+                permit: permit.clone(),
+                collection_identity: Arc::clone(&collection.identity),
+            })
+        })
+        .ok_or(TitleSearchError::StaleSession)?
+    }
+
+    /// Match a trimmed, lowercase title substring and publish a borrowed
+    /// page in ascending ID order. Offset counts preceding matching rows.
+    /// Run and deliver the search synchronously on the serialized native owner.
+    pub fn publish_title_search(
+        &self,
+        request: &TitleSearchRequest,
+        query: &str,
+        offset: usize,
+        publish: impl FnOnce(TitleSearchResults<'_>),
+    ) -> Result<(), TitleSearchError> {
+        self.with_session(&request.permit, |_, collection| {
+            let collection = collection.ok_or(TitleSearchError::CollectionUnavailable)?;
+            if !Arc::ptr_eq(&collection.identity, &request.collection_identity) {
+                return Err(TitleSearchError::StaleCollection);
+            }
+            if query.len() > MAX_TITLE_QUERY_BYTES {
+                return Err(TitleSearchError::QueryTooLong);
+            }
+
+            let query = query.trim();
+            if query.is_empty() {
+                publish(TitleSearchResults {
+                    matches: &[],
+                    has_more: false,
+                });
+                return Ok(());
+            }
+
+            let query = lowercase(query);
+            let mut positions = collection
+                .lowercase_titles
+                .iter()
+                .enumerate()
+                .filter(|(_, title)| title.contains(query.as_str()))
+                .skip(offset);
+            let matches: Vec<_> = positions
+                .by_ref()
+                .take(TITLE_SEARCH_PAGE_SIZE)
+                .map(|(position, _)| collection.summary(position))
+                .collect();
+            publish(TitleSearchResults {
+                matches: &matches,
+                has_more: positions.next().is_some(),
+            });
+            Ok(())
+        })
+        .ok_or(TitleSearchError::StaleSession)?
     }
 
     /// Borrow details for a selection from this session's installed collection.

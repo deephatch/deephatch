@@ -30,13 +30,17 @@ On every pull request and branch push, the [Verify workflow](.github/workflows/v
 
 Every change needs test evidence, including documentation and configuration changes. Record it in a GitHub issue and reference that issue in every commit (`Refs #<number>`).
 
-## Verify native read-only browsing
+## Verify native read-only browsing and title search
 
 Run `cargo test --locked --offline --test vault_browse` for offline tests based on the synthetic dataset from [#22](https://github.com/deephatch/deephatch/issues/22).
 
 A native caller can install a validated collection through `VaultService` with the original sync permit. The list returns IDs, titles, item kinds, and opaque selections in ascending ID order. A detail request borrows the selected Secure Note text. Other item types have an explicit unsupported state and carry no type-specific data. ID matching is exact and case-sensitive. IDs must be 1–128 UTF-8 bytes and contain no whitespace or control characters. Invalid or duplicate IDs reject the collection. Duplicate titles are valid.
 
 List and detail publication run synchronously on the native session owner. Lock and suspend drop the collection and revoke old permits. A selection requires the collection that issued it, so callers must refresh the list after replacement or re-unlock. The callbacks borrow text for their duration. A caller that copies it owns that copy and must handle its lifetime. The tests use in-memory data. The desktop preview still opens locked, and live fixture integration is gated separately.
+
+Native title search uses an in-memory index of titles for all listed item kinds. It trims whitespace and matches a contiguous substring after lowercasing each Unicode character. Accents and composed versus decomposed forms remain distinct. Blank queries return no matches. Queries are limited to 256 UTF-8 bytes before trimming. Results use the browse selections and come in pages of up to 100 matches in ascending ID order. The caller can use the match offset to read subsequent pages when a page reports more results.
+
+The native owner binds a search request to the current unlock and collection before any delay. Lock, suspend, and collection replacement reject earlier requests. Search queries are used only during the call and produce no telemetry. The owner releases the in-memory index on lock or suspend.
 
 ## Run the locked desktop preview
 
