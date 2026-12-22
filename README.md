@@ -137,13 +137,15 @@ Preserve the test-only target's checked-in lock. The yanked `p521` pin and the o
 
 ## Test the offline synthetic vault dataset
 
-The [dataset manifest](dev/vaultwarden/synthetic-dataset.json) has three Secure Notes, including two with the same title and one with a Unicode title and body. It also includes card and identity entries for future unsupported-type browse tests.
+The [dataset manifest](dev/vaultwarden/synthetic-dataset.json) has three Secure Notes, including two with the same title and one with a Unicode title and body. The card and identity entries exercise unsupported item details.
 
 ```sh
 python3 -B -m unittest discover -s tests -p test_synthetic_vault_dataset.py -v
 ```
 
 Run from the repository root. Each loader call reads the checked-in manifest into a fresh in-memory snapshot. The manifest IDs are stable fixture keys so tests can select a specific item after reordering or when titles match. Errors use fixed messages without item data or input paths. Live fixture provisioning and native browse coverage remain follow-up work for [#22](https://github.com/deephatch/deephatch/issues/22).
+
+The [offline synthetic vault browser](dev/vault-browser/README.md) bundles this manifest into a standalone HTML demo that opens directly in a browser.
 
 ## Test the offline 1PUX inventory preview
 
