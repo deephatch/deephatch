@@ -2,6 +2,7 @@
 
 pub mod clipboard_expiry;
 pub mod kdf_policy;
+pub mod vault_browse;
 pub mod vault_service;
 
 use std::sync::{

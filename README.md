@@ -26,6 +26,14 @@ The checks verify the architecture, README links, and repository license, then e
 
 Every change needs test evidence, including documentation and configuration changes. Record it in a GitHub issue and reference that issue in every commit (`Refs #<number>`).
 
+## Verify native read-only browsing
+
+Run `cargo test --locked --offline --test vault_browse` for offline tests based on the synthetic dataset from [#22](https://github.com/deephatch/deephatch/issues/22).
+
+A native caller can install a validated collection through `VaultService` with the original sync permit. The list returns IDs, titles, item kinds, and opaque selections in ascending ID order. A detail request borrows the selected Secure Note text. Other item types have an explicit unsupported state and carry no type-specific data. ID matching is exact and case-sensitive. Empty IDs, whitespace or control characters in IDs, and duplicate IDs reject the collection. Duplicate titles are valid.
+
+List and detail publication run synchronously on the native session owner. Lock and suspend drop the collection and revoke old permits. A selection requires the collection that issued it, so callers must refresh the list after replacement or re-unlock. The callbacks borrow text for their duration. A caller that copies it owns that copy and must handle its lifetime. The tests use in-memory data. The desktop preview still opens locked, and live fixture integration is gated separately.
+
 ## Run the locked desktop preview
 
 From the repository root, with Node.js 22 or newer, Rust 1.100.1, and the [Tauri platform prerequisites](https://v2.tauri.app/start/prerequisites/):
