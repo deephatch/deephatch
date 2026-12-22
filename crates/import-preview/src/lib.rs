@@ -1,7 +1,10 @@
-//! Offline inventory and selected manual-review reasons for synthetic 1PUX.
-//! Outputs contain only counts, ordinals and fixed flags. No item data is mapped or imported.
+//! Offline inventory and field-level loss preview for synthetic 1PUX.
+//! Outputs contain only counts, ordinals and fixed codes.
 
+mod loss;
 mod schema;
+
+pub use loss::{CandidateCounts, FieldCandidate, LossCode, LossCounts, LossItem, LossReport};
 
 use std::{
     collections::BTreeSet,
@@ -132,7 +135,36 @@ pub fn review_1pux(bytes: &[u8]) -> Result<ReviewReport, PreviewError> {
     inventory_1pux(bytes, true)
 }
 
+/// Report source field candidates and potential losses in a synthetic version 3
+/// archive supplied in memory. Candidate recognition and attachment name
+/// matching do not verify destination mappings, attachment bodies or transfers.
+pub fn plan_1pux(bytes: &[u8]) -> Result<LossReport, PreviewError> {
+    let source = read_1pux(bytes)?;
+    let preview = schema::inventory(&source.data, source.files, false)?.preview;
+    let names = source
+        .archive
+        .file_names()
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| PreviewError::ArchiveUnreadable)?;
+    loss::plan(
+        &source.data,
+        preview,
+        names.iter().map(|name| name.as_ref()),
+    )
+}
+
 fn inventory_1pux(bytes: &[u8], include_review: bool) -> Result<ReviewReport, PreviewError> {
+    let source = read_1pux(bytes)?;
+    schema::inventory(&source.data, source.files, include_review)
+}
+
+struct ArchiveData<'a> {
+    archive: ZipArchive<Cursor<&'a [u8]>>,
+    data: Vec<u8>,
+    files: usize,
+}
+
+fn read_1pux(bytes: &[u8]) -> Result<ArchiveData<'_>, PreviewError> {
     use PreviewError as E;
     if bytes.len() > MAX_ARCHIVE {
         return Err(E::InputTooLarge);
@@ -237,7 +269,11 @@ fn inventory_1pux(bytes: &[u8], include_review: bool) -> Result<ReviewReport, Pr
     let attributes = read_json(&mut archive, "export.attributes", MAX_ATTRIBUTES)?;
     schema::check_version(&attributes)?;
     let data = read_json(&mut archive, "export.data", MAX_DATA)?;
-    schema::inventory(&data, files, include_review)
+    Ok(ArchiveData {
+        archive,
+        data,
+        files,
+    })
 }
 
 fn validate_name(name: &str) -> Result<(), PreviewError> {
