@@ -128,7 +128,7 @@ impl<S, Index, ClipboardToken> VaultService<S, Index, ClipboardToken> {
     }
 
     /// Apply a trusted native event on the owner that serializes publication.
-    /// Resume locks defensively in case the owner missed the suspend event.
+    /// Every system resume locks the vault, including delayed and duplicate events.
     /// Display sleep leaves the vault and its independently scheduled timers alone.
     pub fn on_native_event(
         &mut self,

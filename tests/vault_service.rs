@@ -195,7 +195,7 @@ fn native_lock_events_reject_late_results_and_drop_session_state() {
 }
 
 #[test]
-fn resume_after_suspend_leaves_the_vault_locked() {
+fn delayed_second_resume_revokes_the_fresh_session() {
     let mut service = Service::new();
     let mut clipboard = Clipboard::default();
     let old = unlock(&mut service, "session before suspend");
@@ -212,7 +212,36 @@ fn resume_after_suspend_leaves_the_vault_locked() {
     assert!(service.permit().is_none());
     assert!(old.cancellation().is_cancelled());
     assert!(!service.publish(&old, (), |_| panic!("pre-suspend result published")));
-    let current = unlock(&mut service, "session after explicit unlock");
+    let fresh = unlock(&mut service, "session after explicit unlock");
+    assert_eq!(
+        service.with_session(&fresh, |_, index| index.copied()),
+        Some(None)
+    );
+    assert!(service.complete_sync(&fresh, "fresh index"));
+    assert_eq!(
+        service.with_session(&fresh, |_, index| index.copied()),
+        Some(Some("fresh index"))
+    );
+    assert!(
+        service
+            .publish_clipboard(&fresh, Instant::now(), "fresh copy", |text| {
+                clipboard.write(text)
+            })
+            .unwrap()
+            .unwrap()
+            .is_some()
+    );
+
+    assert_eq!(
+        service.on_native_event(VaultLifecycleEvent::Resume, &mut clipboard),
+        VaultLifecycleOutcome::Locked(CleanupOutcome::Attempted(ConditionalClearResult::Cleared))
+    );
+    assert!(service.permit().is_none());
+    assert!(fresh.cancellation().is_cancelled());
+    assert!(clipboard.current.is_none());
+    assert!(!service.complete_sync(&fresh, "late index"));
+    assert!(!service.publish(&fresh, (), |_| panic!("pre-resume result published")));
+    let current = unlock(&mut service, "session after second explicit unlock");
     assert_eq!(
         service.with_session(&current, |_, index| index.copied()),
         Some(None)
