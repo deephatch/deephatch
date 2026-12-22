@@ -9,6 +9,7 @@ use {serde_json as _, url as _}; // Pins constrain the candidate graph; the prob
 
 mod adapter;
 mod adapter_tests;
+mod collection_tests;
 mod wire_tests;
 
 mod tests {

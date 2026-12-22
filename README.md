@@ -133,7 +133,16 @@ cargo test --manifest-path crates/sdk-development-probe/Cargo.toml --locked --of
 
 Run with Rust 1.100.1, which was verified on macOS ARM64. Cargo's `--offline` mode prevents dependency fetching; it does not sandbox the test process. The macOS test binary was also run separately with networking denied by the host.
 
-The nine tests exercise KDF and raw-salt agreement, SDK unwrap and read-only decryption of one synthetic note, and denial of stale access after lock. They also confirm a wrong password or a bad envelope never unlocks the test session. Preserve the checked-in `Cargo.lock`: Bitwarden pins `p521 =0.14.0`, which has been yanked on crates.io, so a fresh resolution of this graph fails.
+The probe exercises KDF and raw-salt agreement, SDK unwrap and read-only decryption of one synthetic note, and denial of stale access after lock. It also confirms a wrong password or a bad envelope never unlocks the test session. Preserve the checked-in `Cargo.lock`: Bitwarden pins `p521 =0.14.0`, which has been yanked on crates.io, so a fresh resolution of this graph fails.
+
+The collection tests encrypt the three Secure Notes in the checked-in dataset in memory. The SDK decrypts the titles and bodies for a native `BrowseCollection`. The tests select distinct notes with the same title, preserve Unicode in search and detail, and verify that lock revokes access. Wrong passwords, unreadable notes and duplicate IDs prevent an unlock from completing. [#23](https://github.com/deephatch/deephatch/issues/23) · [Synthetic dataset](dev/vaultwarden/synthetic-dataset.json)
+
+Run just the collection tests after fetching the locked dependencies.
+
+```sh
+cargo test --manifest-path crates/sdk-development-probe/Cargo.toml --locked --offline \
+  --features sdk-development-probe --test offline_sdk_probe collection_tests
+```
 
 Limits: this proves the narrow offline SDK handoff, not production support. No live Vaultwarden or Bitwarden Cloud sign-in, token validation, UI, or secure erasure is exercised. The opt-in test graph still contains the two open findings tracked in [KNOWN_ISSUES.md](KNOWN_ISSUES.md): unmaintained `chrono` 0.4.45 ([RUSTSEC-2026-0543](https://rustsec.org/advisories/RUSTSEC-2026-0543)) and `p521` 0.14.0 ([RUSTSEC-2026-0662](https://rustsec.org/advisories/RUSTSEC-2026-0662)); they are acceptable only inside this gated test target and must not reach the default or desktop graphs. Do not enable the feature in CI default jobs or reference the probe from any production manifest.
 
@@ -157,7 +166,7 @@ The [dataset manifest](dev/vaultwarden/synthetic-dataset.json) has three Secure 
 python3 -B -m unittest discover -s tests -p test_synthetic_vault_dataset.py -v
 ```
 
-Run from the repository root. Each loader call reads the checked-in manifest into a fresh in-memory snapshot. The manifest IDs are stable fixture keys so tests can select a specific item after reordering or when titles match. Errors use fixed messages without item data or input paths. Live fixture provisioning and native browse coverage remain follow-up work for [#22](https://github.com/deephatch/deephatch/issues/22).
+Run from the repository root. Each loader call reads the checked-in manifest into a fresh in-memory snapshot. The manifest IDs are stable fixture keys so tests can select a specific item after reordering or when titles match. Errors use fixed messages without item data or input paths. Native browse tests cover the in-memory dataset, and the opt-in SDK probe covers its Secure Notes. Provisioning the dataset in the live loopback fixture remains follow-up work. [#22](https://github.com/deephatch/deephatch/issues/22)
 
 The [offline synthetic vault browser](dev/vault-browser/README.md) bundles this manifest into a standalone HTML demo that opens directly in a browser.
 
