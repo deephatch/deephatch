@@ -2,20 +2,59 @@
 
 pub mod clipboard_expiry;
 pub mod kdf_policy;
+pub mod vault_service;
 
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+
+/// A read-only cooperative cancellation signal for native work.
+#[derive(Clone)]
+pub struct CancellationSignal(Arc<AtomicBool>);
+
+impl CancellationSignal {
+    fn new() -> Self {
+        Self(Arc::new(AtomicBool::new(false)))
+    }
+
+    /// Work may stop when cancelled. Publication still requires a current permit.
+    pub fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+
+    fn cancel(&self) {
+        self.0.store(true, Ordering::Release);
+    }
+
+    fn same_operation(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
 
 /// One-shot native proof that an authentication attempt was started here.
 /// Does not prove authentication succeeded.
-pub struct UnlockAttempt(Arc<()>);
+pub struct UnlockAttempt(CancellationSignal);
+
+impl UnlockAttempt {
+    pub fn cancellation(&self) -> CancellationSignal {
+        self.0.clone()
+    }
+}
 
 /// Opaque native access scoped to one unlock. This is not IPC authorization.
 #[derive(Clone)]
-pub struct SessionPermit(Arc<()>);
+pub struct SessionPermit(CancellationSignal);
+
+impl SessionPermit {
+    pub fn cancellation(&self) -> CancellationSignal {
+        self.0.clone()
+    }
+}
 
 enum State<S> {
     Locked,
-    Unlocking(Arc<()>),
+    Unlocking(CancellationSignal),
     Unlocked { permit: SessionPermit, session: S },
 }
 
@@ -31,6 +70,12 @@ impl<S> Default for SessionGate<S> {
     }
 }
 
+impl<S> Drop for SessionGate<S> {
+    fn drop(&mut self) {
+        self.lock();
+    }
+}
+
 impl<S> SessionGate<S> {
     pub const fn new() -> Self {
         Self {
@@ -43,21 +88,22 @@ impl<S> SessionGate<S> {
         if !matches!(self.state, State::Locked) {
             return None;
         }
-        let identity = Arc::new(());
-        self.state = State::Unlocking(Arc::clone(&identity));
-        Some(UnlockAttempt(identity))
+        let operation = CancellationSignal::new();
+        self.state = State::Unlocking(operation.clone());
+        Some(UnlockAttempt(operation))
     }
 
     /// Only the trusted native authenticator may supply `Some(session)`.
     /// Pass `None` on authentication failure or cancellation to allow a retry.
     #[must_use]
     pub fn finish_unlock(&mut self, attempt: UnlockAttempt, authenticated: Option<S>) -> bool {
-        if !matches!(&self.state, State::Unlocking(current) if Arc::ptr_eq(current, &attempt.0)) {
+        if !matches!(&self.state, State::Unlocking(current) if current.same_operation(&attempt.0)) {
             return false;
         }
+        attempt.0.cancel();
         if let Some(session) = authenticated {
             self.state = State::Unlocked {
-                permit: SessionPermit(attempt.0),
+                permit: SessionPermit(CancellationSignal::new()),
                 session,
             };
             true
@@ -67,10 +113,14 @@ impl<S> SessionGate<S> {
         }
     }
 
-    /// Revoke both pending unlocks and issued permits before dropping the
-    /// owned session. The caller must separately cancel any detached work.
+    /// Revoke authorization and signal cancellation before dropping the
+    /// owned session. Detached work must cooperate and recheck at publication.
     pub fn lock(&mut self) {
-        drop(std::mem::replace(&mut self.state, State::Locked));
+        match std::mem::replace(&mut self.state, State::Locked) {
+            State::Unlocking(operation) => operation.cancel(),
+            State::Unlocked { permit, .. } => permit.0.cancel(),
+            State::Locked => {}
+        }
     }
 
     /// Obtain a permit only after authorizing the native command's caller.
@@ -92,7 +142,17 @@ impl<S> SessionGate<S> {
             State::Unlocked {
                 permit: active,
                 session,
-            } if Arc::ptr_eq(&active.0, &permit.0) => Some(use_session(session)),
+            } if active.0.same_operation(&permit.0) => Some(use_session(session)),
+            _ => None,
+        }
+    }
+
+    fn session_mut(&mut self, permit: &SessionPermit) -> Option<&mut S> {
+        match &mut self.state {
+            State::Unlocked {
+                permit: active,
+                session,
+            } if active.0.same_operation(&permit.0) => Some(session),
             _ => None,
         }
     }

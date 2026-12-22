@@ -1,0 +1,14 @@
+# Native vault lifecycle
+
+`VaultService` starts locked and owns the active session, its in-memory search index, and the clipboard expiry policy. A serialized native owner runs transitions and commits effects. Workers can authenticate, sync, search, retrieve items, or prepare clipboard values outside that owner, then return their results to it. Sensitive inputs and completions stay native. The preview has no vault commands or operating-system event wiring.
+
+## Operation generations
+
+1. Begin authentication on the owner. Each attempt has its own identity and cancellation signal. Only that service's current attempt can install an authenticated session. Failure retires the attempt and allows a retry. A successful attempt retires its signal and creates a separate session generation.
+2. Authorize the native caller, then obtain a permit for its work. The permit and its read-only cancellation signal follow the operation through completion. Work can poll the signal at cancellation points. Looking up a new permit for an already-started operation would lose its generation.
+3. Return the result and its original permit to the owner. Commit a synced search index with `complete_sync`, publish search or item results with `publish`, and perform clipboard writes with `publish_clipboard`. These methods recheck the original generation immediately before mutating state or invoking the synchronous publisher. If publication is deferred further, recheck on the owner when the actual effect is ready. Serialize platform effects and lock or suspend notifications with those checks. A future UI integration must also order result delivery and lock notifications so delayed rendering cannot restore a locked view.
+4. When the owner handles a lock or suspend event, it invalidates the generation, signals cancellation, drops its session and index, and runs ownership-conditioned clipboard cleanup. It uses the same clipboard and ownership-token domain for writing, scheduling expiry, and clearing. A subsequent unlock starts with a fresh identity and an empty index. The previous attempt, permit, and timer cannot affect the new session.
+
+Workers may finish after cancellation. Their rejected results are dropped on the owner; cancellation cannot force a blocked operation to stop. Session destruction releases the service's owned values. Copies taken by native workers, memory erasure, data already delivered to a consumer, entries captured by clipboard history, and remote session revocation are outside that guarantee. Clipboard cleanup is best effort and relies on the backend proving ownership within the clear operation. A native owner shutting down the service should run `lock` with its backend before dropping it. Dropping the service alone signals cancellation and releases owned state.
+
+Run `cargo test --locked --offline --test vault_service` for deterministic synthetic tests of late completions, re-unlock, cross-service rejection, and cleanup.

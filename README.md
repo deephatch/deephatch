@@ -22,7 +22,7 @@ cargo test --manifest-path crates/prelogin/Cargo.toml --locked
 
 The prelogin decoder command may fetch its locked dependencies on the first run; it does not contact a vault server.
 
-The checks verify the architecture, README links, and repository license, then exercise a dependency-free Rust session gate with synthetic values. The gate starts locked, rejects stale unlock attempts and outstanding permits after lock, and drops its owned session. It does not authenticate anyone, wire OS lock events, cancel already-detached work, or guarantee secret memory erasure.
+The checks verify the architecture, README links, and repository license, then exercise the dependency-free Rust session gate and [native vault lifecycle](docs/vault-service.md) with synthetic values. Lock and suspend revoke pending authentication and session work, signal cooperative cancellation, and drop the owned session and search index.
 
 Every change needs test evidence, including documentation and configuration changes. Record it in a GitHub issue and reference that issue in every commit (`Refs #<number>`).
 
