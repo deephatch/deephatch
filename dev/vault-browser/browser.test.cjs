@@ -23,7 +23,8 @@ test("the file-based demo stays offline and supports the keyboard-only browse fl
       if (!request.url().startsWith("file:")) remoteRequests.push(request.url());
     });
     page.on("pageerror", error => errors.push(error.message));
-    await page.clock.install();
+    await page.clock.install({ time: new Date("2026-01-01T00:00:00Z") });
+    await page.clock.pauseAt(new Date("2026-01-01T00:01:00Z"));
     await page.goto(pathToFileURL(file).href);
 
     const focus = () => page.locator(":focus").first();
@@ -41,7 +42,9 @@ test("the file-based demo stays offline and supports the keyboard-only browse fl
     await press("Tab");
     assert.equal(await focus().innerText(), "Open demo vault");
     await press("Enter");
-    await page.getByText("Loading synthetic items…").waitFor();
+    assert.equal(await focus().innerText(), "Loading synthetic items…");
+    await page.clock.runFor(100);
+    assert.equal(await focus().innerText(), "Loading synthetic items…");
     await press("Tab");
     assert.equal(await focus().innerText(), "Lock demo");
     await press("Enter");
