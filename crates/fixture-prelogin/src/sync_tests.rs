@@ -13,8 +13,8 @@ use zeroize::Zeroizing;
 
 use super::{MAX_SYNC_RESPONSE_BYTES, SYNC_FIXTURE_PATH, SyncResponseError, SyncTransportError};
 use crate::testing::{
-    DUMMY, PRELOGIN, Reply, begin_and_exchange, bind, certificate, envelope, ok_json,
-    prelogin_reply, response, script, token_body, token_body_with, token_reply,
+    CREDENTIAL_REJECTION, DUMMY, PRELOGIN, Reply, begin_and_exchange, bind, certificate, envelope,
+    ok_json, prelogin_reply, response, script, token_body, token_body_with, token_reply,
 };
 use crate::token::{FixturePasswordAttempt, TokenTransportError};
 
@@ -93,6 +93,34 @@ fn pinned_sync_path_has_no_extra_separator() {
         super::sync_fixture_url(),
         "https://127.0.0.1:18280/api/sync?excludeDomains=true"
     );
+}
+
+#[test]
+fn fixture_credential_rejection_at_token_stage_prevents_sync() {
+    let rejected = response(
+        "400 Bad Request",
+        "Content-Type: application/json\r\n",
+        CREDENTIAL_REJECTION,
+    );
+    let cert = certificate("127.0.0.1");
+    let result = script(
+        &cert,
+        &[prelogin_reply(&ok_json(PRELOGIN)), token_reply(&rejected)],
+        |origin| {
+            FixturePasswordAttempt::begin_at(origin, cert.cert.pem().as_bytes())?
+                .exchange_and_sync(derive_ok)
+        },
+    );
+    assert!(matches!(
+        result,
+        Err(SyncTransportError::Token(
+            TokenTransportError::InvalidFixtureCredentials
+        ))
+    ));
+    assert!(matches!(
+        exchange_and_sync(&rejected),
+        Err(SyncTransportError::UnexpectedStatus)
+    ));
 }
 
 #[test]

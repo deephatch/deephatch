@@ -12,13 +12,17 @@ use deephatch_prelogin::{
         decode_fixture_login,
     },
 };
-use ureq::tls::Certificate;
+use ureq::{http::StatusCode, tls::Certificate};
 use zeroize::Zeroizing;
 
 use super::{
     ExchangePlan, FixtureEndpoint, HttpTransportError, REQUEST_TIMEOUT, ROUNDTRIP_ACCOUNT,
     TransportError, bounded_exchange, fetch_prelogin, parse_single_ca,
 };
+
+#[path = "token_rejection.rs"]
+mod rejection;
+pub(super) use rejection::MAX_REJECTION_RESPONSE_BYTES;
 
 /// Validated `(algorithm, iterations, memory MiB, parallelism)` for the fixture.
 pub type KdfParameters = (i64, u32, Option<u32>, Option<u32>);
@@ -36,6 +40,8 @@ pub enum TokenTransportError {
     FormEncodingFailed,
     RequestFailed,
     UnexpectedStatus,
+    /// The pinned fixture returned its exact username-or-password rejection.
+    InvalidFixtureCredentials,
     UnexpectedContentType,
     UnexpectedEncoding,
     ResponseTooLarge,
@@ -213,7 +219,7 @@ pub(crate) fn exchange_parts<T>(
         return Err(TokenTransportError::ExpiredAttempt);
     }
     let timeout = REQUEST_TIMEOUT.min(expires_at.duration_since(now));
-    bounded_exchange(
+    let status = bounded_exchange(
         ExchangePlan {
             endpoint: origin.token(),
             trust,
@@ -226,6 +232,13 @@ pub(crate) fn exchange_parts<T>(
         &mut bytes,
     )?;
     drop(form);
+    if status == StatusCode::BAD_REQUEST {
+        return Err(if rejection::is_invalid_credentials(&bytes) {
+            TokenTransportError::InvalidFixtureCredentials
+        } else {
+            TokenTransportError::UnexpectedStatus
+        });
+    }
     let unlock = decode_fixture_login(PASSWORD_TOKEN_URL, ROUNDTRIP_ACCOUNT, prelogin, &bytes)
         .map_err(TokenTransportError::Rejected)?;
     Ok((unlock, select(&bytes)))

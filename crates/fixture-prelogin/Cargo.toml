@@ -21,15 +21,17 @@ rcgen = { version = "=0.14.12", default-features = false, features = ["aws_lc_rs
 [features]
 # Opt-in synthetic password-token exchange for the designated loopback
 # fixture only. Adds no SDK and stays out of the default graph.
-vaultwarden-loopback-token-fixture = ["dep:base64", "dep:zeroize", "deephatch-prelogin/vaultwarden-loopback-login-fixture"]
+vaultwarden-loopback-token-fixture = [
+    "dep:base64",
+    "dep:zeroize",
+    "dep:serde",
+    "dep:serde_json",
+    "deephatch-prelogin/vaultwarden-loopback-login-fixture",
+]
 # Opt-in one-shot read-only sync probe for the designated loopback fixture
 # only. Builds on the token feature, adds no SDK, and stays out of the
 # default graph.
-vaultwarden-loopback-sync-fixture = [
-    "vaultwarden-loopback-token-fixture",
-    "dep:serde",
-    "dep:serde_json",
-]
+vaultwarden-loopback-sync-fixture = ["vaultwarden-loopback-token-fixture"]
 
 [lints.rust]
 unsafe_code = "forbid"
