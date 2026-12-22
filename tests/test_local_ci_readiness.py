@@ -1,5 +1,6 @@
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+import posixpath
 import subprocess
 import sys
 import unittest
@@ -98,6 +99,7 @@ class Readiness(unittest.TestCase):
                      "mac_memory_unavailable", "mac_io_pressure_unavailable"):
             self.assertIn(hold, result["hold_reasons"])
 
+    @patch.object(probe, "Path", PurePosixPath)
     def test_mac_rejects_drift_and_wrong_or_unmounted_volume(self):
         good = {
             "MountPoint": "/Volumes/Synthetic", "VolumeUUID": UUID, "Internal": False,
@@ -106,6 +108,7 @@ class Readiness(unittest.TestCase):
         }
         for changed in (
             {"VolumeUUID": OTHER_UUID}, {"Internal": True}, {"MountPoint": "/"},
+            {"MountPoint": "/volumes/Synthetic"},
         ):
             with (
                 self.subTest(changed=changed),
@@ -129,6 +132,18 @@ class Readiness(unittest.TestCase):
             self.assertRaises(probe.Unavailable),
         ):
             probe.mac_volume(UUID, internal=False, expected_uuid=UUID)
+        with (
+            patch.object(probe, "diskutil", return_value=good) as diskutil,
+            patch.object(probe.os.path, "ismount", return_value=True),
+            patch.object(probe, "free_bytes", return_value=50 * probe.GIB),
+        ):
+            self.assertEqual(
+                probe.mac_volume(UUID, internal=False, expected_uuid=UUID),
+                (50 * probe.GIB, good),
+            )
+        self.assertEqual(diskutil.call_args_list, [
+            call("info", "-plist", UUID), call("info", "-plist", "/Volumes/Synthetic")
+        ])
 
     def test_mac_uses_the_apfs_physical_store_for_io_sampling(self):
         container = {"ContainerReference": "disk5", "PhysicalStores": [{"DeviceIdentifier": "disk4s2"}]}
@@ -153,15 +168,18 @@ class Readiness(unittest.TestCase):
             )
 
     def test_read_only_and_invalid_filesystem_capacity_are_held(self):
+        read_only = 1
         for sample in (
-            Mock(f_flag=probe.os.ST_RDONLY, f_bavail=100, f_blocks=100, f_frsize=4096),
+            Mock(f_flag=read_only, f_bavail=100, f_blocks=100, f_frsize=4096),
             Mock(f_flag=0, f_bavail=101, f_blocks=100, f_frsize=4096),
         ):
+            fake_os = Mock(ST_RDONLY=read_only, statvfs=Mock(return_value=sample))
             with (
-                patch.object(probe.os, "statvfs", return_value=sample),
+                patch.object(probe, "os", fake_os),
                 self.assertRaises(probe.Unavailable),
             ):
-                probe.free_bytes("/Volume/Synthetic")
+                probe.free_bytes("/Volumes/Synthetic")
+            fake_os.statvfs.assert_called_once_with("/Volumes/Synthetic")
 
     def test_mac_missing_uuid_never_searches_for_an_arbitrary_external_volume(self):
         with (
@@ -196,10 +214,11 @@ class LinuxDockerPath(unittest.TestCase):
             O_PATH=0x200000, O_DIRECTORY=0x10000, O_NOFOLLOW=0x20000,
             open=Mock(side_effect=[100, 101, 102, 103]),
             fstat=Mock(return_value=Mock(st_mode=0o040755)), major=Mock(return_value=259),
-            minor=Mock(return_value=2), path=probe.os.path,
+            minor=Mock(return_value=2), path=posixpath,
         )
         with (
             patch.object(probe, "os", fake_os),
+            patch.object(probe, "Path", PurePosixPath),
             patch.object(probe, "read_local", return_value=self.MOUNTS),
             patch.object(probe, "local_nvme") as nvme,
             patch.object(probe, "free_bytes", return_value=50 * probe.GIB) as space,
@@ -217,21 +236,24 @@ class LinuxDockerPath(unittest.TestCase):
             self.MOUNTS + "46 42 259:3 / /mnt/Local\\040Disk rw - xfs /dev/nvme0n1p3 rw\n",
             self.MOUNTS.replace(" rw,relatime - xfs", " ro,relatime - xfs"),
         ):
+            fake_os = Mock(path=posixpath)
             with (
-                patch.object(probe, "read_local", return_value=mounts),
-                patch.object(probe.os, "open") as open_path,
+                patch.object(probe, "os", fake_os),
+                patch.object(probe, "read_local", return_value=mounts) as read_local,
                 self.assertRaises(probe.Unavailable),
             ):
                 probe.linux_docker_capacity(self.PATH)
-            open_path.assert_not_called()
+            read_local.assert_called_once_with("/proc/self/mountinfo")
+            fake_os.open.assert_not_called()
 
     def test_rejects_nvme_over_fabrics_and_virtual_block_devices(self):
         for block, transport in (("nvme0n1p2", "tcp"), ("dm-0", "pcie")):
             with (
-                patch.object(Path, "resolve", return_value=Path(f"/sys/devices/{block}")),
+                patch.object(probe, "Path") as path,
                 patch.object(probe, "read_local", return_value=transport),
                 self.assertRaises(probe.Unavailable),
             ):
+                path.return_value.resolve.return_value = PurePosixPath(f"/sys/devices/{block}")
                 probe.local_nvme("259:2")
 
 
