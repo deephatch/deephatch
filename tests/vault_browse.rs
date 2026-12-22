@@ -3,7 +3,7 @@ use deephatch_core::{
     clipboard_expiry::{ConditionalClear, ConditionalClearResult},
     vault_browse::{
         BrowseCollection, BrowseDetail, BrowseError, BrowseInputError, BrowseItem, BrowseItemKind,
-        BrowseSelection, BrowseSummary, UnsupportedItemKind,
+        BrowseSelection, BrowseSummary, TitleSearchError, UnsupportedItemKind,
     },
     vault_service::VaultService,
 };
@@ -358,4 +358,184 @@ fn selection_is_rejected_after_replacement_or_by_another_service() {
         )),
         Err(BrowseError::StaleSelection)
     );
+}
+
+#[test]
+fn title_search_keeps_duplicate_titles_selectable_and_matches_unicode() {
+    let mut service = Service::new();
+    let permit = unlock(&mut service);
+    assert!(service.complete_sync(&permit, fixture_collection()));
+    let request = service.begin_title_search(&permit).unwrap();
+
+    let mut selections = Vec::new();
+    service
+        .publish_title_search(&request, "  SHARED title ", 0, |results| {
+            assert!(!results.has_more);
+            for row in results.matches {
+                assert_eq!(row.title, "Shared title");
+                selections.push((row.id.to_owned(), row.selection.clone()));
+            }
+        })
+        .unwrap();
+    assert_eq!(
+        selections
+            .iter()
+            .map(|(id, _)| id.as_str())
+            .collect::<Vec<_>>(),
+        ["synthetic-note-north", "synthetic-note-south"]
+    );
+    for (expected_id, selection) in selections {
+        service
+            .publish_browse_detail(&permit, &selection, |detail| {
+                assert!(matches!(detail, BrowseDetail::SecureNote { id, .. } if id == expected_id));
+            })
+            .unwrap();
+    }
+
+    for (query, expected_id, expected_title) in [
+        ("CAFÉ 東", "synthetic-note-unicode", "Café 東京 🐣"),
+        ("🐣", "synthetic-note-unicode", "Café 東京 🐣"),
+        ("CAR", "synthetic-card", "Sample card"),
+    ] {
+        service
+            .publish_title_search(&request, query, 0, |results| {
+                assert_eq!(results.matches.len(), 1);
+                assert_eq!(results.matches[0].id, expected_id);
+                assert_eq!(results.matches[0].title, expected_title);
+                assert!(!results.has_more);
+            })
+            .unwrap();
+    }
+}
+
+#[test]
+fn title_search_publishes_empty_results_and_ignores_ids_and_notes() {
+    let mut service = Service::new();
+    let permit = unlock(&mut service);
+    assert!(matches!(
+        service.begin_title_search(&permit),
+        Err(TitleSearchError::CollectionUnavailable)
+    ));
+    assert!(service.complete_sync(&permit, fixture_collection()));
+    let request = service.begin_title_search(&permit).unwrap();
+
+    for query in [
+        "",
+        " \t\u{00a0}",
+        "no match",
+        "synthetic-card",
+        "Mañana",
+        "cafe",
+    ] {
+        let mut published = false;
+        service
+            .publish_title_search(&request, query, 0, |results| {
+                assert!(results.matches.is_empty());
+                assert!(!results.has_more);
+                published = true;
+            })
+            .unwrap();
+        assert!(published);
+    }
+
+    assert!(service.complete_sync(&permit, BrowseCollection::try_new(Vec::new()).unwrap()));
+    let request = service.begin_title_search(&permit).unwrap();
+    service
+        .publish_title_search(&request, "card", 0, |results| {
+            assert!(results.matches.is_empty());
+            assert!(!results.has_more);
+        })
+        .unwrap();
+}
+
+#[test]
+fn title_search_bounds_queries_and_results() {
+    let mut service = Service::new();
+    let permit = unlock(&mut service);
+    let exact_query = "é".repeat(128);
+    let mut items: Vec<_> = (1..=101)
+        .rev()
+        .map(|n| note(&format!("item-{n:03}"), "Repeated title", ""))
+        .collect();
+    items.push(note("exact-query", &exact_query, ""));
+    assert!(service.complete_sync(&permit, BrowseCollection::try_new(items).unwrap()));
+    let request = service.begin_title_search(&permit).unwrap();
+
+    service
+        .publish_title_search(&request, "repeated", 0, |results| {
+            assert_eq!(results.matches.len(), 100);
+            assert_eq!(results.matches.first().unwrap().id, "item-001");
+            assert_eq!(results.matches.last().unwrap().id, "item-100");
+            assert!(results.has_more);
+        })
+        .unwrap();
+    service
+        .publish_title_search(&request, "repeated", 100, |results| {
+            assert_eq!(results.matches.len(), 1);
+            assert_eq!(results.matches[0].id, "item-101");
+            assert!(!results.has_more);
+        })
+        .unwrap();
+    service
+        .publish_title_search(&request, "repeated", usize::MAX, |results| {
+            assert!(results.matches.is_empty());
+            assert!(!results.has_more);
+        })
+        .unwrap();
+    service
+        .publish_title_search(&request, &exact_query, 0, |results| {
+            assert_eq!(results.matches.len(), 1);
+            assert_eq!(results.matches[0].id, "exact-query");
+        })
+        .unwrap();
+    assert_eq!(
+        service.publish_title_search(&request, &format!("{exact_query} "), 0, |_| panic!(
+            "oversized query published"
+        )),
+        Err(TitleSearchError::QueryTooLong)
+    );
+}
+
+#[test]
+fn delayed_title_search_requires_the_original_session_and_collection() {
+    for transition in [Service::lock, Service::suspend] {
+        let mut service = Service::new();
+        let permit = unlock(&mut service);
+        assert!(service.complete_sync(&permit, fixture_collection()));
+        let request = service.begin_title_search(&permit).unwrap();
+
+        assert!(service.complete_sync(
+            &permit,
+            BrowseCollection::try_new(vec![note("replacement", "Replacement", "")]).unwrap()
+        ));
+        assert_eq!(
+            service.publish_title_search(&request, "shared", 0, |_| panic!(
+                "superseded search published"
+            )),
+            Err(TitleSearchError::StaleCollection)
+        );
+
+        let request = service.begin_title_search(&permit).unwrap();
+        transition(&mut service, &mut Clipboard);
+        assert_eq!(
+            service.publish_title_search(&request, "replacement", 0, |_| panic!(
+                "revoked search published"
+            )),
+            Err(TitleSearchError::StaleSession)
+        );
+
+        let current = unlock(&mut service);
+        assert!(matches!(
+            service.begin_title_search(&current),
+            Err(TitleSearchError::CollectionUnavailable)
+        ));
+        assert!(!service.complete_sync(&permit, fixture_collection()));
+        assert!(service.complete_sync(&current, fixture_collection()));
+        assert_eq!(
+            service.publish_title_search(&request, "replacement", 0, |_| panic!(
+                "stale search published"
+            )),
+            Err(TitleSearchError::StaleSession)
+        );
+    }
 }
