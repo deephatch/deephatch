@@ -32,7 +32,7 @@ class DocumentationTests(unittest.TestCase):
         ).stdout.strip()
         self.assertEqual(attr, f"{ARCHITECTURE}: text: unset")
 
-    def test_readme_links_to_architecture_and_local_links_resolve(self):
+    def test_readme_links_to_architecture_and_packaging_and_local_links_resolve(self):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         relative_links = []
         for target in re.findall(r"\[[^\]\n]+\]\(([^\s)]+)\)", readme):
@@ -44,6 +44,7 @@ class DocumentationTests(unittest.TestCase):
                     self.assertTrue(path.exists(), "link target does not exist")
                 relative_links.append(url.path)
         self.assertIn(ARCHITECTURE, relative_links)
+        self.assertIn("docs/desktop-packaging.md", relative_links)
 
     def test_readme_links_to_root_known_issues(self):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
