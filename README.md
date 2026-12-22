@@ -175,6 +175,12 @@ For a more specific preflight, `review_1pux` returns the same aggregate inventor
 
 The accepted subset is Stored or Deflate ZIP with exact `export.attributes`, `export.data`, and optional `files/` and direct children. Bounds: 8 MiB input, 128 entries, 256-byte entry names, 8 MiB per declared entry, 24 MiB declared expanded total, 200:1 declared per-entry ratio, 64 KiB attributes and 2 MiB data observed/declared JSON caps, and JSON nesting depth 32. Unsupported shapes or ambiguous archive entries are rejected without returning data.
 
+This section also includes a synthetic in-memory model of how an import could resume after an ambiguous create. The integration tests cover adopting a confirmed item without a second create, waiting while a previous attempt could still commit, and recording a new attempt only after authoritative terminal-no-commit evidence for the previous one. The completion report distinguishes an unresolved item, a pending attachment, an attachment intent with an unresolved outcome, and a completed item with no attachments. Attachment work becomes eligible once the journal records the parent identity. The model assumes synthetic server observations and journal transitions. Persistence, server behavior, and attachment uploads and retries remain outside its scope.
+
+```sh
+cargo test --manifest-path crates/import-preview/Cargo.toml --locked --offline --test resume_model
+```
+
 ## Clipboard cleanup policy
 
 The native core has a tested clipboard expiry policy, but the locked preview does not read, write, or clear the system clipboard. For a write with a verified ownership token, the policy defaults to 20 seconds and also accepts a lock or suspend event from a future native caller. It can request only a conditional clear: the platform must compare the ownership token and clear within one operation or exclusion scope. Identical text, a privacy hint, or a separate read-before-clear check does not establish ownership. An unavailable or unverified backend leaves the clipboard untouched; there is no unconditional fallback.
