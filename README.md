@@ -133,6 +133,16 @@ Cargo's `--offline` only prevents dependency fetches. The live test requires the
 
 Preserve the test-only target's checked-in lock. The yanked `p521` pin and the other SDK findings remain tracked in [#4](https://github.com/deephatch/deephatch/issues/4).
 
+## Test the offline synthetic vault dataset
+
+The [dataset manifest](dev/vaultwarden/synthetic-dataset.json) has three Secure Notes, including two with the same title and one with a Unicode title and body. It also includes card and identity entries for future unsupported-type browse tests.
+
+```sh
+python3 -B -m unittest discover -s tests -p test_synthetic_vault_dataset.py -v
+```
+
+Run from the repository root. Each loader call reads the checked-in manifest into a fresh in-memory snapshot. The manifest IDs are stable fixture keys so tests can select a specific item after reordering or when titles match. Errors use fixed messages without item data or input paths. Live fixture provisioning and native browse coverage remain follow-up work for [#22](https://github.com/deephatch/deephatch/issues/22).
+
 ## Test the offline 1PUX inventory preview
 
 [Issue #7](https://github.com/deephatch/deephatch/issues/7) tracks import preview and eventual crash-safe import. This isolated Rust crate currently inventories in-memory synthetic version 3 archives only. Run its synthetic fixtures from the repository root after fetching the locked dependencies:
