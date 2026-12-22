@@ -141,6 +141,181 @@ fn review_retains_no_partial_rows_for_a_rejected_archive() {
 }
 
 #[test]
+fn loss_preview_classifies_fields_and_checks_attachment_references() {
+    use deephatch_import_preview::{FieldCandidate as Field, LossCode as Loss, plan_1pux};
+
+    let data = br#"{"accounts":[{"vaults":[{"items":[
+        {"categoryUuid":"001","state":"active",
+         "overview":{"title":"sentinel-title-7c31","sentinel-overview-key":"sentinel-overview-value"},
+         "details":{"loginFields":[{"designation":"username","value":"sentinel-username"},
+                    {"designation":"password","value":"sentinel-password-4f8a2"},
+                    {"designation":"sentinel-unknown-designation","value":"sentinel-unmapped-login"}],
+                    "passwordHistory":[{"value":"sentinel-password-history-6a44"}],
+                    "sections":[{"title":"sentinel-section-title-3d08","fields":[
+                      {"value":{"concealed":"sentinel-section-field-c917"}},
+                      {"value":{"sshKey":"sentinel-ssh-key"}},
+                      {"value":{"sshKey":null}},
+                      {"value":{"passkey":"sentinel-passkey"}}]}]},
+         "file":{"path":"files/sentinel-archive-child-5b60"}},
+        {"categoryUuid":"003","state":"active",
+         "details":{"notesPlain":"sentinel-notes-1b9f",
+                    "attachments":[{"path":"files/sentinel-missing"},
+                                   {"path":"files/sentinel-Archive-child-5b60"},
+                                   {"path":"files/../sentinel-traversal"},null],
+                    "documentAttributes":{"fileName":"sentinel-doc-filename-9d2e"},
+                    "sentinel-detail-key":"sentinel-detail-value"}},
+        {"categoryUuid":"sentinel-unknown-category","state":"archived",
+         "overview":{"title":"sentinel-unsupported-title"},
+         "sentinel-item-key":"sentinel-item-value"},
+        {"categoryUuid":"002","state":"active","overview":{"title":"sentinel-card-title"}},
+        {"categoryUuid":"004","state":"active","overview":{"title":"sentinel-identity-title"}}
+    ]}]}]}"#;
+    let archive = build_1pux(
+        &[
+            ("export.attributes", ATTRIBUTES_V3),
+            ("export.data", data),
+            (
+                "files/sentinel-archive-child-5b60",
+                b"sentinel-attachment-bytes",
+            ),
+            ("files/sentinel-orphan", b"sentinel-unused-bytes"),
+        ],
+        CompressionMethod::Stored,
+    );
+    let plan = plan_1pux(&archive).unwrap();
+    assert_eq!(plan.preview, preview(&archive));
+    assert_eq!(plan.unreferenced_file_entries, 1);
+    assert_eq!(plan.omitted, 0);
+    let [login, note, archived, card, identity] = plan.items.as_slice() else {
+        panic!("expected five loss preview rows");
+    };
+    assert_eq!(
+        [
+            login.ordinal,
+            note.ordinal,
+            archived.ordinal,
+            card.ordinal,
+            identity.ordinal
+        ],
+        [1, 2, 3, 4, 5]
+    );
+    assert_eq!(login.candidates.count(Field::Title), 1);
+    assert_eq!(login.candidates.count(Field::LoginUsername), 1);
+    assert_eq!(login.candidates.count(Field::LoginPassword), 1);
+    assert_eq!(login.losses.count(Loss::UnmappedOverviewField), 1);
+    assert_eq!(login.losses.count(Loss::UnmappedLoginField), 1);
+    assert_eq!(login.losses.count(Loss::PasswordHistoryDeferred), 1);
+    assert_eq!(login.losses.count(Loss::UnmappedSectionField), 1);
+    assert_eq!(login.losses.count(Loss::SshKeyDeferred), 1);
+    assert_eq!(login.losses.count(Loss::SshKeyMaterialMissing), 1);
+    assert_eq!(login.losses.count(Loss::PasskeyDeferred), 1);
+    assert_eq!(login.losses.count(Loss::AttachmentTransferDeferred), 1);
+    assert_eq!(note.candidates.count(Field::NoteText), 1);
+    assert_eq!(note.losses.count(Loss::AttachmentEntryMissing), 2);
+    assert_eq!(note.losses.count(Loss::AttachmentReferenceUnresolved), 2);
+    assert_eq!(note.losses.count(Loss::DocumentMetadataDeferred), 1);
+    assert_eq!(note.losses.count(Loss::UnmappedDetailField), 1);
+    assert_eq!(archived.candidates.count(Field::Title), 0);
+    assert_eq!(archived.losses.count(Loss::NonActiveItem), 1);
+    assert_eq!(archived.losses.count(Loss::UnsupportedCategory), 1);
+    assert_eq!(archived.losses.count(Loss::UnmappedItemField), 1);
+    for unsupported in [card, identity] {
+        assert_eq!(unsupported.candidates.count(Field::Title), 0);
+        assert_eq!(unsupported.losses.count(Loss::UnsupportedCategory), 1);
+    }
+    assert_eq!(plan.losses.count(Loss::UnsupportedCategory), 3);
+    assert!(
+        plan.losses
+            .iter()
+            .any(|(code, count)| (code, count) == (Loss::UnsupportedCategory, 3))
+    );
+    assert_eq!(
+        note.candidates.iter().collect::<Vec<_>>(),
+        [(Field::NoteText, 1)]
+    );
+    for code in Loss::ALL {
+        assert!(!code.action().is_empty());
+        assert!(!code.action().contains("sentinel-"));
+    }
+    assert!(!format!("{plan:?}").contains("sentinel-"));
+}
+
+#[test]
+fn loss_preview_withholds_ambiguous_or_malformed_field_candidates() {
+    use deephatch_import_preview::{FieldCandidate as Field, LossCode as Loss, plan_1pux};
+
+    let archive = with_data(
+        br#"{"accounts":[{"vaults":[{"items":[
+        {"categoryUuid":"001","state":"active","overview":{"title":"first","title":"second"},
+         "details":{"notesPlain":null,"loginFields":[{"designation":"username","value":"first"},
+          {"designation":"username","value":"second"}, {"designation":"password","value":{}},
+          {"designation":"password","designation":"username","value":"third"},false]}},
+        {"categoryUuid":"003","state":"active","details":{"loginFields":[8],"notesPlain":23}}
+    ]}]}]}"#,
+    );
+    let plan = plan_1pux(&archive).unwrap();
+    assert_eq!(plan.preview, preview(&archive));
+    let [login, note] = plan.items.as_slice() else {
+        panic!("expected two loss preview rows");
+    };
+    assert_eq!(login.candidates.count(Field::Title), 0);
+    assert_eq!(login.losses.count(Loss::UnmappedOverviewField), 2);
+    assert_eq!(login.candidates.count(Field::LoginUsername), 0);
+    assert_eq!(login.candidates.count(Field::LoginPassword), 0);
+    assert_eq!(login.losses.count(Loss::UnmappedLoginField), 5);
+    assert_eq!(note.candidates.count(Field::NoteText), 0);
+    assert_eq!(note.losses.count(Loss::UnmappedDetailField), 1);
+    assert_eq!(note.losses.count(Loss::UnmappedLoginField), 1);
+}
+
+#[test]
+fn loss_preview_limits_rows_and_keeps_full_issue_totals() {
+    use deephatch_import_preview::{FieldCandidate as Field, LossCode as Loss, plan_1pux};
+
+    let items =
+        vec![r#"{"categoryUuid":"001","state":"active","overview":{"title":"synthetic"}}"#; 128]
+            .join(",");
+    let data = format!(
+        r#"{{"accounts":[{{"vaults":[{{"items":[{items},{{"categoryUuid":"017","state":"active","details":{{"passwordHistory":[1]}}}}]}}]}}]}}"#
+    );
+    let archive = build_1pux(
+        &[
+            ("export.attributes", ATTRIBUTES_V3),
+            ("export.data", data.as_bytes()),
+        ],
+        CompressionMethod::Stored,
+    );
+    let plan = plan_1pux(&archive).unwrap();
+    assert_eq!(plan.items.len(), 128);
+    assert_eq!(plan.omitted, 1);
+    assert_eq!(plan.items[126].ordinal, 127);
+    assert_eq!(plan.items[127].ordinal, 129);
+    assert_eq!(plan.items[127].losses.count(Loss::UnsupportedCategory), 1);
+    assert_eq!(plan.candidates.count(Field::Title), 128);
+    assert_eq!(plan.losses.count(Loss::UnsupportedCategory), 1);
+    assert_eq!(plan.losses.count(Loss::PasswordHistoryDeferred), 1);
+}
+
+#[test]
+fn loss_preview_reuses_archive_gate_and_suppresses_parser_errors() {
+    use deephatch_import_preview::plan_1pux;
+
+    let invalid = with_data(br#"{"accounts":[{"vaults":[{"items":[{"categoryUuid":"001","state":"active"},{"categoryUuid":"001","state":"sentinel-invalid-state"}]}]}]}"#);
+    let error = plan_1pux(&invalid).unwrap_err();
+    assert_eq!(error, PreviewError::InvalidExportData);
+    assert!(!format!("{error:?} {error}").contains("sentinel-"));
+    let traversal = build_1pux(
+        &[
+            ("export.attributes", ATTRIBUTES_V3),
+            ("export.data", DATA_FULL),
+            ("files/../sentinel-invalid-entry", b"x"),
+        ],
+        CompressionMethod::Stored,
+    );
+    assert_eq!(plan_1pux(&traversal), Err(PreviewError::EntryNameInvalid));
+}
+
+#[test]
 fn success_debug_suppresses_all_content_sentinels() {
     let text = format!("{:?}", preview(&good_1pux()));
     assert_no_sentinels(&text);

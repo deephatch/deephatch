@@ -1,0 +1,535 @@
+//! Secret-free projections for the synthetic field and attachment fixtures.
+
+use std::{collections::BTreeMap, fmt};
+
+use serde::{
+    Deserialize, Deserializer,
+    de::{MapAccess, Visitor},
+};
+use serde_json::value::RawValue;
+
+use crate::{MAX_NAME, MAX_REVIEW_ITEMS, Preview, PreviewError, schema, validate_name};
+
+/// Source field shapes recognized by the offline fixture rules.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FieldCandidate {
+    Title,
+    LoginUsername,
+    LoginPassword,
+    NoteText,
+}
+
+impl FieldCandidate {
+    pub const ALL: [Self; 4] = [
+        Self::Title,
+        Self::LoginUsername,
+        Self::LoginPassword,
+        Self::NoteText,
+    ];
+}
+
+/// Fixed reasons to review the source before a future import.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LossCode {
+    NonActiveItem,
+    UnsupportedCategory,
+    UnmappedItemField,
+    UnmappedOverviewField,
+    UnmappedDetailField,
+    UnmappedLoginField,
+    UnmappedSectionField,
+    PasswordHistoryDeferred,
+    SshKeyDeferred,
+    SshKeyMaterialMissing,
+    PasskeyDeferred,
+    DocumentMetadataDeferred,
+    AttachmentReferenceUnresolved,
+    AttachmentEntryMissing,
+    AttachmentTransferDeferred,
+}
+
+impl LossCode {
+    pub const ALL: [Self; 15] = [
+        Self::NonActiveItem,
+        Self::UnsupportedCategory,
+        Self::UnmappedItemField,
+        Self::UnmappedOverviewField,
+        Self::UnmappedDetailField,
+        Self::UnmappedLoginField,
+        Self::UnmappedSectionField,
+        Self::PasswordHistoryDeferred,
+        Self::SshKeyDeferred,
+        Self::SshKeyMaterialMissing,
+        Self::PasskeyDeferred,
+        Self::DocumentMetadataDeferred,
+        Self::AttachmentReferenceUnresolved,
+        Self::AttachmentEntryMissing,
+        Self::AttachmentTransferDeferred,
+    ];
+
+    pub fn action(self) -> &'static str {
+        match self {
+            Self::NonActiveItem => {
+                "Review whether the archived or trashed source item should be restored."
+            }
+            Self::UnsupportedCategory => {
+                "Keep the source item until its template has a verified mapping."
+            }
+            Self::UnmappedItemField => "Review the extra item properties in the source.",
+            Self::UnmappedOverviewField => {
+                "Review the source overview for extra, repeated, or malformed fields."
+            }
+            Self::UnmappedDetailField => {
+                "Review the source details for extra, repeated, or malformed fields."
+            }
+            Self::UnmappedLoginField => {
+                "Review login fields for extra, repeated, or malformed entries."
+            }
+            Self::UnmappedSectionField => {
+                "Review the source section fields for values that need a mapping."
+            }
+            Self::PasswordHistoryDeferred => {
+                "Keep the source password history until its transfer is verified."
+            }
+            Self::SshKeyDeferred => {
+                "Keep the source SSH key until its transfer and usability are verified."
+            }
+            Self::SshKeyMaterialMissing => {
+                "Check the source SSH key record for private key material."
+            }
+            Self::PasskeyDeferred => {
+                "Keep access through the source passkey until a replacement is verified."
+            }
+            Self::DocumentMetadataDeferred => {
+                "Review the document metadata and retain the original document."
+            }
+            Self::AttachmentReferenceUnresolved => {
+                "Check that the source attachment has one valid archive path."
+            }
+            Self::AttachmentEntryMissing => {
+                "Check that the export includes the referenced attachment file."
+            }
+            Self::AttachmentTransferDeferred => {
+                "Keep the original attachment until its contents and transfer are verified."
+            }
+        }
+    }
+}
+
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct CandidateCounts([usize; FieldCandidate::ALL.len()]);
+
+impl CandidateCounts {
+    pub fn count(&self, field: FieldCandidate) -> usize {
+        self.0[field as usize]
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (FieldCandidate, usize)> + '_ {
+        FieldCandidate::ALL
+            .into_iter()
+            .map(|field| (field, self.count(field)))
+            .filter(|(_, count)| *count != 0)
+    }
+}
+
+impl fmt::Debug for CandidateCounts {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_map().entries(self.iter()).finish()
+    }
+}
+
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct LossCounts([usize; LossCode::ALL.len()]);
+
+impl LossCounts {
+    pub fn count(&self, code: LossCode) -> usize {
+        self.0[code as usize]
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (LossCode, usize)> + '_ {
+        LossCode::ALL
+            .into_iter()
+            .map(|code| (code, self.count(code)))
+            .filter(|(_, count)| *count != 0)
+    }
+
+    fn add(&mut self, code: LossCode, count: usize) {
+        self.0[code as usize] += count;
+    }
+}
+
+impl fmt::Debug for LossCounts {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_map().entries(self.iter()).finish()
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LossReport {
+    pub preview: Preview,
+    pub candidates: CandidateCounts,
+    pub losses: LossCounts,
+    /// Up to 128 rows in source order, with findings taking precedence.
+    pub items: Vec<LossItem>,
+    /// Further rows counted in the totals.
+    pub omitted: usize,
+    /// Validated ZIP entries without a matching path reference in the projection.
+    pub unreferenced_file_entries: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LossItem {
+    /// One-based position across the accounts and vaults in this input.
+    pub ordinal: usize,
+    pub candidates: CandidateCounts,
+    pub losses: LossCounts,
+}
+
+pub(super) fn plan<'a>(
+    bytes: &[u8],
+    preview: Preview,
+    file_names: impl Iterator<Item = &'a str>,
+) -> Result<LossReport, PreviewError> {
+    // The inventory has already validated JSON shape and depth. Borrow the
+    // selected subtrees and project them without constructing a value tree.
+    let data = schema::parse_data::<&RawValue>(bytes)?;
+    let mut files: BTreeMap<_, _> = file_names
+        .filter(|name| name.starts_with("files/") && *name != "files/")
+        .map(|name| (name, false))
+        .collect();
+    let mut report = LossReport {
+        preview,
+        ..LossReport::default()
+    };
+    let mut candidates_only = Vec::new();
+    for (position, raw_item) in data.into_items().enumerate() {
+        let item = plan_item(position + 1, raw_item, &mut files)?;
+        let has_findings = item.losses != LossCounts::default();
+        if !has_findings && item.candidates == CandidateCounts::default() {
+            continue;
+        }
+        for (field, count) in item.candidates.iter() {
+            report.candidates.0[field as usize] += count;
+        }
+        for (code, count) in item.losses.iter() {
+            report.losses.add(code, count);
+        }
+        let rows = if has_findings {
+            &mut report.items
+        } else {
+            &mut candidates_only
+        };
+        if rows.len() < MAX_REVIEW_ITEMS {
+            rows.push(item);
+        } else {
+            report.omitted += 1;
+        }
+    }
+    let available = MAX_REVIEW_ITEMS - report.items.len();
+    report.omitted += candidates_only.len().saturating_sub(available);
+    report
+        .items
+        .extend(candidates_only.into_iter().take(available));
+    report.items.sort_unstable_by_key(|item| item.ordinal);
+    report.unreferenced_file_entries = files.values().filter(|&&referenced| !referenced).count();
+    Ok(report)
+}
+
+fn plan_item(
+    ordinal: usize,
+    raw_item: &RawValue,
+    files: &mut BTreeMap<&str, bool>,
+) -> Result<LossItem, PreviewError> {
+    use LossCode as L;
+    let item: Fields<'_> =
+        serde_json::from_str(raw_item.get()).map_err(|_| PreviewError::InvalidExportData)?;
+    let active = item.text("state").as_deref() == Some("active")
+        && item.one("trashed").is_none_or(|raw| raw.get() == "false");
+    let category = item.text("categoryUuid");
+    let login = category.as_deref() == Some("001");
+    let recognized_category = login || category.as_deref() == Some("003");
+    let mut result = LossItem {
+        ordinal,
+        ..LossItem::default()
+    };
+    result.losses.add(L::NonActiveItem, usize::from(!active));
+    result
+        .losses
+        .add(L::UnsupportedCategory, usize::from(!recognized_category));
+    result.losses.add(
+        L::UnmappedItemField,
+        item.other_count(&[
+            "categoryUuid",
+            "state",
+            "trashed",
+            "overview",
+            "details",
+            "file",
+            "attachments",
+        ]),
+    );
+    let eligible = active && recognized_category;
+    let overview = item.get("overview");
+    if let [raw] = overview {
+        if let Some(overview) = Fields::parse(raw) {
+            result.text_candidate(
+                &overview,
+                "title",
+                eligible,
+                FieldCandidate::Title,
+                L::UnmappedOverviewField,
+            );
+            result
+                .losses
+                .add(L::UnmappedOverviewField, overview.other_count(&["title"]));
+        } else if raw.get() != "null" {
+            result.losses.add(L::UnmappedOverviewField, 1);
+        }
+    } else {
+        result.losses.add(L::UnmappedOverviewField, overview.len());
+    }
+    if let Some(file) = item.one("file").filter(|raw| raw.get() != "null") {
+        result.attachment(file, files);
+    }
+    result.attachments(&item, files);
+    if let Some(details) = item.one("details").and_then(Fields::parse) {
+        result.details(&details, eligible, login, files);
+    }
+    Ok(result)
+}
+
+impl LossItem {
+    fn text_candidate(
+        &mut self,
+        fields: &Fields<'_>,
+        name: &str,
+        eligible: bool,
+        candidate: FieldCandidate,
+        unmapped: LossCode,
+    ) {
+        let values = fields.get(name);
+        if let [raw] = values
+            && eligible
+            && raw.get().starts_with('"')
+        {
+            self.candidates.0[candidate as usize] += 1;
+        } else {
+            self.losses.add(unmapped, values.len());
+        }
+    }
+
+    fn details(
+        &mut self,
+        details: &Fields<'_>,
+        eligible: bool,
+        login: bool,
+        files: &mut BTreeMap<&str, bool>,
+    ) {
+        use LossCode as L;
+        self.text_candidate(
+            details,
+            "notesPlain",
+            eligible,
+            FieldCandidate::NoteText,
+            L::UnmappedDetailField,
+        );
+        self.losses.add(
+            L::UnmappedDetailField,
+            details.other_count(&[
+                "notesPlain",
+                "loginFields",
+                "passwordHistory",
+                "sections",
+                "documentAttributes",
+                "attachments",
+            ]),
+        );
+        self.login_fields(details.get("loginFields"), eligible && login);
+        self.losses.add(
+            L::PasswordHistoryDeferred,
+            details.array("passwordHistory").len(),
+        );
+        for section in details.array("sections") {
+            if let Some(section) = Fields::parse(section) {
+                self.losses.add(
+                    L::UnmappedSectionField,
+                    section.other_count(&["name", "title", "fields"]),
+                );
+                for field in section.array("fields") {
+                    self.section_field(field);
+                }
+            }
+        }
+        if details
+            .one("documentAttributes")
+            .is_some_and(|raw| raw.get() != "null")
+        {
+            self.losses.add(L::DocumentMetadataDeferred, 1);
+        }
+        self.attachments(details, files);
+    }
+
+    fn login_fields(&mut self, lists: &[&RawValue], eligible: bool) {
+        use FieldCandidate as F;
+        use LossCode::UnmappedLoginField;
+        let unique_list = lists.len() == 1;
+        let mut designations = [(0, 0); 2];
+        for raw in lists {
+            if raw.get() == "null" {
+                continue;
+            }
+            let Ok(fields) = serde_json::from_str::<Vec<&RawValue>>(raw.get()) else {
+                self.losses.add(UnmappedLoginField, 1);
+                continue;
+            };
+            for raw in fields {
+                let Some(fields) = Fields::parse(raw) else {
+                    self.losses.add(UnmappedLoginField, 1);
+                    continue;
+                };
+                let index = match fields.text("designation").as_deref() {
+                    Some("username") => 0,
+                    Some("password") => 1,
+                    _ => {
+                        self.losses.add(UnmappedLoginField, 1);
+                        continue;
+                    }
+                };
+                let (total, text) = &mut designations[index];
+                *total += 1;
+                if fields
+                    .one("value")
+                    .is_some_and(|raw| raw.get().starts_with('"'))
+                    && fields.other_count(&["designation", "value", "id", "name", "type"]) == 0
+                {
+                    *text += 1;
+                }
+            }
+        }
+        for (field, (total, text)) in [F::LoginUsername, F::LoginPassword]
+            .into_iter()
+            .zip(designations)
+        {
+            if eligible && unique_list && total == 1 && text == 1 {
+                self.candidates.0[field as usize] += 1;
+            } else {
+                self.losses.add(UnmappedLoginField, total);
+            }
+        }
+    }
+
+    fn section_field(&mut self, raw: &RawValue) {
+        use LossCode as L;
+        let value = Fields::parse(raw)
+            .and_then(|field| field.one("value"))
+            .and_then(Fields::parse);
+        let issue = match value.as_ref().and_then(Fields::only_field) {
+            Some(("sshKey", raw)) if raw.get() == "null" => L::SshKeyMaterialMissing,
+            Some(("sshKey", _)) => L::SshKeyDeferred,
+            Some(("passkey", _)) => L::PasskeyDeferred,
+            _ => L::UnmappedSectionField,
+        };
+        self.losses.add(issue, 1);
+    }
+
+    fn attachments(&mut self, fields: &Fields<'_>, files: &mut BTreeMap<&str, bool>) {
+        for raw in fields.array("attachments") {
+            self.attachment(raw, files);
+        }
+    }
+
+    fn attachment(&mut self, raw: &RawValue, files: &mut BTreeMap<&str, bool>) {
+        use LossCode as L;
+        let path = Fields::parse(raw)
+            .and_then(|reference| reference.text("path"))
+            .filter(|path| {
+                path.len() <= MAX_NAME
+                    && path.starts_with("files/")
+                    && path != "files/"
+                    && validate_name(path).is_ok()
+            });
+        let issue = match path {
+            None => L::AttachmentReferenceUnresolved,
+            Some(path) => match files.get_mut(path.as_str()) {
+                None => L::AttachmentEntryMissing,
+                Some(referenced) => {
+                    *referenced = true;
+                    L::AttachmentTransferDeferred
+                }
+            },
+        };
+        self.losses.add(issue, 1);
+    }
+}
+
+/// A shallow view of one object. Values borrow the bounded JSON and property
+/// names are only used internally. Repeated keys remain visible to the rules.
+struct Fields<'a>(BTreeMap<String, Vec<&'a RawValue>>);
+
+impl<'de> Deserialize<'de> for Fields<'de> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct FieldVisitor;
+
+        impl<'de> Visitor<'de> for FieldVisitor {
+            type Value = Fields<'de>;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a field object")
+            }
+
+            fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
+                let mut fields = BTreeMap::<String, Vec<&RawValue>>::new();
+                while let Some((key, value)) = map.next_entry()? {
+                    fields.entry(key).or_default().push(value);
+                }
+                Ok(Fields(fields))
+            }
+        }
+        deserializer.deserialize_map(FieldVisitor)
+    }
+}
+
+impl<'a> Fields<'a> {
+    fn parse(raw: &'a RawValue) -> Option<Self> {
+        serde_json::from_str(raw.get()).ok()
+    }
+
+    fn get(&self, name: &str) -> &[&'a RawValue] {
+        self.0.get(name).map_or(&[], Vec::as_slice)
+    }
+
+    fn one(&self, name: &str) -> Option<&'a RawValue> {
+        match self.get(name) {
+            [raw] => Some(raw),
+            _ => None,
+        }
+    }
+
+    fn only_field(&self) -> Option<(&str, &'a RawValue)> {
+        if self.0.len() != 1 {
+            return None;
+        }
+        self.0
+            .keys()
+            .next()
+            .and_then(|name| self.one(name).map(|raw| (name.as_str(), raw)))
+    }
+
+    fn text(&self, name: &str) -> Option<String> {
+        serde_json::from_str(self.one(name)?.get()).ok()
+    }
+
+    fn array(&self, name: &str) -> Vec<&'a RawValue> {
+        self.one(name)
+            .and_then(|raw| serde_json::from_str(raw.get()).ok())
+            .unwrap_or_default()
+    }
+
+    fn other_count(&self, known: &[&str]) -> usize {
+        self.0
+            .iter()
+            .filter(|(name, _)| !known.contains(&name.as_str()))
+            .map(|(_, values)| values.len())
+            .sum()
+    }
+}
