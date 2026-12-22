@@ -310,7 +310,7 @@ impl LossItem {
         let values = fields.get(name);
         if let [raw] = values
             && eligible
-            && raw.get().starts_with('"')
+            && valid_text(raw)
         {
             self.candidates.0[candidate as usize] += 1;
         } else {
@@ -374,6 +374,7 @@ impl LossItem {
         use LossCode::UnmappedLoginField;
         let unique_list = lists.len() == 1;
         let mut designations = [(0, 0); 2];
+        let mut ambiguous = [false; 2];
         for raw in lists {
             if raw.get() == "null" {
                 continue;
@@ -387,30 +388,36 @@ impl LossItem {
                     self.losses.add(UnmappedLoginField, 1);
                     continue;
                 };
-                let index = match fields.text("designation").as_deref() {
-                    Some("username") => 0,
-                    Some("password") => 1,
-                    _ => {
-                        self.losses.add(UnmappedLoginField, 1);
-                        continue;
+                let keys = fields.get("designation");
+                let [designation] = keys else {
+                    // A malformed record can still name a candidate that
+                    // appears in a sibling. Count the record once and block
+                    // every slot named by its keys.
+                    for index in keys.iter().filter_map(|raw| login_designation(raw)) {
+                        ambiguous[index] = true;
                     }
+                    self.losses.add(UnmappedLoginField, 1);
+                    continue;
+                };
+                let Some(index) = login_designation(designation) else {
+                    self.losses.add(UnmappedLoginField, 1);
+                    continue;
                 };
                 let (total, text) = &mut designations[index];
                 *total += 1;
-                if fields
-                    .one("value")
-                    .is_some_and(|raw| raw.get().starts_with('"'))
+                if fields.one("value").is_some_and(valid_text)
                     && fields.other_count(&["designation", "value", "id", "name", "type"]) == 0
                 {
                     *text += 1;
                 }
             }
         }
-        for (field, (total, text)) in [F::LoginUsername, F::LoginPassword]
+        for (index, (field, (total, text))) in [F::LoginUsername, F::LoginPassword]
             .into_iter()
             .zip(designations)
+            .enumerate()
         {
-            if eligible && unique_list && total == 1 && text == 1 {
+            if eligible && unique_list && !ambiguous[index] && total == 1 && text == 1 {
                 self.candidates.0[field as usize] += 1;
             } else {
                 self.losses.add(UnmappedLoginField, total);
@@ -460,6 +467,34 @@ impl LossItem {
         };
         self.losses.add(issue, 1);
     }
+}
+
+fn login_designation(raw: &RawValue) -> Option<usize> {
+    match serde_json::from_str::<String>(raw.get()).ok()?.as_str() {
+        "username" => Some(0),
+        "password" => Some(1),
+        _ => None,
+    }
+}
+
+fn valid_text(raw: &RawValue) -> bool {
+    struct DiscardText;
+
+    impl Visitor<'_> for DiscardText {
+        type Value = ();
+
+        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            formatter.write_str("a text value")
+        }
+
+        fn visit_str<E: serde::de::Error>(self, _: &str) -> Result<(), E> {
+            Ok(())
+        }
+    }
+
+    serde_json::Deserializer::from_str(raw.get())
+        .deserialize_str(DiscardText)
+        .is_ok()
 }
 
 /// A shallow view of one object. Values borrow the bounded JSON and property

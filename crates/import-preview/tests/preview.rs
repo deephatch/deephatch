@@ -269,6 +269,77 @@ fn loss_preview_withholds_ambiguous_or_malformed_field_candidates() {
 }
 
 #[test]
+fn loss_preview_withholds_designations_repeated_within_a_login_field() {
+    use deephatch_import_preview::{FieldCandidate as Field, LossCode as Loss, plan_1pux};
+
+    let archive = with_data(
+        br#"{"accounts":[{"vaults":[{"items":[
+        {"categoryUuid":"001","state":"active","details":{"loginFields":[
+          {"designation":"username","value":"sentinel-valid-user"},
+          {"designation":"password","value":"sentinel-valid-password"},
+          {"designation":"username","designation":"username","value":"sentinel-repeat-user"}]}},
+        {"categoryUuid":"001","state":"active","details":{"loginFields":[
+          {"designation":"username","value":"sentinel-valid-user"},
+          {"designation":"password","value":"sentinel-valid-password"},
+          {"designation":"password","designation":"password","value":"sentinel-repeat-password"}]}},
+        {"categoryUuid":"001","state":"active","details":{"loginFields":[
+          {"designation":"username","value":"sentinel-valid-user"},
+          {"designation":"password","value":"sentinel-valid-password"},
+          {"designation":"password","designation":"userna\u006de","value":"sentinel-conflict"}]}}
+    ]}]}]}"#,
+    );
+    let plan = plan_1pux(&archive).unwrap();
+    assert_eq!(plan.preview, preview(&archive));
+    let [repeat_username, repeat_password, conflict] = plan.items.as_slice() else {
+        panic!("expected three loss preview rows");
+    };
+    assert_eq!(repeat_username.candidates.count(Field::LoginUsername), 0);
+    assert_eq!(repeat_username.candidates.count(Field::LoginPassword), 1);
+    assert_eq!(repeat_username.losses.count(Loss::UnmappedLoginField), 2);
+    assert_eq!(repeat_password.candidates.count(Field::LoginUsername), 1);
+    assert_eq!(repeat_password.candidates.count(Field::LoginPassword), 0);
+    assert_eq!(repeat_password.losses.count(Loss::UnmappedLoginField), 2);
+    assert_eq!(conflict.candidates.count(Field::LoginUsername), 0);
+    assert_eq!(conflict.candidates.count(Field::LoginPassword), 0);
+    assert_eq!(conflict.losses.count(Loss::UnmappedLoginField), 3);
+    assert!(!format!("{plan:?}").contains("sentinel-"));
+}
+
+#[test]
+fn loss_preview_requires_valid_unicode_for_text_candidates() {
+    use deephatch_import_preview::{FieldCandidate as Field, LossCode as Loss, plan_1pux};
+
+    let archive = with_data(
+        br#"{"accounts":[{"vaults":[{"items":[
+        {"categoryUuid":"001","state":"active",
+         "overview":{"title":"sentinel-title-\uD800"},
+         "details":{"notesPlain":"sentinel-note-\uDC00","loginFields":[
+          {"designation":"username","value":"sentinel-user-\uD800"},
+          {"designation":"password","value":"sentinel-password-\uDC00"}]}},
+        {"categoryUuid":"001","state":"active",
+         "overview":{"title":"sentinel-title-\uD83D\uDE00"},
+         "details":{"notesPlain":"sentinel-note-\uD83D\uDE00","loginFields":[
+          {"designation":"username","value":"sentinel-user-\uD83D\uDE00"},
+          {"designation":"password","value":"sentinel-password-\uD83D\uDE00"}]}}
+    ]}]}]}"#,
+    );
+    let plan = plan_1pux(&archive).unwrap();
+    assert_eq!(plan.preview, preview(&archive));
+    let [invalid, valid] = plan.items.as_slice() else {
+        panic!("expected two loss preview rows");
+    };
+    for field in Field::ALL {
+        assert_eq!(invalid.candidates.count(field), 0);
+        assert_eq!(valid.candidates.count(field), 1);
+    }
+    assert_eq!(invalid.losses.count(Loss::UnmappedOverviewField), 1);
+    assert_eq!(invalid.losses.count(Loss::UnmappedDetailField), 1);
+    assert_eq!(invalid.losses.count(Loss::UnmappedLoginField), 2);
+    assert_eq!(valid.losses.iter().count(), 0);
+    assert!(!format!("{plan:?}").contains("sentinel-"));
+}
+
+#[test]
 fn loss_preview_limits_rows_and_keeps_full_issue_totals() {
     use deephatch_import_preview::{FieldCandidate as Field, LossCode as Loss, plan_1pux};
 
