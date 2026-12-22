@@ -24,21 +24,23 @@ jobs:
       - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0
         with:
           node-version: '22.22.2'
+      - name: Update Linux package lists
+        if: runner.os == 'Linux'
+        run: sudo apt-get update
       - name: Install Linux WebKit build prerequisites
         if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev
-      - name: Compile packaged UI and test the WebView smoke probe
-        run: |
-          npm ci --ignore-scripts --no-audit --no-fund
-          npm run build
-          node --test tests/test_shell_smoke.cjs
+        run: sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev
+      - name: Install locked frontend dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Compile packaged UI
+        run: npm run build
+      - name: Test the WebView smoke probe
+        run: node --test tests/test_shell_smoke.cjs
       - name: Install pinned Rust toolchain
         run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt
       - name: Check Rust formatting
         run: cargo +1.100.1 fmt --manifest-path src-tauri/Cargo.toml --check
       - name: Build and test desktop policy
-        run: |
-          cargo +1.100.1 test --manifest-path src-tauri/Cargo.toml --locked
-          cargo +1.100.1 test --manifest-path src-tauri/Cargo.toml --locked --features shell-smoke
+        run: cargo +1.100.1 test --manifest-path src-tauri/Cargo.toml --locked
+      - name: Build and test desktop policy with shell smoke enabled
+        run: cargo +1.100.1 test --manifest-path src-tauri/Cargo.toml --locked --features shell-smoke
