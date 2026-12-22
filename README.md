@@ -54,6 +54,8 @@ cargo run --manifest-path src-tauri/Cargo.toml --locked
 
 The window should show **Vault locked** and **No vault is connected**. There is no sign-in, vault connection, or import in this preview; the local Vaultwarden fixture is not required to launch it. Close the window to quit. The frontend is built and packaged locally; no frontend development server is used.
 
+The desktop crate tests a native boundary for future item reads. It checks the invoking Tauri window and WebView labels and the current packaged document. The item ID must be valid and match a selection retained by the native owner. A lock or collection replacement invalidates pending requests tied to the prior session or collection. Run `cargo test --manifest-path src-tauri/Cargo.toml --locked` after building the frontend. The preview registers no vault command.
+
 To test the smoke probe logic without launching a window, run `node --test tests/test_shell_smoke.cjs`. To exercise the actual WebView in a logged-in desktop session, build the packaged frontend first with `npm run build`, then run:
 
 ```sh
