@@ -10,6 +10,8 @@ The [opt-in developer probe](#run-the-live-synthetic-sdk-proof-on-macos) demonst
 
 Use only synthetic fixtures. Keep real credentials, vault data, `.1pux` exports, and production endpoints out of this checkout. The [SDK development exception](KNOWN_ISSUES.md) remains limited to synthetic work, with SDK qualification and distribution outstanding under [#4](https://github.com/deephatch/deephatch/issues/4). The [desktop architecture](docs/deephatch_cross_platform_desktop_client_architecture.md) governs hardening and release criteria. The [encrypted cache and recovery design](docs/encrypted-cache.md) has a synthetic acceptance model. The native vault service keeps vault state in memory. The desktop preview has no offline unlock or persistent cache.
 
+The [Bitwarden Cloud qualification plan](docs/bitwarden-cloud-qualification.md) defines future synthetic runs and evidence requirements. Its matrix starts unverified.
+
 ## Verify this checkout
 
 From the repository root with Git, Python 3.9 or newer (`python3` if your system does not provide `python`), and Rust 1.89.0 or newer with `rustfmt` and Clippy:

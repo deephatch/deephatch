@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "target": "bitwarden-cloud",
+  "regions": ["us", "eu"],
+  "cases": {
+    "password-pbkdf2": "cloud",
+    "password-argon2id": "cloud",
+    "wrong-password": "cloud",
+    "two-step-login": "cloud",
+    "api-key-login": "cloud",
+    "personal-note-read": "cloud",
+    "lock-and-suspend": "cloud",
+    "origin-and-tls-rejection": "offline",
+    "invalid-prelogin-rejection": "offline",
+    "interrupted-auth-and-sync": "offline",
+    "item-write-round-trip": "cloud",
+    "incremental-sync": "cloud",
+    "organization-permissions": "cloud",
+    "attachments": "cloud",
+    "notifications": "cloud"
+  },
+  "results": []
+}
