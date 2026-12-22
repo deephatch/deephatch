@@ -35,7 +35,8 @@ impl ConditionalClear<()> for NoClipboard {
 }
 
 fn fixture() -> (FixtureUnlock, Value) {
-    let dataset: Vec<Value> = serde_json::from_str(DATASET).expect("synthetic dataset");
+    let dataset: Vec<Value> =
+        serde_json::from_str(DATASET).unwrap_or_else(|_| panic!("invalid synthetic dataset"));
     let prelogin = decode_fixture_prelogin(
         PASSWORD_PRELOGIN_URL,
         ROUNDTRIP_ACCOUNT,
@@ -90,7 +91,7 @@ fn fixture() -> (FixtureUnlock, Value) {
                 .as_str()
                 .unwrap()
                 .encrypt(&mut context, key)
-                .unwrap();
+                .unwrap_or_else(|_| panic!("SDK failed to encrypt the fixture title"));
             let mut cipher = json!({
                 "object": "cipherDetails", "id": item["id"], "name": title.to_string(),
                 "organizationId": null, "folderId": null, "deletedDate": null,
@@ -102,7 +103,7 @@ fn fixture() -> (FixtureUnlock, Value) {
                         .as_str()
                         .unwrap()
                         .encrypt(&mut context, key)
-                        .unwrap();
+                        .unwrap_or_else(|_| panic!("SDK failed to encrypt the fixture note body"));
                     cipher["type"] = json!(2);
                     cipher["notes"] = json!(notes.to_string());
                     cipher["secureNote"] = json!({"type": 0});
@@ -144,12 +145,15 @@ fn fixture_collection_browses_searches_and_locks() {
     vault
         .publish_browse_summaries(&permit, |items| {
             assert_eq!(items.len(), 5);
-            assert_eq!(items[0].id, "synthetic-card");
+            assert!(items[0].id == "synthetic-card", "unexpected first item ID");
             assert_eq!(
                 items[0].kind,
                 BrowseItemKind::Unsupported(UnsupportedItemKind::Card)
             );
-            assert_eq!(items[1].id, "synthetic-identity");
+            assert!(
+                items[1].id == "synthetic-identity",
+                "unexpected second item ID"
+            );
             assert_eq!(
                 items[1].kind,
                 BrowseItemKind::Unsupported(UnsupportedItemKind::Identity)
@@ -158,7 +162,8 @@ fn fixture_collection_browses_searches_and_locks() {
         .unwrap();
 
     let search = vault.begin_title_search(&permit).unwrap();
-    let dataset: Vec<Value> = serde_json::from_str(DATASET).unwrap();
+    let dataset: Vec<Value> =
+        serde_json::from_str(DATASET).unwrap_or_else(|_| panic!("invalid synthetic dataset"));
     let mut last_selection = None;
     for (query, ids) in [
         (
@@ -173,13 +178,13 @@ fn fixture_collection_browses_searches_and_locks() {
         vault
             .publish_title_search(&search, query, 0, |results| {
                 assert!(!results.has_more);
-                assert_eq!(
+                assert!(
                     results
                         .matches
                         .iter()
                         .map(|item| item.id)
-                        .collect::<Vec<_>>(),
-                    ids
+                        .eq(ids.iter().copied()),
+                    "unexpected title search results"
                 );
                 selected.extend(results.matches.iter().map(|item| item.selection.clone()));
             })
@@ -192,14 +197,14 @@ fn fixture_collection_browses_searches_and_locks() {
             vault
                 .publish_browse_detail(&permit, &selection, |detail| match detail {
                     BrowseDetail::SecureNote { id, title, notes } => {
-                        assert_eq!(expected["kind"], "secure_note");
-                        assert_eq!(expected["id"], id);
-                        assert_eq!(expected["title"], title);
-                        assert_eq!(expected["notes"], notes);
+                        assert!(expected["kind"] == "secure_note", "unexpected detail kind");
+                        assert!(expected["id"] == id, "unexpected detail ID");
+                        assert!(expected["title"] == title, "unexpected note title");
+                        assert!(expected["notes"] == notes, "unexpected note body");
                     }
                     BrowseDetail::Unsupported { id, title, kind } => {
-                        assert_eq!(expected["id"], id);
-                        assert_eq!(expected["title"], title);
+                        assert!(expected["id"] == id, "unexpected detail ID");
+                        assert!(expected["title"] == title, "unexpected item title");
                         assert!(matches!(
                             (expected["kind"].as_str(), kind),
                             (Some("card"), UnsupportedItemKind::Card)
