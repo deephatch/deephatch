@@ -1006,6 +1006,8 @@ dependencies = [
  "bitwarden-crypto",
  "deephatch-core",
  "deephatch-fixture-prelogin",
+ "deephatch-prelogin",
+ "serde_json",
  "zeroize",
 ]
 

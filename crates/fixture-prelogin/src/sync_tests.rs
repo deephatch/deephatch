@@ -20,6 +20,10 @@ use crate::token::{FixturePasswordAttempt, TokenTransportError};
 
 const BEARER: &str = "Bearer synthetic-placeholder";
 
+#[cfg(feature = "vaultwarden-offline-multi-sync-fixture")]
+#[path = "multi_sync_tests.rs"]
+mod multi;
+
 fn derive_ok(
     params: (i64, u32, Option<u32>, Option<u32>),
     salt: &str,

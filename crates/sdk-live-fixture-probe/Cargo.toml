@@ -11,15 +11,25 @@ bitwarden-core = { git = "https://github.com/bitwarden/sdk-internal", rev = "b44
 bitwarden-crypto = { git = "https://github.com/bitwarden/sdk-internal", rev = "b4467706d9e45c555f8183bc0040cdda5fc5034e", default-features = false }
 deephatch-core = { path = "../.." }
 deephatch-fixture-prelogin = { path = "../fixture-prelogin", features = ["vaultwarden-loopback-sync-fixture"] }
+deephatch-prelogin = { path = "../prelogin", features = ["vaultwarden-loopback-login-fixture"] }
+serde_json = "=1.0.157"
 zeroize = { version = "=1.9.2", default-features = false, features = ["alloc"] }
 
 [features]
 live-synthetic-fixture-probe = []
+offline-synthetic-collection-probe = [
+    "deephatch-fixture-prelogin/vaultwarden-offline-multi-sync-fixture",
+]
 
 [[test]]
 name = "native_fixture_note"
 path = "probe.rs"
 required-features = ["live-synthetic-fixture-probe"]
+
+[[test]]
+name = "offline_fixture_collection"
+path = "offline_collection.rs"
+required-features = ["offline-synthetic-collection-probe"]
 
 [lints.rust]
 unsafe_code = "forbid"

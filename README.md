@@ -162,6 +162,21 @@ Cargo's `--offline` only prevents dependency fetches. The live test requires the
 
 Preserve the test-only target's checked-in lock. The yanked `p521` pin and the other SDK findings remain tracked in [#4](https://github.com/deephatch/deephatch/issues/4).
 
+## Test the offline SDK sync collection
+
+The separate offline test target builds a synthetic sync document from the checked-in dataset in memory. It validates the designated loopback account's wire shape and the synthetic token response's unlock material, then uses the pinned SDK to decrypt item titles and Secure Note bodies. The test verifies native browse and title search, distinct selection for duplicate titles, Unicode, and revocation after lock. Cards and identities have title-only details. [#22](https://github.com/deephatch/deephatch/issues/22) · [#23](https://github.com/deephatch/deephatch/issues/23)
+
+Run with the same toolchain and cached locked dependencies as the live probe.
+
+```sh
+cargo test --manifest-path crates/sdk-live-fixture-probe/Cargo.toml --locked --offline \
+  --features offline-synthetic-collection-probe --test offline_fixture_collection
+cargo test --manifest-path crates/fixture-prelogin/Cargo.toml --locked --offline \
+  --features vaultwarden-offline-multi-sync-fixture sync::tests::multi
+```
+
+Both commands run without a server or local credentials. The offline wire projection accepts 1–32 personal active items within a 64 KiB sync document. Item IDs must be distinct and use 1–128 ASCII letters, digits, hyphens, or underscores. Invalid or unsupported account or item state, unknown item kinds, and failures in any selected encrypted field reject the whole collection. The offline fixture exercises the SDK-to-native handoff using simulated responses.
+
 ## Test the offline synthetic vault dataset
 
 The [dataset manifest](dev/vaultwarden/synthetic-dataset.json) has three Secure Notes, including two with the same title and one with a Unicode title and body. The card and identity entries exercise unsupported item details.

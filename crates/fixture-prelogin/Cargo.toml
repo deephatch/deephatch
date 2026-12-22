@@ -32,6 +32,8 @@ vaultwarden-loopback-token-fixture = [
 # only. Builds on the token feature, adds no SDK, and stays out of the
 # default graph.
 vaultwarden-loopback-sync-fixture = ["vaultwarden-loopback-token-fixture"]
+# Offline fixture projection only. It adds no network operation or SDK.
+vaultwarden-offline-multi-sync-fixture = ["vaultwarden-loopback-sync-fixture"]
 
 [lints.rust]
 unsafe_code = "forbid"

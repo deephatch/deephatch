@@ -18,6 +18,14 @@ use super::{
 };
 use crate::token::{FixturePasswordAttempt, KdfParameters, TokenTransportError};
 
+#[cfg(feature = "vaultwarden-offline-multi-sync-fixture")]
+#[path = "offline_collection.rs"]
+mod offline_collection;
+#[cfg(feature = "vaultwarden-offline-multi-sync-fixture")]
+pub use offline_collection::{
+    FixtureSyncItem, FixtureSyncItemKind, MAX_SYNC_ITEMS, decode_offline_fixture_collection,
+};
+
 /// The fixed sync path on the token exchange's pinned loopback origin.
 pub(crate) const SYNC_FIXTURE_PATH: &str = "/api/sync?excludeDomains=true";
 /// Hard streaming cap for the sync body, applied before parsing.
@@ -66,6 +74,12 @@ pub enum SyncResponseError {
     NoteSelection,
     InvalidEncryptedNote,
     InvalidItemKey,
+    #[cfg(feature = "vaultwarden-offline-multi-sync-fixture")]
+    InvalidEncryptedTitle,
+    #[cfg(feature = "vaultwarden-offline-multi-sync-fixture")]
+    InvalidItemId,
+    #[cfg(feature = "vaultwarden-offline-multi-sync-fixture")]
+    DuplicateItemId,
 }
 
 /// One successful one-shot exchange-plus-sync. Opaque by design: the result
@@ -359,59 +373,59 @@ struct SelectedNote {
 /// wire shape but never read.
 fn decode_sync(bytes: &[u8]) -> Result<SelectedNote, SyncResponseError> {
     use SyncResponseError as Error;
+    let ciphers = decode_sync_document::<NoteFields>(bytes)?;
+    let [Object(cipher)] = ciphers.try_into().map_err(|_| Error::NoteSelection)?;
+    cipher.validate_personal()?;
+    let note = cipher.fields;
+    if cipher.kind != 2 || note.secure_note.0.kind != 0 {
+        return Err(Error::UnsupportedState);
+    }
+    if !bounded_type_two_framing(&note.notes, MAX_ENCRYPTED_NOTE_BYTES) {
+        return Err(Error::InvalidEncryptedNote);
+    }
+    Ok(SelectedNote {
+        note: Zeroizing::new(note.notes),
+        item_key: checked_item_key(cipher.key)?,
+    })
+}
+
+fn decode_sync_document<T: for<'de> Deserialize<'de>>(
+    bytes: &[u8],
+) -> Result<Vec<Object<Cipher<T>>>, SyncResponseError> {
+    use SyncResponseError as Error;
     if bytes.len() > MAX_SYNC_RESPONSE_BYTES {
         return Err(Error::InvalidResponse);
     }
     reject_duplicate_keys(bytes).map_err(|_| Error::InvalidResponse)?;
-    let wire: Object<Sync> = serde_json::from_slice(bytes).map_err(|_| Error::InvalidResponse)?;
-    if wire.0.object != "sync" {
+    let Object(wire): Object<Sync<T>> =
+        serde_json::from_slice(bytes).map_err(|_| Error::InvalidResponse)?;
+    if wire.object != "sync" {
         return Err(Error::InvalidResponse);
     }
-    if wire.0.profile.0.email != ROUNDTRIP_ACCOUNT || wire.0.profile.0.object != "profile" {
+    if wire.profile.0.email != ROUNDTRIP_ACCOUNT || wire.profile.0.object != "profile" {
         return Err(Error::ProfileMismatch);
     }
-    if wire.0.domains.is_some()
-        || !wire.0.profile.0.organizations.is_empty()
-        || !wire.0.folders.is_empty()
-        || !wire.0.collections.is_empty()
-        || !wire.0.policies.is_empty()
-        || !wire.0.policies_new.is_empty()
-        || !wire.0.sends.is_empty()
+    if wire.domains.is_some()
+        || !wire.profile.0.organizations.is_empty()
+        || !wire.folders.is_empty()
+        || !wire.collections.is_empty()
+        || !wire.policies.is_empty()
+        || !wire.policies_new.is_empty()
+        || !wire.sends.is_empty()
     {
         return Err(Error::UnsupportedState);
     }
-    if wire.0.ciphers.len() != 1 {
-        return Err(Error::NoteSelection);
-    }
-    let cipher = &wire.0.ciphers[0].0;
-    if cipher.object != "cipherDetails"
-        || cipher.kind != 2
-        || cipher.organization_id.is_some()
-        || cipher.deleted_date.is_some()
-        || cipher.reprompt != 0
-        || cipher
-            .attachments
-            .as_ref()
-            .is_some_and(|items| !items.is_empty())
-        || !cipher.collection_ids.is_empty()
-        || cipher.secure_note.0.kind != 0
-    {
-        return Err(Error::UnsupportedState);
-    }
-    if !bounded_type_two_framing(&cipher.notes, MAX_ENCRYPTED_NOTE_BYTES) {
-        return Err(Error::InvalidEncryptedNote);
-    }
-    let item_key = match &cipher.key {
-        Some(key) if bounded_type_two_framing(key, MAX_ITEM_KEY_BYTES) => {
-            Some(Zeroizing::new(key.clone()))
+    Ok(wire.ciphers)
+}
+
+fn checked_item_key(key: Option<String>) -> Result<Option<Zeroizing<String>>, SyncResponseError> {
+    match key {
+        Some(key) if bounded_type_two_framing(&key, MAX_ITEM_KEY_BYTES) => {
+            Ok(Some(Zeroizing::new(key)))
         }
-        Some(_) => return Err(Error::InvalidItemKey),
-        None => None,
-    };
-    Ok(SelectedNote {
-        note: Zeroizing::new(cipher.notes.clone()),
-        item_key,
-    })
+        Some(_) => Err(SyncResponseError::InvalidItemKey),
+        None => Ok(None),
+    }
 }
 
 // Only validate the envelope framing. No encryption, key parsing, or MAC
@@ -464,14 +478,14 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Sync {
+struct Sync<T> {
     profile: Object<Profile>,
     folders: Vec<IgnoredAny>,
     collections: Vec<IgnoredAny>,
     policies: Vec<IgnoredAny>,
     #[serde(rename = "policiesNew")]
     policies_new: Vec<IgnoredAny>,
-    ciphers: Vec<Object<Cipher>>,
+    ciphers: Vec<Object<Cipher<T>>>,
     /// With `excludeDomains=true` the pinned server sends `null`.
     #[serde(deserialize_with = "Deserialize::deserialize")]
     domains: Option<IgnoredAny>,
@@ -492,7 +506,7 @@ struct Profile {
 }
 
 #[derive(Deserialize)]
-struct Cipher {
+struct Cipher<T> {
     object: String,
     #[serde(rename = "type")]
     kind: i64,
@@ -506,15 +520,39 @@ struct Cipher {
     #[serde(rename = "deletedDate", deserialize_with = "Deserialize::deserialize")]
     deleted_date: Option<String>,
     reprompt: i64,
-    notes: String,
     key: Option<String>,
-    #[serde(rename = "secureNote")]
-    secure_note: Object<SecureNote>,
     /// A note with attachments is outside the proof.
     #[serde(deserialize_with = "Deserialize::deserialize")]
     attachments: Option<Vec<IgnoredAny>>,
     #[serde(rename = "collectionIds")]
     collection_ids: Vec<String>,
+    #[serde(flatten)]
+    fields: T,
+}
+
+impl<T> Cipher<T> {
+    fn validate_personal(&self) -> Result<(), SyncResponseError> {
+        if self.object != "cipherDetails"
+            || self.organization_id.is_some()
+            || self.deleted_date.is_some()
+            || self.reprompt != 0
+            || self
+                .attachments
+                .as_ref()
+                .is_some_and(|items| !items.is_empty())
+            || !self.collection_ids.is_empty()
+        {
+            return Err(SyncResponseError::UnsupportedState);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Deserialize)]
+struct NoteFields {
+    notes: String,
+    #[serde(rename = "secureNote")]
+    secure_note: Object<SecureNote>,
 }
 
 #[derive(Deserialize)]

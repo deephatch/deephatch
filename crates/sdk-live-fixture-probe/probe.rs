@@ -4,12 +4,11 @@ use std::{
     env,
     fs::{self, File},
     io::{Cursor, Read},
-    num::NonZeroU32,
     path::PathBuf,
 };
 
 use bitwarden_core::key_management::{MasterPasswordAuthenticationData, MasterPasswordUnlockData};
-use bitwarden_crypto::{Decryptable, EncString, Kdf, KeyStore, PrimitiveEncryptable, key_slot_ids};
+use bitwarden_crypto::{EncString, KeyStore, PrimitiveEncryptable};
 use deephatch_core::SessionGate;
 use deephatch_fixture_prelogin::{
     MAX_FIXTURE_CA_BYTES,
@@ -17,6 +16,9 @@ use deephatch_fixture_prelogin::{
     token::{FixturePasswordAttempt, KdfParameters, TokenTransportError},
 };
 use zeroize::Zeroizing;
+
+mod sdk;
+use sdk::{FixtureKeyIds, SdkError, sdk_item_key, sdk_kdf, sdk_unlock};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum ProbeError {
@@ -33,26 +35,14 @@ enum ProbeError {
     WrongPasswordUnexpectedlyAccepted,
 }
 
-key_slot_ids! {
-    #[symmetric]
-    enum FixtureSymmetric { #[local] Local(LocalId), }
-    #[private]
-    enum FixturePrivate { #[local] Local(LocalId), }
-    #[signing]
-    enum FixtureSigning { #[local] Local(LocalId), }
-    FixtureKeyIds => FixtureSymmetric, FixturePrivate, FixtureSigning;
-}
-
-fn sdk_kdf((algorithm, iterations, memory, parallelism): KdfParameters) -> Result<Kdf, ProbeError> {
-    let iterations = NonZeroU32::new(iterations).ok_or(ProbeError::Kdf)?;
-    match (algorithm, memory, parallelism) {
-        (0, None, None) => Ok(Kdf::PBKDF2 { iterations }),
-        (1, Some(memory), Some(parallelism)) => Ok(Kdf::Argon2id {
-            iterations,
-            memory: NonZeroU32::new(memory).ok_or(ProbeError::Kdf)?,
-            parallelism: NonZeroU32::new(parallelism).ok_or(ProbeError::Kdf)?,
-        }),
-        _ => Err(ProbeError::Kdf),
+impl From<SdkError> for ProbeError {
+    fn from(error: SdkError) -> Self {
+        match error {
+            SdkError::Kdf => Self::Kdf,
+            SdkError::Envelope => Self::Envelope,
+            SdkError::Unlock => Self::Unlock,
+            SdkError::Decryption => Self::Decryption,
+        }
     }
 }
 
@@ -84,19 +74,12 @@ fn open_sdk_note(
     let user_key = unlock
         .unwrap_to_context(password, &mut context)
         .map_err(|_| ProbeError::Unlock)?;
-    let note_key = match item_key {
-        Some(wrapped) => {
-            let item = EncString::parse_strict(wrapped).map_err(|_| ProbeError::Envelope)?;
-            context
-                .unwrap_symmetric_key(user_key, &item)
-                .map_err(|_| ProbeError::Unlock)?
-        }
-        None => user_key,
-    };
-    encrypted
-        .decrypt(&mut context, note_key)
-        .map(Zeroizing::new)
-        .map_err(|_| ProbeError::Decryption)
+    let note_key = sdk_item_key(&mut context, user_key, item_key)?;
+    Ok(Zeroizing::new(sdk::decrypt_field(
+        &mut context,
+        note_key,
+        &encrypted,
+    )?))
 }
 
 fn verify_local_lock(
@@ -204,15 +187,7 @@ fn open_synced_note(
     read: &FixtureSyncRead,
     password: &str,
 ) -> Result<Zeroizing<String>, ProbeError> {
-    let unlock = read.unlock();
-    let p = unlock.kdf().parameters();
-    let sdk = MasterPasswordUnlockData {
-        kdf: sdk_kdf((p.algorithm, p.iterations, p.memory_mib, p.parallelism))?,
-        salt: unlock.salt().to_owned(),
-        master_key_wrapped_user_key: EncString::parse_strict(unlock.wrapped_user_key())
-            .map_err(|_| ProbeError::Envelope)?,
-        contained_key_id: None,
-    };
+    let sdk = sdk_unlock(read.unlock())?;
     open_sdk_note(&sdk, password, read.encrypted_note(), read.item_key())
 }
 
