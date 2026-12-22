@@ -30,6 +30,10 @@ On every pull request and branch push, the [Verify workflow](.github/workflows/v
 
 Every change needs test evidence, including documentation and configuration changes. Record it in a GitHub issue and reference that issue in every commit (`Refs #<number>`).
 
+## Verify the native lifecycle policy
+
+Run `cargo test --locked --offline --test vault_service` to exercise session lock, system suspend and resume, display sleep, and session-bound timeout with synthetic state. The tests cover delayed results and ownership-checked clipboard cleanup. The [desktop evidence matrix](docs/vault-service.md#desktop-evidence-for-the-release-gate) tracks the real macOS, Windows, and GNOME checks still needed for [#28](https://github.com/deephatch/deephatch/issues/28).
+
 ## Verify native read-only browsing and title search
 
 Run `cargo test --locked --offline --test vault_browse` for offline tests based on the synthetic dataset from [#22](https://github.com/deephatch/deephatch/issues/22).

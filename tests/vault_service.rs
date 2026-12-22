@@ -3,7 +3,7 @@ use std::{sync::mpsc, thread, time::Instant};
 use deephatch_core::{
     SessionPermit,
     clipboard_expiry::{CleanupOutcome, ConditionalClear, ConditionalClearResult, DEFAULT_EXPIRY},
-    vault_service::VaultService,
+    vault_service::{VaultLifecycleEvent, VaultLifecycleOutcome, VaultService},
 };
 
 type Service = VaultService<&'static str, &'static str, u64>;
@@ -60,16 +60,20 @@ fn authentication_is_locked_until_the_current_attempt_succeeds() {
 }
 
 #[test]
-fn lock_and_suspend_cancel_authentication_before_an_immediate_retry() {
-    for transition in [Service::lock, Service::suspend] {
+fn native_lock_events_cancel_authentication_before_an_immediate_retry() {
+    for event in [
+        VaultLifecycleEvent::SessionLock,
+        VaultLifecycleEvent::Suspend,
+        VaultLifecycleEvent::Resume,
+    ] {
         let mut service = Service::new();
         let mut clipboard = Clipboard::default();
         let old = service.begin_unlock().expect("original attempt");
         let signal = old.cancellation();
 
         assert_eq!(
-            transition(&mut service, &mut clipboard),
-            CleanupOutcome::NoPendingWrite
+            service.on_native_event(event, &mut clipboard),
+            VaultLifecycleOutcome::Locked(CleanupOutcome::NoPendingWrite)
         );
         assert!(signal.is_cancelled());
         let retry = service.begin_unlock().expect("retry");
@@ -100,8 +104,12 @@ fn authentication_that_finishes_after_a_new_session_is_discarded() {
 }
 
 #[test]
-fn lock_and_suspend_reject_late_sync_search_item_and_clipboard_results() {
-    for transition in [Service::lock, Service::suspend] {
+fn native_lock_events_reject_late_results_and_drop_session_state() {
+    for event in [
+        VaultLifecycleEvent::SessionLock,
+        VaultLifecycleEvent::Suspend,
+        VaultLifecycleEvent::Resume,
+    ] {
         let mut service = Service::new();
         let mut clipboard = Clipboard::default();
         let now = Instant::now();
@@ -129,13 +137,16 @@ fn lock_and_suspend_reject_late_sync_search_item_and_clipboard_results() {
                 "late match",
                 "late item",
                 "late copy",
+                "late approval",
             )
         });
         assert!(ready.recv().unwrap());
 
         assert_eq!(
-            transition(&mut service, &mut clipboard),
-            CleanupOutcome::Attempted(ConditionalClearResult::Cleared)
+            service.on_native_event(event, &mut clipboard),
+            VaultLifecycleOutcome::Locked(CleanupOutcome::Attempted(
+                ConditionalClearResult::Cleared
+            ))
         );
         assert!(service.permit().is_none());
         assert!(clipboard.current.is_none());
@@ -152,11 +163,12 @@ fn lock_and_suspend_reject_late_sync_search_item_and_clipboard_results() {
             .unwrap();
 
         release.send(()).unwrap();
-        let (old, cancelled, index, search, item, copy) = worker.join().unwrap();
+        let (old, cancelled, index, search, item, copy, approval) = worker.join().unwrap();
         assert!(cancelled);
         assert!(!service.complete_sync(&old, index));
         assert!(!service.publish(&old, search, |_| panic!("late search published")));
         assert!(!service.publish(&old, item, |_| panic!("late item published")));
+        assert!(!service.publish(&old, approval, |_| panic!("late approval published")));
         assert!(
             service
                 .publish_clipboard(&old, now, copy, |text| clipboard.write(text))
@@ -180,6 +192,132 @@ fn lock_and_suspend_reject_late_sync_search_item_and_clipboard_results() {
             CleanupOutcome::Attempted(ConditionalClearResult::Cleared)
         );
     }
+}
+
+#[test]
+fn resume_after_suspend_leaves_the_vault_locked() {
+    let mut service = Service::new();
+    let mut clipboard = Clipboard::default();
+    let old = unlock(&mut service, "session before suspend");
+    assert!(service.complete_sync(&old, "index before suspend"));
+
+    assert_eq!(
+        service.on_native_event(VaultLifecycleEvent::Suspend, &mut clipboard),
+        VaultLifecycleOutcome::Locked(CleanupOutcome::NoPendingWrite)
+    );
+    assert_eq!(
+        service.on_native_event(VaultLifecycleEvent::Resume, &mut clipboard),
+        VaultLifecycleOutcome::Locked(CleanupOutcome::NoPendingWrite)
+    );
+    assert!(service.permit().is_none());
+    assert!(old.cancellation().is_cancelled());
+    assert!(!service.publish(&old, (), |_| panic!("pre-suspend result published")));
+    let current = unlock(&mut service, "session after explicit unlock");
+    assert_eq!(
+        service.with_session(&current, |_, index| index.copied()),
+        Some(None)
+    );
+}
+
+#[test]
+fn display_sleep_preserves_authentication_and_the_active_session() {
+    let mut service = Service::new();
+    let mut clipboard = Clipboard::default();
+    let attempt = service.begin_unlock().unwrap();
+    assert_eq!(
+        service.on_native_event(VaultLifecycleEvent::DisplaySleep, &mut clipboard),
+        VaultLifecycleOutcome::Ignored
+    );
+    assert!(!attempt.cancellation().is_cancelled());
+    assert!(service.finish_unlock(attempt, Some("active session")));
+
+    let permit = service.permit().unwrap();
+    let now = Instant::now();
+    assert!(service.complete_sync(&permit, "active index"));
+    let timer = service
+        .publish_clipboard(&permit, now, "vault copy", |text| clipboard.write(text))
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        service.on_native_event(VaultLifecycleEvent::DisplaySleep, &mut clipboard),
+        VaultLifecycleOutcome::Ignored
+    );
+    assert!(!permit.cancellation().is_cancelled());
+    assert_eq!(
+        service.with_session(&permit, |session, index| (*session, index.copied())),
+        Some(("active session", Some("active index")))
+    );
+    assert_eq!(clipboard.current.unwrap().1, "vault copy");
+    assert_eq!(
+        service.on_clipboard_timer(&timer, now + DEFAULT_EXPIRY, &mut clipboard),
+        CleanupOutcome::Attempted(ConditionalClearResult::Cleared)
+    );
+}
+
+#[test]
+fn timeout_affects_only_its_original_session_and_checks_clipboard_ownership() {
+    let mut service = Service::new();
+    let mut other = Service::new();
+    let mut clipboard = Clipboard::default();
+    let foreign = unlock(&mut other, "foreign session");
+    let old = unlock(&mut service, "previous session");
+    service.lock(&mut clipboard);
+    let attempt = service.begin_unlock().unwrap();
+
+    assert_eq!(
+        service.on_native_event(VaultLifecycleEvent::Timeout(&old), &mut clipboard),
+        VaultLifecycleOutcome::Ignored
+    );
+    assert!(!attempt.cancellation().is_cancelled());
+    assert!(service.finish_unlock(attempt, Some("current session")));
+
+    let current = service.permit().unwrap();
+    let now = Instant::now();
+    assert!(service.complete_sync(&current, "current index"));
+    let timer = service
+        .publish_clipboard(&current, now, "same contents", |text| clipboard.write(text))
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let ours = clipboard.current;
+    for permit in [&old, &foreign] {
+        assert_eq!(
+            service.on_native_event(VaultLifecycleEvent::Timeout(permit), &mut clipboard),
+            VaultLifecycleOutcome::Ignored
+        );
+    }
+    assert!(!current.cancellation().is_cancelled());
+    assert_eq!(clipboard.current, ours);
+    assert_eq!(
+        service.with_session(&current, |_, index| index.copied()),
+        Some(Some("current index"))
+    );
+
+    // A separate write with identical contents belongs to the other writer.
+    clipboard.write("same contents").unwrap();
+    let replacement = clipboard.current;
+    assert_ne!(ours, replacement);
+    assert_eq!(
+        service.on_native_event(VaultLifecycleEvent::Timeout(&current), &mut clipboard),
+        VaultLifecycleOutcome::Locked(CleanupOutcome::Attempted(
+            ConditionalClearResult::NotCurrent
+        ))
+    );
+    assert!(service.permit().is_none());
+    assert!(current.cancellation().is_cancelled());
+    assert!(!service.complete_sync(&current, "late index"));
+    assert!(!service.publish(&current, (), |_| panic!("late result published")));
+    assert_eq!(clipboard.current, replacement);
+    assert_eq!(
+        service.on_clipboard_timer(&timer, now + DEFAULT_EXPIRY, &mut clipboard),
+        CleanupOutcome::NoPendingWrite
+    );
+    let next = unlock(&mut service, "next session");
+    assert_eq!(
+        service.with_session(&next, |_, index| index.copied()),
+        Some(None)
+    );
 }
 
 #[test]
