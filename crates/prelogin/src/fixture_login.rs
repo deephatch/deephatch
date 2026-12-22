@@ -1,11 +1,11 @@
 //! Offline validator for one pinned, synthetic Vaultwarden password-login shape.
 use base64::{Engine, engine::general_purpose::STANDARD};
 use deephatch_core::kdf_policy::{AdvertisedKdf, ValidatedKdf, validate_prelogin_kdf};
-use serde::de::{MapAccess, Visitor, value::MapAccessDeserializer};
-use serde::{Deserialize, Deserializer};
-use std::{fmt, marker::PhantomData};
+use serde::Deserialize;
 
-use crate::{PasswordPrelogin, SaltSource, vaultwarden_loopback_fixture::ROUNDTRIP_ACCOUNT};
+use crate::{
+    Object, PasswordPrelogin, SaltSource, vaultwarden_loopback_fixture::ROUNDTRIP_ACCOUNT,
+};
 
 pub const PASSWORD_TOKEN_URL: &str = "https://127.0.0.1:18280/identity/connect/token";
 pub const MAX_LOGIN_RESPONSE_BYTES: usize = 16 * 1024;
@@ -166,28 +166,6 @@ fn type_two_framing(value: &str) -> bool {
         return false;
     };
     iv.len() == 16 && !data.is_empty() && data.len() % 16 == 0 && tag.len() == 32
-}
-
-// Serde's derived struct visitor can also accept positional sequences. Force
-// map syntax at each object boundary before it sees the typed fields.
-struct Object<T>(T);
-
-impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
-    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        struct MapOnly<T>(PhantomData<T>);
-        impl<'de, T: Deserialize<'de>> Visitor<'de> for MapOnly<T> {
-            type Value = Object<T>;
-
-            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("a JSON object")
-            }
-
-            fn visit_map<M: MapAccess<'de>>(self, map: M) -> Result<Self::Value, M::Error> {
-                T::deserialize(MapAccessDeserializer::new(map)).map(Object)
-            }
-        }
-        d.deserialize_map(MapOnly(PhantomData))
-    }
 }
 
 #[derive(Deserialize)]

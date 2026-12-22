@@ -4,9 +4,11 @@ DeepHatch is a planned keyboard-first desktop password manager for Windows, macO
 
 ## Current status
 
-Development only. There is no installable release, sign-in, or vault support yet. The native preview opens a locked window with no credential input. Do not use real credentials, vault data, or `.1pux` exports with this checkout. SSH agent, OS passkey-provider integration, and local `dhc` IPC are not enabled.
+**Development only.** The default desktop preview opens a locked window with no credential input, vault commands, or Bitwarden SDK linkage. There is no installable release. Desktop sign-in, vault browsing and editing, import, and OS lock or clipboard integration are pending. SSH agent, OS passkey-provider integration, and local `dhc` IPC are also disabled.
 
-The [desktop architecture](docs/deephatch_cross_platform_desktop_client_architecture.md) is the source of truth. Its hardening and release criteria are not yet met. See [known issues and the SDK development exception](KNOWN_ISSUES.md) for what is still unvalidated. The [prelogin KDF policy](docs/kdf-policy.md) documents the native validation guard, the isolated wire decoder, and their limits; neither is wired into sign-in.
+The [opt-in developer probe](#run-the-live-synthetic-sdk-proof-on-macos) demonstrated sign-in, read-only sync and decryption of one Secure Note, and local access revocation against the dedicated synthetic Vaultwarden fixture on macOS ARM64. That evidence applies to the pinned fixture and test path. Production Vaultwarden and Bitwarden Cloud compatibility remain unverified. The native session gate, [prelogin validation](docs/kdf-policy.md), clipboard policy, and offline 1PUX inventory have isolated tests.
+
+Use only synthetic fixtures. Keep real credentials, vault data, `.1pux` exports, and production endpoints out of this checkout. The [SDK development exception](KNOWN_ISSUES.md) remains limited to synthetic work, with SDK qualification and distribution outstanding under [#4](https://github.com/deephatch/deephatch/issues/4). The [desktop architecture](docs/deephatch_cross_platform_desktop_client_architecture.md) governs hardening and release criteria.
 
 ## Verify this checkout
 
@@ -23,6 +25,8 @@ cargo test --manifest-path crates/prelogin/Cargo.toml --locked
 The prelogin decoder command may fetch its locked dependencies on the first run; it does not contact a vault server.
 
 The checks verify the architecture, README links, and repository license, then exercise the dependency-free Rust session gate and [native vault lifecycle](docs/vault-service.md) with synthetic values. Lock and suspend revoke pending authentication and session work, signal cooperative cancellation, and drop the owned session and search index.
+
+On every pull request and branch push, the [Verify workflow](.github/workflows/verify.yml) tests the default fixture prelogin transport, the opt-in token transport on its own, and the opt-in read-only sync transport on Linux, macOS, and Windows. Sync enables the token feature as well. CI fetches the dependency versions in the checked-in lockfile before running the three configurations with Rust 1.89.0 and `--locked --offline`. The tests use disposable loopback TLS listeners and synthetic responses, with an unusable proxy configured. They require no account, credentials, Docker, or running Vaultwarden. The SDK probes and live sign-in are outside this coverage.
 
 Every change needs test evidence, including documentation and configuration changes. Record it in a GitHub issue and reference that issue in every commit (`Refs #<number>`).
 
@@ -127,7 +131,9 @@ The [#16 developer probe](https://github.com/deephatch/deephatch/issues/16) uses
 DEEPHATCH_RUN_LIVE_SYNTHETIC_FIXTURE=1 cargo test --manifest-path crates/sdk-live-fixture-probe/Cargo.toml --locked --offline --features live-synthetic-fixture-probe --test native_fixture_note -- --ignored --exact live_synthetic_sign_in_read_one_note_then_lock --nocapture
 ```
 
-This test makes network requests to the dedicated loopback server; Cargo's `--offline` only prevents dependency fetches. Without both the ignored-test selection and the environment opt-in, the live check cannot contact the fixture. It verifies rejection at the token stage for a known-wrong password, a succeeding read-only sync, SDK decryption of a nonempty synthetic note, and denial of the prior native session permit after local lock. It prints only a fixed result or a categorized failure. The test-only target is not a desktop client, release, or proof of platform lock notifications, remote token revocation, or secure erasure. Preserve its checked-in lock; the yanked `p521` pin and the other SDK findings remain tracked in [#4](https://github.com/deephatch/deephatch/issues/4).
+Cargo's `--offline` only prevents dependency fetches. The live test requires the ignored-test selection and the environment opt-in to contact the dedicated loopback server. The known-wrong password must receive HTTP 400 at the token endpoint with the credential rejection message and fields from the pinned Vaultwarden implementation. The transport caps the accepted rejection JSON at 1 KiB and applies the same TLS, deadline, and response validation as the success path. The test then signs in with the correct password, performs one read-only sync, decrypts a nonempty synthetic note through the SDK, and verifies that local lock denies the prior native session permit. Output is limited to a fixed result or categorized failure. [Vaultwarden password login](https://github.com/dani-garcia/vaultwarden/blob/6ed6921cc2b0e03b4d74189574d2a5e71c512e97/src/api/identity.rs#L345-L397) · [Vaultwarden error fields](https://github.com/dani-garcia/vaultwarden/blob/6ed6921cc2b0e03b4d74189574d2a5e71c512e97/src/error.rs#L209-L238)
+
+Preserve the test-only target's checked-in lock. The yanked `p521` pin and the other SDK findings remain tracked in [#4](https://github.com/deephatch/deephatch/issues/4).
 
 ## Test the offline 1PUX inventory preview
 

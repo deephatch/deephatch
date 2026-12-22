@@ -27,6 +27,17 @@ pub(crate) const PRELOGIN_BODY: &str = r#"{"email":"roundtrip@deephatch.test"}"#
 pub(crate) const PRELOGIN: &str =
     r#"{"salt":null,"kdfSettings":{"kdfType":0,"iterations":615000}}"#;
 pub(crate) const DUMMY: [u8; 32] = [0xfb; 32];
+pub(crate) const CREDENTIAL_REJECTION: &str = r#"{
+    "message": "Username or password is incorrect. Try again",
+    "validationErrors": {"": ["Username or password is incorrect. Try again"]},
+    "errorModel": {"message": "Username or password is incorrect. Try again", "object": "error"},
+    "error": "",
+    "error_description": "",
+    "exceptionMessage": null,
+    "exceptionStackTrace": null,
+    "innerExceptionMessage": null,
+    "object": "error"
+}"#;
 
 pub(crate) fn certificate(name: &str) -> CertifiedKey<KeyPair> {
     generate_simple_self_signed(vec![name.to_owned()]).unwrap()

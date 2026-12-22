@@ -5,7 +5,9 @@
 use deephatch_core::kdf_policy::{
     AdvertisedKdf, KdfRejection, ValidatedKdf, validate_prelogin_kdf,
 };
+use serde::de::{MapAccess, Visitor, value::MapAccessDeserializer};
 use serde::{Deserialize, Deserializer};
+use std::{fmt, marker::PhantomData};
 
 #[cfg(feature = "vaultwarden-loopback-login-fixture")]
 pub mod fixture_login;
@@ -72,12 +74,34 @@ fn deserialize_salt<'de, D: Deserializer<'de>>(d: D) -> Result<WireSalt, D::Erro
     })
 }
 
+// Serde's derived struct visitor can also accept positional sequences. Force
+// map syntax at each object boundary before it sees the typed fields.
+struct Object<T>(T);
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct MapOnly<T>(PhantomData<T>);
+        impl<'de, T: Deserialize<'de>> Visitor<'de> for MapOnly<T> {
+            type Value = Object<T>;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a JSON object")
+            }
+
+            fn visit_map<M: MapAccess<'de>>(self, map: M) -> Result<Self::Value, M::Error> {
+                T::deserialize(MapAccessDeserializer::new(map)).map(Object)
+            }
+        }
+        d.deserialize_map(MapOnly(PhantomData))
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct WirePrelogin {
     #[serde(default, deserialize_with = "deserialize_salt")]
     salt: WireSalt,
-    kdf_settings: WireKdf,
+    kdf_settings: Object<WireKdf>,
     kdf: Option<i64>,
     kdf_iterations: Option<u32>,
     kdf_memory: Option<u32>,
@@ -94,7 +118,8 @@ struct WireKdf {
 }
 
 /// Decode exactly one bounded response. Transport must independently cap its
-/// read before buffering bytes; only the modern structured response is authoritative.
+/// read before buffering bytes. The response and its `kdfSettings` must be JSON
+/// objects with named fields.
 pub fn decode_password_prelogin(bytes: &[u8]) -> Result<PasswordPrelogin, PreloginError> {
     decode_with_salt(bytes, |salt| match salt {
         WireSalt::Explicit(salt) => Ok((salt, SaltSource::Server)),
@@ -109,17 +134,18 @@ fn decode_with_salt(
     if bytes.len() > MAX_PRELOGIN_BYTES {
         return Err(PreloginError::ResponseTooLarge);
     }
-    let wire: WirePrelogin =
+    let Object(wire): Object<WirePrelogin> =
         serde_json::from_slice(bytes).map_err(|_| PreloginError::InvalidResponse)?;
     let (salt, salt_source) = select_salt(wire.salt)?;
     if salt.len() > MAX_SALT_BYTES || salt.trim().is_empty() {
         return Err(PreloginError::InvalidSalt);
     }
+    let Object(settings) = wire.kdf_settings;
     let advertised = AdvertisedKdf {
-        algorithm: wire.kdf_settings.kdf_type,
-        iterations: wire.kdf_settings.iterations,
-        memory_mib: wire.kdf_settings.memory,
-        parallelism: wire.kdf_settings.parallelism,
+        algorithm: settings.kdf_type,
+        iterations: settings.iterations,
+        memory_mib: settings.memory,
+        parallelism: settings.parallelism,
     };
     let kdf = validate_prelogin_kdf(advertised).map_err(PreloginError::RejectedKdf)?;
 

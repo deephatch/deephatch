@@ -53,21 +53,33 @@ jobs:
         run: cargo +1.89.0 test --manifest-path crates/prelogin/Cargo.toml --locked --offline --features vaultwarden-loopback-login-fixture
       - name: Fetch locked fixture transport dependencies
         run: cargo +1.89.0 fetch --manifest-path crates/fixture-prelogin/Cargo.toml --locked
-      - name: Check fixture transport formatting and lint
-        run: |
-          cargo +1.89.0 fmt --manifest-path crates/fixture-prelogin/Cargo.toml -- --check
-          cargo +1.89.0 clippy --manifest-path crates/fixture-prelogin/Cargo.toml --locked --offline --all-targets -- -D warnings
+      - name: Check fixture transport formatting
+        run: cargo +1.89.0 fmt --manifest-path crates/fixture-prelogin/Cargo.toml -- --check
+      - name: Lint fixture transport
+        run: cargo +1.89.0 clippy --manifest-path crates/fixture-prelogin/Cargo.toml --locked --offline --all-targets -- -D warnings
       - name: Test fixture transport against disposable loopback TLS
         env:
           HTTPS_PROXY: http://127.0.0.1:1
           ALL_PROXY: http://127.0.0.1:1
           NO_PROXY: ''
         run: cargo +1.89.0 test --manifest-path crates/fixture-prelogin/Cargo.toml --locked --offline
+      - name: Test synthetic token transport against disposable loopback TLS
+        env:
+          HTTPS_PROXY: http://127.0.0.1:1
+          ALL_PROXY: http://127.0.0.1:1
+          NO_PROXY: ''
+        run: cargo +1.89.0 test --manifest-path crates/fixture-prelogin/Cargo.toml --locked --offline --features vaultwarden-loopback-token-fixture
+      - name: Test synthetic read-only sync transport against disposable loopback TLS
+        env:
+          HTTPS_PROXY: http://127.0.0.1:1
+          ALL_PROXY: http://127.0.0.1:1
+          NO_PROXY: ''
+        run: cargo +1.89.0 test --manifest-path crates/fixture-prelogin/Cargo.toml --locked --offline --features vaultwarden-loopback-sync-fixture
       - name: Fetch locked 1PUX inventory dependencies
         run: cargo +1.89.0 fetch --manifest-path crates/import-preview/Cargo.toml --locked
-      - name: Check 1PUX inventory formatting and lint
-        run: |
-          cargo +1.89.0 fmt --manifest-path crates/import-preview/Cargo.toml -- --check
-          cargo +1.89.0 clippy --manifest-path crates/import-preview/Cargo.toml --locked --offline --all-targets -- -D warnings
+      - name: Check 1PUX inventory formatting
+        run: cargo +1.89.0 fmt --manifest-path crates/import-preview/Cargo.toml -- --check
+      - name: Lint 1PUX inventory
+        run: cargo +1.89.0 clippy --manifest-path crates/import-preview/Cargo.toml --locked --offline --all-targets -- -D warnings
       - name: Test offline synthetic 1PUX inventory
         run: cargo +1.89.0 test --manifest-path crates/import-preview/Cargo.toml --locked --offline
