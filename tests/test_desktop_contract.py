@@ -31,7 +31,6 @@ class DesktopContractTests(unittest.TestCase):
         config = self.config()
         self.assertEqual(config["build"]["frontendDist"], "../dist")
         self.assertNotIn("devUrl", config["build"])
-        self.assertFalse(config["bundle"]["active"])
         app = config["app"]
         self.assertFalse(app["withGlobalTauri"])
         self.assertEqual(len(app["windows"]), 1)
@@ -39,6 +38,15 @@ class DesktopContractTests(unittest.TestCase):
         self.assertEqual((main["label"], main["url"]), ("main", "index.html"))
         self.assertFalse(main["create"], "Rust must attach navigation guards before creating the window")
         self.assertFalse(main["devtools"])
+
+    def test_desktop_preview_has_no_installer_or_updater(self):
+        config = self.config()
+        self.assertIs(config["bundle"]["active"], False)
+        self.assertIs(config["bundle"].get("createUpdaterArtifacts", False), False)
+        self.assertNotIn("updater", config.get("plugins", {}))
+
+        lock = (HOST / "Cargo.lock").read_text(encoding="utf-8")
+        self.assertNotRegex(lock, r'(?m)^name = "tauri-plugin-updater"$')
 
     def test_deny_by_default_csp_and_no_capabilities(self):
         security = self.config()["app"]["security"]
