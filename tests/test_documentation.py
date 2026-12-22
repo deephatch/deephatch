@@ -15,6 +15,18 @@ ARCHITECTURE_SHA256 = "236ba287add3d794a7675a280562cc4fff6f6a18fd9b2d691d50fe398
 
 
 class DocumentationTests(unittest.TestCase):
+    def test_openspec_workflow_is_discoverable(self):
+        agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        for path in ("openspec/specs/", "openspec/changes/"):
+            with self.subTest(path=path):
+                self.assertIn(path, agents)
+                self.assertTrue((ROOT / path).is_dir())
+        self.assertIn("https://openspec.dev/", agents)
+        self.assertIn("openspec validate --all --strict", agents)
+        self.assertIn("openspec validate --all --strict", readme)
+        self.assertIn("openspec/specs/native-vault-lifecycle/spec.md", readme)
+
     def test_architecture_matches_supplied_bytes(self):
         self.assertTrue((ROOT / ARCHITECTURE).is_file(), "architecture file is missing")
         self.assertEqual(

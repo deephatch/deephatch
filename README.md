@@ -10,6 +10,19 @@ The [opt-in developer probe](#run-the-live-synthetic-sdk-proof-on-macos) demonst
 
 Use only synthetic fixtures. Keep real credentials, vault data, `.1pux` exports, and production endpoints out of this checkout. The [SDK development exception](KNOWN_ISSUES.md) remains limited to synthetic work, with SDK qualification and distribution outstanding under [#4](https://github.com/deephatch/deephatch/issues/4). The [desktop architecture](docs/deephatch_cross_platform_desktop_client_architecture.md) governs hardening and release criteria. The [encrypted cache and recovery design](docs/encrypted-cache.md) has a synthetic acceptance model. The native vault service keeps vault state in memory. The desktop preview has no offline unlock or persistent cache.
 
+## Specifications and design changes
+
+Use [OpenSpec](https://openspec.dev/) for new and substantively revised specifications and designs. The [native vault lifecycle](openspec/specs/native-vault-lifecycle/spec.md) is the first baseline in `openspec/specs/`. Review proposed changes in [openspec/changes/](openspec/changes/). The existing architecture remains the reference for hardening and release criteria. Record future changes to its design in OpenSpec.
+
+With the [OpenSpec CLI](https://github.com/Fission-AI/OpenSpec/blob/main/docs/getting-started.md) available, run these commands from the repository root. OpenSpec is a documentation tool for this workflow and requires no application dependencies. Replace `describe-your-change` with your change name when starting a proposal.
+
+```sh
+openspec list --specs
+openspec validate --all --strict
+```
+
+Start a proposal with `openspec new change describe-your-change`. Use the generated change directory for the proposal, design, task checklist, and any required spec deltas. Run `openspec status --change describe-your-change` to see which artifacts are ready. Use `openspec instructions <artifact> --change describe-your-change` for each artifact's template. Once the change is implemented and verified, run `openspec archive describe-your-change` to apply its deltas to the baseline specs.
+
 ## Verify this checkout
 
 From the repository root with Git, Python 3.9 or newer (`python3` if your system does not provide `python`), and Rust 1.89.0 or newer with `rustfmt` and Clippy:

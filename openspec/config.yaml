@@ -1,0 +1,6 @@
+schema: spec-driven
+
+context: |
+  Use synthetic data for development and verification.
+  Keep the imported desktop architecture intact. Record future design revisions
+  in OpenSpec and identify platform release evidence still required.
