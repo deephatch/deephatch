@@ -185,7 +185,7 @@ The [dataset manifest](dev/vaultwarden/synthetic-dataset.json) has three Secure 
 python3 -B -m unittest discover -s tests -p test_synthetic_vault_dataset.py -v
 ```
 
-Run from the repository root. Each loader call reads the checked-in manifest into a fresh in-memory snapshot. The manifest IDs are stable fixture keys so tests can select a specific item after reordering or when titles match. Errors use fixed messages without item data or input paths. Live fixture provisioning and native browse coverage remain follow-up work for [#22](https://github.com/deephatch/deephatch/issues/22).
+Run from the repository root. Each loader call reads the checked-in manifest into a fresh in-memory snapshot. The manifest IDs are stable fixture keys so tests can select a specific item after reordering or when titles match. Errors use fixed messages without item data or input paths. Native browse tests cover the in-memory dataset, and the opt-in SDK probe covers its Secure Notes. Provisioning the dataset in the live loopback fixture and browsing it there remain follow-up work. [#22](https://github.com/deephatch/deephatch/issues/22)
 
 The [offline synthetic vault browser](dev/vault-browser/README.md) bundles this manifest into a standalone HTML demo that opens directly in a browser.
 
