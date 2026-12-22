@@ -24,6 +24,8 @@ The prelogin decoder command may fetch its locked dependencies on the first run;
 
 The checks verify the architecture, README links, and repository license, then exercise a dependency-free Rust session gate with synthetic values. The gate starts locked, rejects stale unlock attempts and outstanding permits after lock, and drops its owned session. It does not authenticate anyone, wire OS lock events, cancel already-detached work, or guarantee secret memory erasure.
 
+On every pull request and branch push, the [Verify workflow](.github/workflows/verify.yml) tests the default fixture prelogin transport, the opt-in token transport on its own, and the opt-in read-only sync transport on Linux, macOS, and Windows. Sync enables the token feature as well. CI fetches the dependency versions in the checked-in lockfile before running the three configurations with Rust 1.89.0 and `--locked --offline`. The tests use disposable loopback TLS listeners and synthetic responses, with an unusable proxy configured. They require no account, credentials, Docker, or running Vaultwarden. The SDK probes and live sign-in are outside this coverage.
+
 Every change needs test evidence, including documentation and configuration changes. Record it in a GitHub issue and reference that issue in every commit (`Refs #<number>`).
 
 ## Run the locked desktop preview
