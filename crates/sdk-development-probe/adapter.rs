@@ -4,7 +4,8 @@ use std::num::NonZeroU32;
 
 use bitwarden_auth::login::login_via_password::PasswordPreloginResponse;
 use bitwarden_core::key_management::{MasterPasswordAuthenticationData, MasterPasswordUnlockData};
-use bitwarden_crypto::{Decryptable, EncString, Kdf, KeyStore, key_slot_ids};
+use bitwarden_crypto::{Decryptable, EncString, Kdf, KeyStore, KeyStoreContext, key_slot_ids};
+use deephatch_core::vault_browse::{BrowseCollection, BrowseInputError, BrowseItem};
 use deephatch_prelogin::{
     PasswordPrelogin, SaltSource,
     fixture_login::{LoginResponseError, PASSWORD_TOKEN_URL, decode_fixture_login},
@@ -20,6 +21,7 @@ pub(crate) enum AdapterError {
     DerivationFailed,
     UnlockFailed,
     NoteReadFailed,
+    CollectionRejected(BrowseInputError),
 }
 
 key_slot_ids! {
@@ -40,6 +42,13 @@ impl OfflineNoteSession {
     pub(crate) fn matches_synthetic_note(&self, expected: &str) -> bool {
         self.0 == expected
     }
+}
+
+/// The public synthetic fixture ID travels alongside the SDK-encrypted fields.
+pub(crate) struct EncryptedSyntheticNote {
+    pub(crate) id: String,
+    pub(crate) title: EncString,
+    pub(crate) notes: EncString,
 }
 
 /// Keep the SDK's Debug/Serialize prelogin type private to this proof. Only
@@ -105,18 +114,59 @@ impl VerifiedPrelogin {
         synthetic_password: &str,
         encrypted_note: &EncString,
     ) -> Result<OfflineNoteSession, AdapterError> {
-        if &unlock.kdf != self.kdf() || unlock.salt != self.salt() {
-            return Err(AdapterError::AuthenticationUnlockMismatch);
-        }
         let store: KeyStore<ProbeKeyIds> = KeyStore::default();
         let mut context = store.context();
-        let key = unlock
-            .unwrap_to_context(synthetic_password, &mut context)
-            .map_err(|_| AdapterError::UnlockFailed)?;
+        let key = self.unwrap_user_key(unlock, synthetic_password, &mut context)?;
         encrypted_note
             .decrypt(&mut context, key)
             .map(OfflineNoteSession)
             .map_err(|_| AdapterError::NoteReadFailed)
+    }
+
+    /// Build the complete native snapshot with one SDK unwrap. A failed field
+    /// decryption or invalid collection returns no items to the native owner.
+    pub(crate) fn open_synthetic_collection(
+        &self,
+        unlock: &MasterPasswordUnlockData,
+        synthetic_password: &str,
+        encrypted_notes: &[EncryptedSyntheticNote],
+    ) -> Result<BrowseCollection, AdapterError> {
+        let store: KeyStore<ProbeKeyIds> = KeyStore::default();
+        let mut context = store.context();
+        let key = self.unwrap_user_key(unlock, synthetic_password, &mut context)?;
+        let items = encrypted_notes
+            .iter()
+            .map(|note| {
+                let title = note
+                    .title
+                    .decrypt(&mut context, key)
+                    .map_err(|_| AdapterError::NoteReadFailed)?;
+                let notes = note
+                    .notes
+                    .decrypt(&mut context, key)
+                    .map_err(|_| AdapterError::NoteReadFailed)?;
+                Ok(BrowseItem::SecureNote {
+                    id: note.id.clone(),
+                    title,
+                    notes,
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        BrowseCollection::try_new(items).map_err(AdapterError::CollectionRejected)
+    }
+
+    fn unwrap_user_key(
+        &self,
+        unlock: &MasterPasswordUnlockData,
+        synthetic_password: &str,
+        context: &mut KeyStoreContext<'_, ProbeKeyIds>,
+    ) -> Result<ProbeSymmetric, AdapterError> {
+        if &unlock.kdf != self.kdf() || unlock.salt != self.salt() {
+            return Err(AdapterError::AuthenticationUnlockMismatch);
+        }
+        unlock
+            .unwrap_to_context(synthetic_password, context)
+            .map_err(|_| AdapterError::UnlockFailed)
     }
 }
 
