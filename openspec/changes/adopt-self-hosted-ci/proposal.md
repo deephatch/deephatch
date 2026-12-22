@@ -2,23 +2,20 @@
 
 ## Why
 
-DeepHatch currently targets GitHub-hosted runners for Verify and Desktop preview on Linux, macOS, and Windows. Pushes and pull requests can both start the same suites. Keep GitHub Actions as the orchestrator for the private repository, run each suite once per eligible commit on existing hardware, and give all existing Advoura Forgejo work first claim on shared capacity. [Issue #43](https://github.com/deephatch/deephatch/issues/43)
+DeepHatch's existing Verify and Desktop preview workflows target GitHub-hosted Linux, macOS, and Windows runners. Pushes and pull requests can both start the same suites. Move verification to existing hardware, with Advoura Forgejo first on shared capacity. Keep GitHub Actions disabled during a local pilot and consider repository-scoped self-hosted dispatch only after the controls are proven. [Issue #43](https://github.com/deephatch/deephatch/issues/43)
 
-## What changes
+## Approved pilot
 
-- Keep all six native platform results as merge evidence. SOL develops and fixes the change. Independent Astra (GPT-6.3) approval must be recorded in a GitHub issue for the exact tested commit before merge.
-- Admit only verified, trusted DeepHatch commits to disposable one-job runners. A controller outside the jobs checks Advoura's queue and running state before admission and throughout execution. It stops DeepHatch work when the signal becomes busy or unavailable.
-- Pilot Linux on Pigpen, macOS on the Mac, and Windows on Acer, one host at a time. Windows needs proof it cannot run alongside Advoura. The Mac has 11 GiB of internal space free against a proposed 15 GiB pilot minimum. Any host that fails its gates stays offline and missing results block merge.
-- Prevent hosted dispatch and paid Actions usage. Keep Actions cache and artifact uploads disabled.
+- Run the six required checks locally on native macOS on the Mac, native x64 Linux in Docker on Acer, and Windows in Acer's existing VM. Native ARM Linux in Docker on the Mac produces supplemental evidence. Run at most one DeepHatch job per physical host. The pilot uses no Pigpen workloads or storage and no architecture emulation.
+- Start with passive capacity and isolation checks. Execute trusted commits only after the corresponding host passes its gates. The Mac's observed 11 GiB internal free space is below the proposed 15 GiB pilot threshold. Acer has unexplained I/O activity to resolve before admitting jobs.
+- Keep the repository private and JT as the sole person able to merge during the pilot. Merge only after both suites pass on all three required platforms on the exact candidate SHA and Astra independently approves that same SHA in a GitHub issue. Require technical enforcement before expanding access.
+
+## Approval and stop conditions
+
+JT approved the interim owner-only merge policy and the local pilot subject to the admission gates in this design. Pause the affected host if Advoura needs capacity, priority signals are missing, the host is under pressure, or workspace isolation or cleanup cannot be proven. Preserve the manual gate and keep Actions disabled if repository-scoped self-hosted routing, the hosted dispatch block, cost controls, or automated merge enforcement cannot be verified. A new paid service, separate persistent backend, Pigpen use, or changes to Advoura runners fall outside the approved scope.
 
 ## Capabilities
 
 ### New capabilities
 
-- `self-hosted-ci` defines trusted intake, Advoura priority, native platform evidence, cost controls, and pause and recovery behavior.
-
-## Approval requested
-
-JT's explicit approval of this proposal authorizes implementation and staged pilots within these limits. It covers repository-scoped GitHub Actions and required-check configuration, a DeepHatch-only controller and narrowly scoped credentials in the existing management environment, and disposable runner setup on the named hosts. Publication of the proposal does not authorize these changes. Regular admission starts only after all rollout gates pass, including six green platform checks and Astra's issue-recorded approval for the exact rollout commit.
-
-Stop and return to JT before changing an Advoura runner, applying policy to another repository, provisioning a new paid service or separate persistent backend, or changing any trust, priority, or cost requirement. Pause affected capacity if a rollout gate fails. Roll back to paused CI with merge blocked if repository controls or the controller cannot enforce the policy.
+- `self-hosted-ci` defines local verification, Advoura priority, per-host safety, exact-SHA merge evidence, and prerequisites for eventual Actions activation.

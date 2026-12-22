@@ -1,28 +1,22 @@
 # Tasks
 
-Begin implementation and rollout only after JT explicitly approves the proposal.
+## 1. Passive preflights
 
-## 1. Prove prerequisites with runners offline
+- [ ] 1.1 Confirm the repository is private, Actions is disabled, no queued or running Actions jobs remain, and JT is the sole person who can merge or write to the target branch. Inventory access granted through teams, Apps, credentials, or bypass roles.
+- [ ] 1.2 Measure Mac internal and external free space and existing storage use. Identify the physical volume and actual Docker image, disk, and temporary paths. Resolve the 11 GiB versus proposed 15 GiB internal headroom gap before a job starts.
+- [ ] 1.3 Observe Acer I/O, CPU, memory, disk headroom, and Windows guest disk with passive checks. Identify the unexplained I/O and confirm an idle baseline across host and guest before any workload.
+- [ ] 1.4 Identify complete read-only Advoura queue and running signals and verify freshness and scheduling coverage. Confirm the Windows no-coexecution prerequisite without changing Advoura runners. Leave affected capacity offline if those conditions are unproven.
 
-- [ ] 1.1 Inventory the legacy triggers, required checks and sources, protected refs, and GitHub Actions settings. Verify a repository-scoped hosted dispatch block and hard cost controls against the current plan. Record the safe bootstrap route.
-- [ ] 1.2 Identify the supported read-only Advoura queue and running signal. Verify coverage and freshness against real scheduling transitions without changing Advoura runners. Document the Windows no-coexecution proof or leave Windows offline.
-- [ ] 1.3 Confirm approved controller placement, App permissions, protected workflow routing, audit storage and retention, and watchdog authority. Confirm no new paid service or separate persistent backend is needed.
+## 2. Prove local execution controls
 
-## 2. Build and exercise the controls
+- [ ] 2.1 Prepare separate DeepHatch identities, disposable workspaces and execution boundaries, and isolated caches on the approved hosts. Verify architecture, host quotas, synthetic build inputs, nonprivileged Docker, and absence of control credentials and signing or production access.
+- [ ] 2.2 Exercise physical-host concurrency, an unrelated Advoura job starting just before launch, invalid or stale Forgejo snapshots, host pressure, SSD disappearance, watchdog revocation, and bounded teardown. Confirm only DeepHatch work stops.
+- [ ] 2.3 Run Verify and Desktop preview on native macOS and Acer native x64 Linux and Windows only after their particular gates pass. Record six distinct results for the exact SHA. Run or record supplemental Mac ARM Linux separately without substituting it for a required result.
+- [ ] 2.4 Record Astra's exact-SHA approval in the GitHub issue and have JT verify the six results, current candidate SHA, and owner-only access before any merge.
 
-- [ ] 2.1 Implement exact-revision intake, trust verification, protected workflow dispatch, per-job admission leases, and duplicate suppression. Verify fork, untrusted same-repository branch, unexpected workflow revision, stale head, duplicate event, and replayed attempt cases.
-- [ ] 2.2 Exercise admission races, busy and stale Forgejo responses, controller and runner failures, watchdog revocation, cleanup escalation, and queue deadlines with synthetic work. Demonstrate that failure affects only DeepHatch and that the required check blocks without a runner.
-- [ ] 2.3 Build the merge evidence path. Verify six distinct results and Astra approval from the issue on the same tested revision. Exercise stale results, missing approval, non-green jobs, and a result from the wrong check source.
+## 3. Evaluate a repository-scoped Actions cutover
 
-## 3. Pilot one platform at a time
-
-- [ ] 3.1 Linux. Verify the isolated image with preinstalled prerequisites, one-job teardown, 4 CPU and 8 GiB ceilings, disk limits, and Advoura-first behavior. Run Verify and Desktop preview with synthetic inputs.
-- [ ] 3.2 macOS. Recheck internal and external disk headroom and prove isolated identity and workspace behavior. Exercise missing and disconnected SSD cases. Run both suites only after the host meets the limits.
-- [ ] 3.3 Windows. Measure disk and host headroom, verify the safety proof for no coexecution, and demonstrate isolated job cleanup without resetting the shared guest. Run both suites only after the proof passes.
-
-## 4. Cut over and confirm recovery
-
-- [ ] 4.1 Disable legacy hosted dispatch before bootstrap, then run the protected staged workflows using only admitted self-hosted capacity. Rehearse moving required checks while keeping the merge gate blocking.
-- [ ] 4.2 Record six green native job results for the exact cutover commit and independent Astra approval for that commit in the issue. Verify the trusted check source before activation.
-- [ ] 4.3 Activate deduplicated intake and verify a push and PR update for one eligible commit yield one run of each suite per OS. Verify the usage report and absence of hosted jobs, caches, and artifact uploads.
-- [ ] 4.4 Rehearse pause and rollback. Record bounded DeepHatch teardown, quarantine behavior, and the repository merge freeze when the controller is unavailable or an earlier check is green.
+- [ ] 3.1 Prove private, repository-scoped runner access restricted to trusted workflow definitions and exact reviewed revisions. Prove a hosted dispatch block, hard cost guard, and protected staging path with Actions left disabled until approved activation.
+- [ ] 3.2 Implement and verify technical merge enforcement for the six exact-SHA results and Astra approval before expanding write or merge access. Validate a stale SHA, missing result, missing approval, and unauthorized source.
+- [ ] 3.3 Verify one-job runner isolation, watchdog rechecks before assignment and execution, cancellation, and automatic intake deduplication. Rehearse pause and rollback with Actions disabled and owner-only merge control restored.
+- [ ] 3.4 Obtain the activation decision, then verify the first eligible commit yields one run of each required suite on each required OS with no hosted fallback or metered uploads. Keep Actions disabled if any prerequisite fails.

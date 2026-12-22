@@ -1,117 +1,99 @@
 ## ADDED Requirements
 
-### Requirement: Self-hosted orchestration and cost controls
+### Requirement: Local pilot with Actions disabled
 
-DeepHatch SHALL orchestrate Verify and Desktop preview in its private GitHub repository, using only dedicated self-hosted capacity. It SHALL block GitHub-hosted dispatch, paid Actions usage, cache uploads, and artifact uploads during pilots, normal operation, and recovery.
+DeepHatch SHALL keep GitHub Actions disabled during the local pilot and execute only reviewed, immutable revisions using trusted launchers outside the workloads. Host preflight SHALL be passive until the applicable execution gates pass.
 
-#### Scenario: A matching self-hosted runner is unavailable
+#### Scenario: A commit is pushed or a pull request opens during the pilot
 
-- **WHEN** a trusted revision has no eligible runner on a required OS
-- **THEN** the job SHALL wait only up to the controller's allocation deadline, SHALL end without a successful result on expiry, and SHALL never run on GitHub-hosted capacity
+- **WHEN** GitHub receives a push or pull request event
+- **THEN** it SHALL launch no Actions job and SHALL create no Actions cache, artifact, or hosted runner usage
 
-#### Scenario: The cost guard cannot be verified
+#### Scenario: An untrusted revision is requested
 
-- **WHEN** hosted execution is enabled, the applicable billing stop is unverified, or a proposed workflow enables metered uploads
-- **THEN** the controller SHALL keep CI paused and the merge gate SHALL block
+- **WHEN** the local launcher receives a fork revision, a same-repository revision without authorization, or a SHA that no longer matches the approved candidate
+- **THEN** it SHALL execute no repository code and SHALL record no successful acceptance evidence
 
-### Requirement: Trusted, deduplicated revision intake
+#### Scenario: Host preflight is incomplete
 
-The controller SHALL verify the exact revision, repository, workflow definition, and execution authorization before it exposes a runner or starts the workload. It SHALL reject untrusted pull request or fork revisions and SHALL authorize at most one active attempt per suite and OS for each revision.
+- **WHEN** a host's capacity, isolation, or Advoura priority gates remain unverified
+- **THEN** the host SHALL receive only passive preflight and SHALL run no pilot job
 
-#### Scenario: Push and pull request events overlap
+### Requirement: Advoura priority and physical-host admission
 
-- **WHEN** notifications and redeliveries identify the same eligible commit
-- **THEN** Verify and Desktop preview SHALL each run once per OS unless a separately authorized retry is requested
+DeepHatch SHALL run at most one job per physical host, including jobs inside containers and VMs. DeepHatch SHALL require a current lease supported by fresh, complete Advoura queue and running signals and healthy host pressure signals before launch and throughout execution. Advoura runners SHALL remain untouched.
 
-#### Scenario: Fork, unapproved branch, or alternate workflow
+#### Scenario: Two jobs request different environments on one physical host
 
-- **WHEN** a request comes from a fork, lacks authorization for its exact head, or would use a workflow outside the allowed protected definition
-- **THEN** it SHALL execute no repository code on the runners and SHALL satisfy no required check
+- **WHEN** a Mac job and its ARM Linux Docker job, or an Acer Linux Docker job and its Windows VM job, both request execution
+- **THEN** only one job SHALL hold the physical-host lease and run
 
-#### Scenario: A pull request head changes
+#### Scenario: Advoura activity or host pressure appears
 
-- **WHEN** the head moves after approval or after dispatch
-- **THEN** the controller SHALL reject that authorization for the new head and SHALL exclude results from the superseded head from the merge check
-
-### Requirement: Advoura priority
-
-A DeepHatch runner SHALL start and continue only under a current admission lease backed by complete, fresh evidence of an idle Advoura Forgejo queue and no running Advoura work. The controller SHALL verify this evidence before making the runner available, at assignment, and before launching the workload. It SHALL monitor throughout the lease without changing Advoura runners.
-
-#### Scenario: Advoura is busy or the signal is unsafe
-
-- **WHEN** Advoura has queued or running work, or either signal is incomplete, unavailable, stale, or contradictory
-- **THEN** DeepHatch SHALL reject admission and SHALL leave the affected platform's required result unsuccessful
-
-#### Scenario: Advoura work arrives during assignment
-
-- **WHEN** a fresh Advoura signal ceases to show idle after runner registration and before starting the workload
-- **THEN** the controller SHALL revoke the lease and the runner SHALL execute no repository code for that assignment
-
-#### Scenario: Advoura work arrives or the lease expires during execution
-
-- **WHEN** Advoura work is observed, the priority signal becomes invalid, or the watchdog detects lease expiration
-- **THEN** DeepHatch SHALL stop admitting jobs, cancel and tear down only the DeepHatch workload within its tested bound, discard any late success, and leave Advoura dispatch and cleanup untouched
+- **WHEN** Advoura queues or runs work, the host crosses a configured pressure limit, either signal becomes invalid, or the lease expires
+- **THEN** the launcher SHALL reject new jobs and the watchdog SHALL revoke any active lease
+- **AND** only DeepHatch work SHALL be terminated within the tested bound, with no successful result accepted after revocation
 
 #### Scenario: Teardown cannot be verified
 
-- **WHEN** the controller cannot confirm cleanup within its bound
-- **THEN** it SHALL quarantine the affected execution boundary, keep the host offline, and fail the pending check when GitHub is reachable
-- **AND** a check that cannot be updated during an outage SHALL block merge and be reconciled as failed after recovery
+- **WHEN** DeepHatch cannot confirm that its workload has stopped within its tested bound
+- **THEN** it SHALL quarantine the affected execution boundary, keep that host offline, and record an unsuccessful result
 
-### Requirement: Disposable runner and host admission controls
+### Requirement: Native platforms and isolated workspaces
 
-Each runner SHALL accept one job and use a disposable workspace and execution boundary separate from the trusted controller and other runners. The workload SHALL have no access to controller or runner credentials, signing material, production data, personal data, or privileged host interfaces. The controller SHALL keep each host offline until its resource limits, isolation, priority behavior, and cleanup have been demonstrated.
+Required evidence SHALL use native macOS on the Mac, native x64 Linux in a nonprivileged Docker container on Acer, and native Windows in Acer's existing VM. Mac native ARM Linux in Docker SHALL be supplemental. DeepHatch SHALL use no architecture emulation and SHALL use no Pigpen capacity or storage. Each job SHALL operate within a separate DeepHatch identity, disposable workspace, and isolated cache policy.
 
-#### Scenario: Consecutive jobs run on a host
+#### Scenario: A new job runs after a prior job finishes or is canceled
 
-- **WHEN** a second job starts after its predecessor finishes, fails, or is cancelled
-- **THEN** it SHALL start in a fresh boundary with no access to the predecessor's files, processes, credentials, or runner registration
+- **WHEN** the launcher admits another job
+- **THEN** it SHALL use a fresh execution boundary with no access to the prior job's workspace, shared runner state, control credentials, privileged Docker socket, production or personal data, or signing material
 
-#### Scenario: Linux runner starts
+#### Scenario: The Mac has insufficient storage or loses the external SSD
 
-- **WHEN** the Linux pilot starts a job
-- **THEN** its nonprivileged container SHALL have enforced maximum allocations of 4 CPU and 8 GiB, preinstalled build prerequisites, and no privileged Docker socket, host administration access, or Advoura state mounts
+- **WHEN** internal free space falls below its verified threshold, or the designated external SSD is missing, replaced, unhealthy, unmounted, or below its verified threshold
+- **THEN** the Mac SHALL refuse or revoke jobs and SHALL keep workspace, cache, temporary, and Docker data from falling back to internal storage
 
-#### Scenario: The Mac external workspace is unavailable
+#### Scenario: Acer's I/O or Windows isolation remains unverified
 
-- **WHEN** the designated SSD is missing, replaced, unhealthy, unmounted, or below the verified free-space threshold
-- **THEN** the Mac SHALL refuse new jobs and revoke active jobs without writing job data to the internal drive
+- **WHEN** unexplained Acer I/O pressure remains or host or guest headroom is unverified
+- **THEN** Acer SHALL remain offline for DeepHatch jobs
+- **AND** Windows SHALL remain offline until an independent guard demonstrates no coexecution with Advoura
 
-#### Scenario: Windows exclusivity is unproven
+### Requirement: Owner-only interim merge and exact-SHA evidence
 
-- **WHEN** Windows guest disk headroom is unverified or there is no validated guard against Advoura and DeepHatch running concurrently
-- **THEN** Windows SHALL remain offline with no use of a hosted fallback
+DeepHatch SHALL remain private with JT as the sole person authorized and able to merge or write to the target branch during the interim policy. Every merge SHALL have six distinct green results for Verify and Desktop preview on native macOS, x64 Linux, and Windows, and independent Astra approval recorded in a GitHub issue for the same exact candidate SHA. DeepHatch SHALL technically enforce the complete merge gate before expanding write or merge access.
 
-### Requirement: Platform checks and Astra acceptance
+#### Scenario: All required evidence matches
 
-The required merge check SHALL combine six distinct successful native results for the exact candidate revision and Astra approval for that same revision recorded in a GitHub issue. The six results SHALL comprise Verify and Desktop preview on each of Linux, macOS, and Windows. The check SHALL be published by the authorized source on the actual tested revision.
+- **WHEN** the six native platform results and Astra approval all match the exact current candidate SHA
+- **THEN** JT SHALL be able to merge using the approved interim policy
 
-#### Scenario: Evidence matches the merge candidate
+#### Scenario: Required evidence is stale or incomplete
 
-- **WHEN** all six runs succeed on the exact candidate revision and the issue records Astra's approval of that same revision
-- **THEN** the authorized source SHALL publish the successful check linked to those results and that approval
+- **WHEN** a required result or Astra approval is unavailable, unsuccessful, or refers to a different SHA
+- **THEN** JT SHALL withhold merge even if supplemental ARM Linux passes
 
-#### Scenario: Evidence is missing, stale, or comes from a different source
+#### Scenario: Write or merge access would expand
 
-- **WHEN** any result is absent, skipped, cancelled, failed, or for a different revision, or Astra has not approved that exact revision in the issue
-- **THEN** the merge check SHALL block
-- **AND** a check published by a different source SHALL fail to satisfy branch protection
+- **WHEN** someone other than JT would gain write or merge access
+- **THEN** DeepHatch SHALL first demonstrate technical enforcement that blocks stale or incomplete evidence and rejects an unauthorized evidence source
 
-### Requirement: Safe bootstrap and rollback
+### Requirement: Conditional self-hosted Actions activation
 
-The rollout SHALL require explicit JT approval, safely stage the protected workflow on self-hosted capacity, and keep a blocking merge gate through cutover. Recovery SHALL return DeepHatch to paused admission without enabling hosted runners or changing Advoura runners.
+Reactivation SHALL require proven repository-scoped runner access confined to trusted workflow definitions and reviewed exact revisions, a hosted dispatch block, and effective paid Actions controls. Each runner SHALL serve one job. An eligible revision SHALL execute each required suite and platform once unless a fresh authorized retry is requested.
 
-#### Scenario: Bootstrap would launch a legacy hosted workflow
+#### Scenario: Repository controls or cost enforcement are unproven
 
-- **WHEN** an ordinary push, pull request, or dispatch during bootstrap could start a legacy hosted job
-- **THEN** the operator SHALL stop before triggering it and keep CI paused until the hosted dispatch block is verified
+- **WHEN** a workflow can dispatch hosted capacity, route an untrusted request, upload a cache or artifact, or incur paid Actions usage
+- **THEN** Actions SHALL stay disabled
 
-#### Scenario: An enabled pilot fails a constraint
+#### Scenario: Duplicate events arrive after cutover
 
-- **WHEN** a pilot cannot enforce trusted routing, Advoura priority, isolation, or cost controls
-- **THEN** the affected capacity SHALL stop accepting work, only DeepHatch jobs and resources SHALL be torn down or quarantined, and missing required evidence SHALL keep merge blocked
+- **WHEN** a push and pull request event name the same eligible commit
+- **THEN** there SHALL be only one active attempt per suite and platform for that revision and no hosted fallback
 
-#### Scenario: Rollback begins while a required check is green
+#### Scenario: An activated control fails
 
-- **WHEN** a repository-wide rollback starts with a previously successful check still on a candidate revision
-- **THEN** the operator SHALL pause local admission and use repository protection to freeze merges independently of the controller before marking rollback complete
+- **WHEN** DeepHatch cannot enforce trust, Advoura priority, host isolation, or cost controls
+- **THEN** DeepHatch SHALL pause intake, revoke its own runner leases, and return Actions to disabled
+- **AND** the operator SHALL verify owner-only access or freeze merges before marking rollback complete
