@@ -4,9 +4,11 @@ DeepHatch is a planned keyboard-first desktop password manager for Windows, macO
 
 ## Current status
 
-Development only. There is no installable release, sign-in, or vault support yet. The native preview opens a locked window with no credential input. Do not use real credentials, vault data, or `.1pux` exports with this checkout. SSH agent, OS passkey-provider integration, and local `dhc` IPC are not enabled.
+**Development only.** The default desktop preview opens a locked window with no credential input, vault commands, or Bitwarden SDK linkage. There is no installable release. Desktop sign-in, vault browsing and editing, import, and OS lock or clipboard integration are pending. SSH agent, OS passkey-provider integration, and local `dhc` IPC are also disabled.
 
-The [desktop architecture](docs/deephatch_cross_platform_desktop_client_architecture.md) is the source of truth. Its hardening and release criteria are not yet met. See [known issues and the SDK development exception](KNOWN_ISSUES.md) for what is still unvalidated. The [prelogin KDF policy](docs/kdf-policy.md) documents the native validation guard, the isolated wire decoder, and their limits; neither is wired into sign-in.
+The [opt-in developer probe](#run-the-live-synthetic-sdk-proof-on-macos) demonstrated sign-in, read-only sync and decryption of one Secure Note, and local access revocation against the dedicated synthetic Vaultwarden fixture on macOS ARM64. That evidence applies to the pinned fixture and test path. Production Vaultwarden and Bitwarden Cloud compatibility remain unverified. The native session gate, [prelogin validation](docs/kdf-policy.md), clipboard policy, and offline 1PUX inventory have isolated tests.
+
+Use only synthetic fixtures. Keep real credentials, vault data, `.1pux` exports, and production endpoints out of this checkout. The [SDK development exception](KNOWN_ISSUES.md) remains limited to synthetic work, with SDK qualification and distribution outstanding under [#4](https://github.com/deephatch/deephatch/issues/4). The [desktop architecture](docs/deephatch_cross_platform_desktop_client_architecture.md) governs hardening and release criteria.
 
 ## Verify this checkout
 
