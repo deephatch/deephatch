@@ -18,6 +18,8 @@ Load `dev/vaultwarden/synthetic-dataset.json` through the existing validator. Us
 
 Verify over the qualified read-only client path that the account has the exact expected active personal item count, kinds, titles, and note bodies. Build a per-generation mapping from manifest IDs to the server-assigned item IDs and confirm one-to-one correspondence using the complete expected item data. Sort or filter the rows independently and verify both identically titled Secure Notes still select their own bodies by server item ID. The client must handle the card and identity according to issue #23's unsupported-type handling. Treat server item IDs as scoped to one generation. A reset reproduces logical identities and content with a fresh mapping. Output fixed diagnostics and aggregate pass/fail results, including for content mismatch. Keep credentials, item content, keys, tokens, and raw response bodies out of logs and saved verification evidence.
 
+The offline acceptance tests use a complete synthetic listing and independent detail observations keyed by requested server ID. Every detail must agree with its listing and belong to the same generation. The comparison of two fresh generations checks both against the same manifest snapshot and verifies each generation's ID mapping independently. The offline validator returns a mapping for test use and fixed failure codes.
+
 ## Failure and reset
 
 Serialize runs per project. Mark a generation ready only after complete read-back. A repeated run on a verified generation is read-only and leaves item IDs intact. Partial initialization, extra items, and manifest drift leave the generation unready and require an explicitly approved reset. Never append a fresh seed into a populated or ambiguous vault.

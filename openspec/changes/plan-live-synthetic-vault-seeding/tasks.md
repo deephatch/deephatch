@@ -4,12 +4,13 @@
 
 - [x] 1.1 Check the existing manifest contract and the standing fixture pin and isolation baseline with offline unit tests. Run `rtk proxy python3 -B -m unittest discover -s tests -p test_live_synthetic_provisioning_baseline.py -v` from the repository root.
 - [x] 1.2 Before adding runtime configuration or provisioning code, write failing offline tests for project and port collision, shared or external volumes, inherited environment, effective config drift, resource ownership, and reset path rejection. Use fakes for Docker and client operations. Run `rtk proxy python3 -B -m unittest discover -s tests -p test_live_synthetic_isolation_preflight.py -v` from the repository root.
+- [x] 1.3 Validate complete synthetic listings and independently selected details against the manifest. Verify generation-scoped IDs, exact content, fixed diagnostics, and equivalent fresh generations with fake reads. Run `rtk proxy python3 -B -m unittest discover -s tests -p test_live_synthetic_readback.py -v` from the repository root.
 
 ## 2. Implementation
 
 - [ ] 2.1 Qualify and record the supported, version-pinned account setup and item import route under the fixture’s hardening defaults. Obtain explicit owner approval before implementing any proposed security relaxation or user-facing tradeoff.
 - [ ] 2.2 Add the separate disposable Compose configuration, TLS staging, and synthetic credential handling. Verify that the effective configuration preserves hardening and rejects nonlocal contexts and ownership mismatches.
-- [ ] 2.3 Implement opt-in manifest provisioning, independent read-back, fixed diagnostics, guarded teardown, and project serialization. Test failure and retry at each lifecycle boundary, including a partially completed seed or reset.
+- [ ] 2.3 Implement opt-in manifest provisioning, connect the qualified live client to the read-back validator, and implement fixed diagnostics, guarded teardown, and project serialization. Test failure and retry at each lifecycle boundary, including a partially completed seed or reset.
 - [ ] 2.4 Keep the tooling outside app builds and default CI execution. Run the offline tests in CI without a Docker daemon or fixture credentials.
 
 ## 3. Live verification
