@@ -10,9 +10,10 @@
 ## 2. Prove local execution controls
 
 - [ ] 2.1 Prepare separate DeepHatch identities, disposable workspaces and execution boundaries, and isolated caches on the approved hosts. Verify architecture, host quotas, synthetic build inputs, nonprivileged Docker, and absence of control credentials and signing or production access.
-- [ ] 2.2 Exercise physical-host concurrency, an unrelated Advoura job starting just before launch, invalid or stale Forgejo snapshots, host pressure, SSD disappearance, watchdog revocation, and bounded teardown. Confirm only DeepHatch work stops.
-- [ ] 2.3 Run Verify and Desktop preview on native macOS and Acer native x64 Linux and Windows only after their particular gates pass. Record six distinct results for the exact SHA. Run or record supplemental Mac ARM Linux separately without substituting it for a required result.
-- [ ] 2.4 Record Astra's exact-SHA approval in the GitHub issue and have JT verify the six results, current candidate SHA, and owner-only access before any merge.
+- [x] 2.2 Connect the offline admission policy to the POSIX physical-host lock. Test separate orphan verification, post-lock snapshots, cross-process contention through cleanup, and persistent recovery holds using synthetic inputs.
+- [ ] 2.3 Connect the live signal collectors, independent watchdog, and launcher. Exercise an unrelated Advoura job starting just before launch, invalid or stale Forgejo snapshots, host pressure, SSD disappearance, revocation, and bounded teardown on the approved hosts. Confirm only DeepHatch work stops.
+- [ ] 2.4 Run Verify and Desktop preview on native macOS and Acer native x64 Linux and Windows only after their particular gates pass. Record six distinct results for the exact SHA. Run or record supplemental Mac ARM Linux separately without substituting it for a required result.
+- [ ] 2.5 Record Astra's exact-SHA approval in the GitHub issue and have JT verify the six results, current candidate SHA, and owner-only access before any merge.
 
 ## 3. Evaluate a repository-scoped Actions cutover
 

@@ -33,7 +33,11 @@ From the repository root in an already-running Windows guest with authorized con
 .\ci\local\windows_readiness.ps1
 ```
 
-Review the JSON hold reasons and omit volume IDs from shared evidence. The probes report inventory only and always set `workload_authorized` to `false`. The offline tests exercise admission and merge decisions. The in-process policy does not provide a live cross-process lock, independent watchdog, or workload launcher. Keep builds paused until the live controls and host gates are verified.
+Review the JSON hold reasons and omit volume IDs from shared evidence. The probes report inventory only and always set `workload_authorized` to `false`. The offline tests exercise admission and merge decisions, including real cross-process lock contention and simulated crash recovery.
+
+The admission context in `ci/admission.py` uses one POSIX lock per physical host from `ci/host_lock.py`. Configure one private directory on stable host-local storage for the trusted controller identity, outside all workspaces. Verify its ACLs at provisioning. Acer mediates the Windows target using the same lock as native x64 Linux. With the lock held, require a separate orphan check and collect complete Advoura and host observations using the same monotonic clock. Originally collected pre-lock snapshots fail admission. The context verifies cleanup before release and records an unfinished attempt in the private lock directory. A crash, unknown cleanup, or missed cleanup deadline leaves that record. Clear it through explicit recovery under the lock after trusted host-wide orphan and cleanup checks.
+
+The context exposes rechecks for a future trusted launcher. An independent watchdog, live signal collectors and workspace teardown remain outstanding. Keep builds paused until those controls and the host gates are verified.
 
 ## Advoura priority and isolation
 
