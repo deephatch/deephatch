@@ -3,7 +3,7 @@
 ## 1. Offline baseline
 
 - [x] 1.1 Check the existing manifest contract and the standing fixture pin and isolation baseline with offline unit tests. Run `rtk proxy python3 -B -m unittest discover -s tests -p test_live_synthetic_provisioning_baseline.py -v` from the repository root.
-- [ ] 1.2 Before adding runtime configuration or provisioning code, write failing offline tests for project and port collision, shared or external volumes, inherited environment, effective config drift, resource ownership, and reset path rejection. Use fakes for Docker and client operations.
+- [x] 1.2 Before adding runtime configuration or provisioning code, write failing offline tests for project and port collision, shared or external volumes, inherited environment, effective config drift, resource ownership, and reset path rejection. Use fakes for Docker and client operations. Run `rtk proxy python3 -B -m unittest discover -s tests -p test_live_synthetic_isolation_preflight.py -v` from the repository root.
 
 ## 2. Implementation
 
