@@ -4,7 +4,7 @@ DeepHatch is a planned keyboard-first desktop password manager for Windows, macO
 
 ## Current status
 
-**Development only.** The default desktop preview opens a locked window with no credential input, vault commands, or Bitwarden SDK linkage. There is no installable release. Desktop sign-in, vault browsing and editing, import, and OS lock or clipboard integration are pending. SSH agent, OS passkey-provider integration, and local `dhc` IPC are also disabled.
+**Development only.** The default desktop preview opens a locked window with no credential input, vault commands, or Bitwarden SDK linkage. There is no installable release. Desktop sign-in, authenticated vault browsing and editing, import, and OS lock or clipboard integration are pending. SSH agent, OS passkey-provider integration, and local `dhc` IPC are also disabled.
 
 The [opt-in developer probe](#run-the-live-synthetic-sdk-proof-on-macos) demonstrated sign-in, read-only sync and decryption of one Secure Note, and local access revocation against the dedicated synthetic Vaultwarden fixture on macOS ARM64. That evidence applies to the pinned fixture and test path. Production Vaultwarden and Bitwarden Cloud compatibility remain unverified. The native session gate, [prelogin validation](docs/kdf-policy.md), clipboard policy, and offline 1PUX inventory have isolated tests.
 
@@ -76,6 +76,35 @@ python3 tests/run_desktop_smoke.py
 ```
 
 The runner requests a locked Cargo build with `shell-smoke` and launches only the executable Cargo reports for that build. It honors custom target directories without guessing the path. Use `--offline` after Cargo's dependencies are cached. The smoke probe allows up to five seconds for frontend initialization and requires native IPC and external navigation denials. Real runtime evidence is macOS only so far. CI compiles the smoke code and tests the probe and runner logic; it does not launch a WebView.
+
+## Run the native sample vault on macOS
+
+From the repository root with Rust 1.100.1 and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/), run the opt-in demo. It packages its local frontend and loads the checked-in synthetic dataset through the native vault owner. [#25](https://github.com/deephatch/deephatch/issues/25)
+
+```sh
+cargo run --locked --manifest-path src-tauri/Cargo.toml --features native-demo
+```
+
+Choose **Unlock sample vault** to start browsing. The sample unlock needs no password. Search titles, use the arrow keys to move between results, and press **Enter** to select. Item IDs distinguish matching titles. Use **Reveal note** to see Secure Note text and **Hide note** to clear it. Card and identity rows show their kind and item ID. Press **Escape** or choose **Lock** to clear the view. The demo also locks on window focus loss, native session revocation, and a detected renderer timing pause. macOS sleep and wake delivery still needs verification on a physical host.
+
+Run `node --test tests/test_native_demo.cjs` for fake-IPC tests of the renderer. For the optional browser keyboard test, set `PLAYWRIGHT_MODULE` to your installed Playwright module and run `node --test tests/test_native_demo_browser.cjs`.
+
+In a logged-in macOS desktop session, run the automated packaged-window smoke as follows. It exits with a fixed pass or failure result.
+
+```sh
+cargo run --locked --manifest-path src-tauri/Cargo.toml --features native-demo-smoke
+```
+
+To open the demo from Finder for private macOS development, build the ordinary native demo and wrap the resulting executable in a new app bundle.
+
+```sh
+cargo build --locked --manifest-path src-tauri/Cargo.toml --features native-demo
+python3 -B dev/package_native_demo.py \
+  --binary src-tauri/target/debug/deephatch-desktop \
+  --destination 'target/DeepHatch Native Demo.app'
+```
+
+If you use a custom Cargo target directory, use its built executable for `--binary`. The helper requires an unused `.app` destination under the checkout's target directory. Open the resulting bundle in Finder.
 
 ## Local Vaultwarden fixture
 

@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>DeepHatch · Sample Vault</title>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+      <span>DeepHatch</span>
+    </div>
+    <span class="workspace-name">Sample Vault</span>
+    <button id="lock" class="button button-quiet" type="button" aria-keyshortcuts="Escape" hidden>
+      <span class="lock-icon" aria-hidden="true"></span>Lock<span class="key-hint" aria-hidden="true">Esc</span>
+    </button>
+  </header>
+
+  <main id="main">
+    <section id="gate" class="locked-view" aria-labelledby="gate-title">
+      <div class="gate-content">
+        <div class="gate-mark" aria-hidden="true"><span class="lock-icon"></span></div>
+        <h1 id="gate-title">Sample vault locked</h1>
+        <p>The sample vault contains synthetic data. It locks when you leave this window.</p>
+        <button id="unlock" class="button button-primary" type="button" disabled>Unlock sample vault</button>
+        <p id="gate-status" class="gate-status" role="status">Preparing native window…</p>
+      </div>
+    </section>
+
+    <div id="workspace" class="workspace" hidden>
+      <section class="sidebar" aria-labelledby="items-heading">
+        <div class="sidebar-heading">
+          <h2 id="items-heading">Vault items</h2>
+          <span id="item-count" class="item-count" aria-hidden="true"></span>
+        </div>
+        <div class="search-field">
+          <label class="sr-only" for="search">Search item titles</label>
+          <span class="search-icon" aria-hidden="true"></span>
+          <input id="search" type="search" placeholder="Search titles" autocomplete="off" spellcheck="false">
+        </div>
+        <p id="results-status" class="results-status" role="status"></p>
+        <button id="retry" class="button sidebar-button" type="button" hidden>Retry search</button>
+        <ul id="items" class="items" aria-label="Vault items"></ul>
+      </section>
+
+      <section id="detail" class="detail" aria-labelledby="detail-title">
+        <div id="detail-ready" class="detail-body" hidden>
+          <p id="item-kind" class="item-kind"></p>
+          <h1 id="detail-title" class="detail-title"></h1>
+          <div class="item-key"><span>Item ID</span><code id="item-id"></code></div>
+          <article id="note-card" class="note-card" aria-labelledby="note-label" hidden>
+            <div class="note-toolbar">
+              <h2 id="note-label">Secure note</h2>
+              <button id="reveal" class="button button-quiet" type="button" aria-expanded="false" aria-controls="note-body">Reveal note</button>
+            </div>
+            <p id="note-status" class="note-status" role="status"></p>
+            <p id="note-body" class="note-body" hidden></p>
+          </article>
+          <p id="unsupported" class="unsupported" hidden></p>
+        </div>
+        <div id="detail-placeholder" class="detail-placeholder">
+          <div class="placeholder-mark item-icon secure_note" aria-hidden="true"></div>
+          <h2 id="placeholder-title">Select an item</h2>
+          <p id="placeholder-description">Use <kbd>↑</kbd> <kbd>↓</kbd> to move and <kbd>Enter</kbd> to select.</p>
+          <p id="detail-status" class="detail-status" role="status"></p>
+        </div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

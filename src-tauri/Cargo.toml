@@ -10,9 +10,14 @@ publish = false
 default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]
 shell-smoke = []
+native-demo = ["dep:getrandom", "dep:serde", "dep:serde_json"]
+native-demo-smoke = ["native-demo"]
 
 [dependencies]
 deephatch-core = { path = ".." }
+getrandom = { version = "=0.3.4", optional = true }
+serde = { version = "=1.0.230", features = ["derive"], optional = true }
+serde_json = { version = "=1.0.157", optional = true }
 tauri = { version = "=2.13.0", default-features = false, features = ["wry"] }
 
 [build-dependencies]

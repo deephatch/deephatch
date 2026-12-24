@@ -15,6 +15,21 @@ struct Caller<'a> {
     document: Option<&'a Url>,
 }
 
+fn is_main_packaged_caller(caller: Caller<'_>) -> bool {
+    caller.window_label == MAIN_WINDOW_LABEL
+        && caller.webview_label == MAIN_WINDOW_LABEL
+        && caller.document.is_some_and(allows_shell_document)
+}
+
+#[cfg(feature = "native-demo")]
+pub(crate) fn is_main_packaged_webview<R: Runtime>(webview: &Webview<R>) -> bool {
+    is_main_packaged_caller(Caller {
+        window_label: webview.window().label(),
+        webview_label: webview.label(),
+        document: webview.url().ok().as_ref(),
+    })
+}
+
 /// Run a synchronous item read on the serialized native owner.
 ///
 /// Use the invoking WebView supplied by Tauri, the original native session
@@ -53,11 +68,7 @@ fn with_item_from_caller<S, ClipboardToken, Output>(
     item_id: &str,
     read: impl FnOnce(BrowseDetail<'_>) -> Output,
 ) -> Option<Output> {
-    if caller.window_label != MAIN_WINDOW_LABEL
-        || caller.webview_label != MAIN_WINDOW_LABEL
-        || !caller.document.is_some_and(allows_shell_document)
-        || !is_valid_item_id(item_id)
-    {
+    if !is_main_packaged_caller(caller) || !is_valid_item_id(item_id) {
         return None;
     }
 

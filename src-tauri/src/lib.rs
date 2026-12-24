@@ -2,13 +2,22 @@
 
 pub mod command_boundary;
 
+#[cfg(feature = "native-demo")]
+mod native_demo;
+#[cfg(feature = "native-demo")]
+pub use native_demo::run;
+
+#[cfg(not(feature = "native-demo"))]
 use deephatch_core::{vault_browse::BrowseCollection, vault_service::VaultService};
-use tauri::{Manager, Url, WebviewWindowBuilder, webview::NewWindowResponse};
+use tauri::Url;
+#[cfg(not(feature = "native-demo"))]
+use tauri::{Manager, WebviewWindowBuilder, webview::NewWindowResponse};
 
 const MAIN_WINDOW_LABEL: &str = "main";
+#[cfg(not(feature = "native-demo"))]
 type PreviewVault = VaultService<(), BrowseCollection, ()>;
 
-#[cfg(feature = "shell-smoke")]
+#[cfg(all(feature = "shell-smoke", not(feature = "native-demo")))]
 const SMOKE_TARGET: &str = "https://deephatch-shell-test.invalid/denied";
 
 /// Only the platform's packaged application entry document may navigate.
@@ -29,6 +38,7 @@ pub fn allows_shell_document(url: &Url) -> bool {
 }
 
 /// Creates the UI-only shell. No app commands, plugins, or vault operations are exposed.
+#[cfg(not(feature = "native-demo"))]
 pub fn run() -> tauri::Result<()> {
     tauri::Builder::default()
         .manage(PreviewVault::new())

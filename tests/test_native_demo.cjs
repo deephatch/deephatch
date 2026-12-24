@@ -1,0 +1,256 @@
+const assert = require("node:assert/strict");
+const { test } = require("node:test");
+
+const notes = [
+  { id: "synthetic-note-north", title: "Shared title", kind: "secure_note" },
+  { id: "synthetic-note-south", title: "Shared title", kind: "secure_note" },
+  { id: "synthetic-card", title: "Sample card", kind: "card" },
+];
+
+function deferred() {
+  let resolve;
+  const promise = new Promise(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+const settled = () => new Promise(resolve => setImmediate(resolve));
+
+async function fixture(overrides = {}) {
+  const { createDemoSession } = await import("../dev/native-demo/app.js");
+  const commands = [];
+  const focus = [];
+  let latest;
+  let revoked;
+  let clock = 0;
+  const client = createDemoSession({
+    invoke(command, fields) {
+      commands.push({ command, fields });
+      if (overrides[command]) return overrides[command](fields);
+      if (command === "demo_unlock") return { session: "synthetic-session" };
+      if (command === "demo_search") return notes;
+      if (command === "demo_reveal") return { ...notes[0], note: "Synthetic north detail", fields: [] };
+    },
+    async listen(name, callback) {
+      assert.equal(name, "demo-locked");
+      revoked = callback;
+      if (overrides.listen) await overrides.listen();
+    },
+  }, {
+    render(state, bridge) { latest = { ...state, ...bridge }; },
+    focus(id) { focus.push(id); },
+  }, () => clock);
+  const started = client.start();
+  return {
+    client, started, commands, focus, state: () => latest, revoke: () => revoked(),
+    advance: amount => { clock += amount; },
+  };
+}
+
+test("native listener gates unlock and the unlocked view publishes summaries only", async () => {
+  const gate = deferred();
+  const f = await fixture({ listen: () => gate.promise });
+  await f.client.unlock();
+  assert.equal(f.state().phase, "locked");
+  assert.equal(f.commands.length, 0);
+  gate.resolve();
+  await f.started;
+  await f.client.unlock();
+  await settled();
+  assert.equal(f.state().phase, "open");
+  assert.deepEqual(f.state().rows, notes);
+  assert.equal(f.focus.at(-1), "search");
+  await f.client.select(notes[0].id);
+  assert.equal(f.state().detail, "ready");
+  assert.equal(f.state().note, "");
+  await f.client.toggleReveal();
+  assert.equal(f.state().note, "Synthetic north detail");
+  await f.client.toggleReveal();
+  assert.equal(f.state().note, "");
+  await f.client.select(notes[2].id);
+  await f.client.toggleReveal();
+  assert.equal(f.commands.filter(item => item.command === "demo_reveal").length, 1);
+});
+
+test("searches serialize native visibility, coalesce older queries, and can be retried", async () => {
+  const delayed = deferred();
+  let shouldFail = true;
+  let visible;
+  const f = await fixture({ demo_search({ query }) {
+    if (query === "shared") return delayed.promise.then(rows => { visible = rows; return rows; });
+    if (query === "card" && shouldFail) throw new Error("synthetic internal diagnostic");
+    visible = query === "card" ? [notes[2]] : [];
+    return visible;
+  } });
+  await f.started;
+  await f.client.unlock();
+  await settled();
+  const earlier = f.client.search("shared");
+  await settled();
+  const intermediate = f.client.search("discard");
+  const latest = f.client.search("card");
+  await settled();
+  assert.deepEqual(f.commands.filter(item => item.command === "demo_search")
+    .map(item => item.fields.query), ["", "shared"]);
+  delayed.resolve(notes.slice(0, 2));
+  await Promise.all([earlier, intermediate, latest]);
+  assert.equal(f.state().search, "error");
+  assert.equal(f.state().query, "card");
+  shouldFail = false;
+  await f.client.retrySearch();
+  assert.deepEqual(f.state().rows, [notes[2]]);
+  assert.deepEqual(visible, [notes[2]]);
+  assert.equal(f.state().query, "card");
+});
+
+test("a newer search runs after the pending native selection it invalidates", async () => {
+  const earlier = deferred();
+  let nativeSelection = null;
+  const f = await fixture({
+    demo_select: ({ id }) => earlier.promise.then(() => { nativeSelection = id; }),
+    demo_search: () => { nativeSelection = null; return notes; },
+  });
+  await f.started;
+  await f.client.unlock();
+  await settled();
+  const select = f.client.select(notes[0].id);
+  await settled();
+  const search = f.client.search("shared");
+  await settled();
+  assert.equal(f.commands.at(-1).command, "demo_select");
+  earlier.resolve();
+  await Promise.all([select, search]);
+  assert.equal(f.commands.at(-1).command, "demo_search");
+  assert.equal(nativeSelection, null);
+  assert.equal(f.state().selected, null);
+});
+
+test("native selections are ordered and a detail for a different ID is rejected", async () => {
+  const earlier = deferred();
+  const f = await fixture({ demo_select: ({ id }) => id === notes[0].id && earlier.promise });
+  await f.started;
+  await f.client.unlock();
+  await settled();
+  const first = f.client.select(notes[0].id);
+  await Promise.resolve();
+  const second = f.client.select(notes[1].id);
+  await Promise.resolve();
+  assert.equal(f.commands.filter(item => item.command === "demo_select").length, 1);
+  earlier.resolve();
+  await Promise.all([first, second]);
+  assert.equal(f.state().selected.id, notes[1].id);
+  await f.client.toggleReveal(); // Fake returns the north detail when south is selected.
+  assert.equal(f.state().reveal, "error");
+  assert.equal(f.state().note, "");
+});
+
+test("escape lock and native revocation discard delayed items and details", async () => {
+  const reveal = deferred();
+  const f = await fixture({ demo_reveal: () => reveal.promise });
+  await f.started;
+  await f.client.unlock();
+  await settled();
+  await f.client.select(notes[0].id);
+  const pending = f.client.toggleReveal();
+  f.revoke();
+  assert.equal(f.state().phase, "locked");
+  assert.equal(f.state().rows.length, 0);
+  assert.equal(f.state().selected, null);
+  assert.equal(f.focus.at(-1), "unlock");
+  reveal.resolve({ ...notes[0], note: "Late note", fields: [] });
+  await pending;
+  assert.equal(f.state().note, "");
+  assert.equal(f.commands.filter(item => item.command === "demo_lock").length, 0);
+
+  const search = deferred();
+  const g = await fixture({ demo_search: () => search.promise });
+  await g.started;
+  await g.client.unlock();
+  await settled();
+  await g.client.lock();
+  search.resolve(notes);
+  await settled();
+  assert.equal(g.state().phase, "locked");
+  assert.equal(g.state().rows.length, 0);
+  assert.equal(g.state().query, "");
+  assert.deepEqual(g.commands.at(-1), { command: "demo_lock", fields: { session: null } });
+});
+
+test("wake checks precede asynchronous rendering and pending unlock is revocable", async () => {
+  const search = deferred();
+  const f = await fixture({ demo_search: () => search.promise });
+  await f.started;
+  await f.client.unlock();
+  await settled();
+  f.advance(3000);
+  search.resolve(notes);
+  await settled();
+  assert.equal(f.state().phase, "locked");
+  assert.equal(f.state().note, "");
+  assert.equal(f.state().rows.length, 0);
+  assert.equal(f.commands.at(-1).command, "demo_lock");
+
+  const unlock = deferred();
+  const g = await fixture({ demo_unlock: () => unlock.promise });
+  await g.started;
+  const opening = g.client.unlock();
+  assert.equal(g.state().phase, "opening");
+  await g.client.lock();
+  unlock.resolve({ session: "expired" });
+  await opening;
+  assert.equal(g.state().phase, "locked");
+  assert.deepEqual(g.commands.map(item => item.command), ["demo_unlock", "demo_lock", "demo_lock"]);
+  assert.deepEqual(g.commands.at(-1), { command: "demo_lock", fields: { session: "expired" } });
+
+  const sleeping = deferred();
+  const h = await fixture({ demo_unlock: () => sleeping.promise });
+  await h.started;
+  const beforeWake = h.client.unlock();
+  h.advance(3000);
+  sleeping.resolve({ session: "before-wake" });
+  await beforeWake;
+  assert.equal(h.state().phase, "locked");
+  assert.deepEqual(h.commands.at(-1), { command: "demo_lock", fields: { session: "before-wake" } });
+});
+
+test("late unlock cleanup is scoped and leaves a newer session open", async () => {
+  const oldUnlock = deferred();
+  let attempts = 0;
+  let nativeSession = null;
+  const f = await fixture({
+    demo_unlock() {
+      if (++attempts === 1) return oldUnlock.promise;
+      nativeSession = "fresh-session";
+      return { session: nativeSession };
+    },
+    demo_lock({ session }) {
+      if (session === null || session === nativeSession) nativeSession = null;
+      else throw new Error("stale native token");
+    },
+  });
+  await f.started;
+  const opening = f.client.unlock();
+  f.revoke();
+  await f.client.unlock();
+  assert.equal(nativeSession, "fresh-session");
+  oldUnlock.resolve({ session: "expired" });
+  await opening;
+  assert.equal(f.state().phase, "open");
+  assert.equal(nativeSession, "fresh-session");
+  assert.deepEqual(f.commands.at(-1), { command: "demo_lock", fields: { session: "expired" } });
+});
+
+test("hiding during reveal removes its content even if the response later arrives", async () => {
+  const reveal = deferred();
+  const f = await fixture({ demo_reveal: () => reveal.promise });
+  await f.started;
+  await f.client.unlock();
+  await settled();
+  await f.client.select(notes[0].id);
+  const queued = f.client.toggleReveal();
+  assert.equal(f.state().reveal, "loading");
+  await f.client.toggleReveal();
+  reveal.resolve({ ...notes[0], note: "Late hidden note", fields: [] });
+  await queued;
+  assert.equal(f.state().reveal, "hidden");
+  assert.equal(f.state().note, "");
+});

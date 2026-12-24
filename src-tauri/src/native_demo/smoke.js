@@ -1,0 +1,124 @@
+// Fixed scenario evaluated only by the opt-in native-demo-smoke feature.
+(async () => {
+  const report = (value) => { document.title = `DeepHatch native demo smoke: ${value}`; };
+  const byId = (id) => document.getElementById(id);
+  const rows = () => [...byId("items").querySelectorAll("button[data-item]")];
+  const assert = (test) => { if (!test) throw new Error("smoke assertion"); };
+  const waitFor = async (test) => {
+    const deadline = Date.now() + 4200;
+    while (!test()) {
+      if (Date.now() >= deadline) throw new Error("smoke wait");
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  };
+  const within = async (promise) => {
+    let timer;
+    try {
+      return await Promise.race([promise, new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error("smoke wait")), 4200);
+      })]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  const key = (target, value) => target.dispatchEvent(new KeyboardEvent("keydown", {
+    key: value, bubbles: true, cancelable: true,
+  }));
+  const locked = () => !byId("gate").hidden && byId("workspace").hidden &&
+    byId("lock").hidden && rows().length === 0 && byId("search").value === "" &&
+    byId("item-id").textContent === "" && byId("detail-title").textContent === "" &&
+    byId("note-body").hidden && byId("note-body").textContent === "";
+  const north = "synthetic-note-north";
+  const south = "synthetic-note-south";
+  let stage = "required DOM";
+  try {
+    const controls = [
+      "gate", "workspace", "lock", "unlock", "items", "search", "item-id",
+      "detail-title", "note-body", "reveal",
+    ];
+    await waitFor(() => controls.every((id) => byId(id)));
+
+    stage = "IPC listeners";
+    const ipc = window.__TAURI__;
+    assert(typeof ipc?.core?.invoke === "function" && typeof ipc?.event?.listen === "function");
+    const { core } = ipc;
+    let focusLost = false;
+    let lockEvents = 0;
+    await within(Promise.all([
+      ipc.event.listen("demo-locked", () => { lockEvents++; }),
+      ipc.event.listen("demo-smoke-focus-lost", () => { focusLost = true; }),
+    ]));
+
+    stage = "unlock disabled";
+    await waitFor(() => !byId("unlock").disabled);
+    stage = "initial lock";
+    assert(locked());
+
+    stage = "document focus";
+    await waitFor(() => document.hasFocus());
+    stage = "unlock";
+    byId("unlock").click();
+    await waitFor(() => !byId("workspace").hidden && rows().length === 5);
+    assert(document.activeElement === byId("search"));
+
+    stage = "search";
+    const search = byId("search");
+    search.value = "Shared";
+    search.dispatchEvent(new InputEvent("input", { bubbles: true, data: "Shared" }));
+    await waitFor(() => rows().length === 2);
+    assert(rows().map((row) => row.dataset.item).join(",") === `${north},${south}`);
+    assert(rows().every((row) => row.querySelector(".item-title").textContent === "Shared title"));
+    key(search, "ArrowDown");
+    assert(document.activeElement.dataset.item === north);
+    document.activeElement.click();
+    await waitFor(() => byId("item-id").textContent === north);
+    key(document.activeElement, "End");
+    assert(document.activeElement.dataset.item === south);
+    document.activeElement.click();
+    await waitFor(() => byId("item-id").textContent === south);
+    assert(byId("note-body").hidden && byId("note-body").textContent === "");
+
+    stage = "reveal";
+    byId("reveal").click();
+    await waitFor(() => !byId("note-body").hidden);
+    assert(byId("note-body").textContent === "Synthetic detail for the south note.");
+
+    stage = "lock";
+    key(document.activeElement, "Escape");
+    await waitFor(() => locked() && !byId("unlock").disabled);
+
+    stage = "stale access";
+    // Exercise an actual, formerly authorized identifier through the same
+    // bridge without adding token access to the renderer or smoke IPC.
+    const { session } = await core.invoke("demo_unlock");
+    const stale = { session, id: north };
+    await core.invoke("demo_search", { session, query: "Shared" });
+    await core.invoke("demo_select", stale);
+    const beforeLock = lockEvents;
+    await core.invoke("demo_lock", { session });
+    await waitFor(() => lockEvents > beforeLock);
+    const expectDenied = async () => {
+      try {
+        await core.invoke("demo_reveal", stale);
+      } catch (error) {
+        assert(error === "Native demo command denied");
+        return;
+      }
+      throw new Error("stale session accepted");
+    };
+    await expectDenied();
+
+    stage = "unlock";
+    byId("unlock").click();
+    await waitFor(() => !byId("workspace").hidden && rows().length === 5);
+    stage = "stale access";
+    await expectDenied();
+
+    stage = "focus loss";
+    report("hide");
+    await waitFor(() => focusLost && locked());
+    report("passed");
+  } catch {
+    report(`failed ${stage}`);
+  }
+})();
