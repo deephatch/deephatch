@@ -1,6 +1,9 @@
-//! One synthetic item and an optional synthetic attachment, entirely in memory.
+//! One synthetic item and an optional synthetic attachment, with a test-only restart harness.
 //! Recovery receives a retained journal entry and observations. The fake server
 //! illustrates the guarantees an observation would need to provide.
+
+#[path = "resume_model/process_restart.rs"]
+mod process_restart;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Scope {
