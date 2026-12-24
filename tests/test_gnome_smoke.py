@@ -113,8 +113,10 @@ class GnomeSmokeTests(unittest.TestCase):
     def test_wayland_fails_on_shell_change_after_probe(self, output, run, version):
         shell = Mock(pid=10)
         shell.poll.return_value = None
-        with self.assertRaisesRegex(SystemExit, "lost"):
-            smoke.verify(shell, clipboard=True, wayland=True)
+        with patch.object(smoke, "private_keyboard") as keyboard:
+            with self.assertRaisesRegex(SystemExit, "lost"):
+                smoke.verify(shell, clipboard=True, wayland=True)
+            keyboard.assert_called_once_with(shell)
         self.assertEqual(run.call_args.kwargs["env"]["WAYLAND_DISPLAY"], "wayland-deephatch")
         self.assertEqual(run.call_args.kwargs["env"]["DEEPHATCH_SHELL_PID"], "10")
         self.assertTrue(run.call_args.kwargs["check"])
@@ -157,3 +159,24 @@ class GnomeSmokeTests(unittest.TestCase):
             start.assert_called_once_with(["gnome-shell", "--headless", "--wayland", "--no-x11",
                                            "--virtual-monitor", "1280x800", "--wayland-display", path.name])
             verify.assert_called_once_with(start.return_value.__enter__.return_value, clipboard=True, wayland=True)
+
+    @patch.object(smoke.time, "sleep")
+    def test_keyboard_uses_verified_unique_peer_and_stops_on_failure(self, sleep):
+        call = Mock(side_effect=[(":1.4",), (10,), ("/session",), (), (), (), ()])
+        with self.assertRaisesRegex(RuntimeError, "probe failed"):
+            with smoke.keyboard_session(10, call):
+                raise RuntimeError("probe failed")
+        calls = [entry.args for entry in call.call_args_list]
+        self.assertEqual(calls[1][-1], (":1.4",))
+        self.assertTrue(all(args[0] == ":1.4" for args in calls[2:]))
+        self.assertEqual([args[3] for args in calls[2:]], [
+            "CreateSession", "Start", "NotifyKeyboardKeycode", "NotifyKeyboardKeycode", "Stop",
+        ])
+        self.assertEqual([args[-1] for args in calls[4:6]], [(1, True), (1, False)])
+
+    def test_keyboard_rejects_wrong_service_owner_before_input(self):
+        call = Mock(side_effect=[(":1.4",), (11,)])
+        with self.assertRaisesRegex(SystemExit, "owner"):
+            with smoke.keyboard_session(10, call):
+                self.fail("Unexpected keyboard")
+        self.assertEqual(call.call_count, 2)

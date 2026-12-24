@@ -1,5 +1,6 @@
 """Exercise the locked preview or hosted synthetic clipboard probe inside an isolated GNOME Shell on Xvfb or headless Wayland."""
 
+from contextlib import contextmanager, nullcontext
 import os
 from pathlib import Path
 import re
@@ -46,6 +47,46 @@ def shell_version(pid, *, wayland=False):
     return version or None
 
 
+@contextmanager
+def keyboard_session(pid, call):
+    # Pin all requests to the unique bus connection of the launched Shell.
+    dbus = ("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus")
+    service = "org.gnome.Mutter.RemoteDesktop"
+    owner, = call(*dbus, "GetNameOwner", "(s)", (service,))
+    actual, = call(*dbus, "GetConnectionUnixProcessID", "(s)", (owner,))
+    if not owner.startswith(":") or actual != pid:
+        raise SystemExit("Unexpected virtual keyboard service owner.")
+    path, = call(owner, "/org/gnome/Mutter/RemoteDesktop", service, "CreateSession")
+    session = (owner, path, service + ".Session")
+    try:
+        call(*session, "Start")
+        # Shell owns its bus name before the startup animation completes.
+        # Escape creates the virtual seat keyboard and leaves the overview.
+        time.sleep(2)
+        for pressed in (True, False):
+            call(*session, "NotifyKeyboardKeycode", "(ub)", (1, pressed))
+        time.sleep(0.5)
+        yield
+    finally:
+        call(*session, "Stop")
+
+
+def private_keyboard(shell):
+    if shell.poll() is not None or wayland_peer() != shell.pid:
+        raise SystemExit("Lost private compositor before keyboard setup.")
+    from gi.repository import Gio, GLib
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+
+    def call(owner, path, interface, method, signature=None, values=()):
+        params = GLib.Variant(signature, values) if signature else None
+        return bus.call_sync(
+            owner, path, interface, method, params, None,
+            Gio.DBusCallFlags.NO_AUTO_START, 5000, None,
+        ).unpack()
+
+    return keyboard_session(shell.pid, call)
+
+
 def verify(shell, *, clipboard=False, wayland=False):
     backend = "headless Wayland" if wayland else "X11"
     deadline = time.monotonic() + 45
@@ -64,10 +105,11 @@ def verify(shell, *, clipboard=False, wayland=False):
         if wayland:
             options["env"] = dict(os.environ, WAYLAND_DISPLAY="wayland-deephatch",
                                   DEEPHATCH_SHELL_PID=str(shell.pid))
-        subprocess.run(
-            [sys.executable, "-I", "-B", str(CLIPBOARD / "gtk_probe.py")],
-            check=True, timeout=30, **options,
-        )
+        with private_keyboard(shell) if wayland else nullcontext():
+            subprocess.run(
+                [sys.executable, "-I", "-B", str(CLIPBOARD / "gtk_probe.py")],
+                check=True, timeout=30, **options,
+            )
     else:
         run_desktop_smoke.main(["--offline"])
     if shell.poll() is not None or shell_version(shell.pid, wayland=wayland) != version:

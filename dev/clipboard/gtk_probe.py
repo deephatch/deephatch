@@ -53,9 +53,15 @@ replacement = sys.argv[1:] == ["replacement"]
 require(replacement or len(sys.argv) == 1)
 if wayland:
     # Wayland delivers selection offers to the keyboard-focused client.
+    seat = display.get_default_seat()
+    wait_until(lambda: seat is not None and seat.get_keyboard() is not None, "Wayland keyboard availability")
+    role = "replacement" if replacement else "initial"
+    print("Wayland keyboard available for", role, file=sys.stderr, flush=True)
     window = Gtk.Window(title="Synthetic clipboard probe")
+    window.set_default_size(320, 180)
+    window.set_child(Gtk.Button(label="Synthetic probe"))
     window.present()
-    wait_until(window.is_active, "Wayland window activation")
+    wait_until(window.is_active, role + " Wayland window activation")
     if replacement:
         wait_until(lambda: not board.is_local() and has_fixture_formats(), "first remote offer")
 
