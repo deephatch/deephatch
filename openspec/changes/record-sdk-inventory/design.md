@@ -2,7 +2,7 @@
 
 ## Reproduce the evidence
 
-The [inventory](../../../docs/sdk-inventory.json) uses the [DeepHatch source at f498677](https://github.com/deephatch/deephatch/commit/f498677d780ab1efd7d3a3bdebb1180afbc2b76d), Cargo 1.100.1 on Apple Silicon and [Bitwarden SDK 3523f624](https://github.com/bitwarden/sdk-internal/commit/3523f624a9a24591748b4affb28a9c77963ce9b1). Run from the repository root with Python 3.9 or newer and a populated Cargo cache. Use the same Cargo version when comparing snapshots.
+The [inventory](../../../docs/sdk-inventory.json) uses the manifests and locked dependencies in this checkout including the [Mac power observer](../observe-local-mac-power/design.md), Cargo 1.100.1 on Apple Silicon and [Bitwarden SDK 3523f624](https://github.com/bitwarden/sdk-internal/commit/3523f624a9a24591748b4affb28a9c77963ce9b1). Run from the repository root with Python 3.9 or newer and a populated Cargo cache. Use the same Cargo version when comparing snapshots.
 
 ```sh
 python3 -B dev/sdk_inventory.py
@@ -16,7 +16,7 @@ The generator invokes `cargo metadata --locked --offline --format-version 1 --fi
 | Metadata profile | aarch64-apple-darwin | x86_64-unknown-linux-gnu | x86_64-pc-windows-msvc | SDK packages per target |
 | --- | ---: | ---: | ---: | ---: |
 | default | 233 | 265 | 243 | 0 |
-| live | 443 | 466 | 445 | 23 |
+| live | 453 | 466 | 445 | 23 |
 | quick | 454 | 466 | 445 | 23 |
 
 ## Interpret the report
@@ -44,4 +44,4 @@ All three default checks reported nothing to print. All six opt-in checks includ
 
 ## Review still required
 
-The 23 SDK packages declare `GPL-3.0-only OR LicenseRef-Bitwarden-SDK`. Five registry packages declare MPL-2.0 across the nine projections. The Linux projections also include target-lexicon under `Apache-2.0 WITH LLVM-exception`. Only quick-mac adds global-hotkey and nsworkspace. These statements describe manifest declarations. Review actual license texts, third-party notices, corresponding source materials, packaged resources, native libraries and the final artifact separately. The [open qualification gates](../../../KNOWN_ISSUES.md) remain in effect.
+The 23 SDK packages declare `GPL-3.0-only OR LicenseRef-Bitwarden-SDK`. Five registry packages declare MPL-2.0 across the nine projections. The Linux projections also include target-lexicon under `Apache-2.0 WITH LLVM-exception`. Both live-mac and quick-mac use nsworkspace. Only quick-mac adds global-hotkey. These statements describe manifest declarations. Review actual license texts, third-party notices, corresponding source materials, packaged resources, native libraries and the final artifact separately. The [open qualification gates](../../../KNOWN_ISSUES.md) remain in effect.

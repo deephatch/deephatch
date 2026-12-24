@@ -10,7 +10,7 @@ Sign-in gets 30 seconds. Loss of authority invalidates the attempt immediately. 
 
 [NSApplication.isActive](https://developer.apple.com/documentation/appkit/nsapplication/isactive) checks foreground activation. The client also tests whether the app is hidden or the vault window lost focus. [NSWorkspace session deactivation](https://developer.apple.com/documentation/appkit/nsworkspace/sessiondidresignactivenotification) describes user switching and cannot establish Lock Screen delivery. No undocumented lock signal or owner setting is used. A quick transition between samples can escape the poll. The existing native focus event and renderer blur remain independent.
 
-With Mac Quick Access enabled, system sleep and wake revoke authority. Display sleep remains distinct and does not by itself establish session lock. The monotonic idle timer cannot substitute for sleep notifications. Actual Lock Screen, user switching, physical sleep and wake remain manual release checks under #28.
+The [Mac power adapter](../observe-local-mac-power/design.md) revokes authority on reported system sleep and wake independently of Quick Access. Display sleep remains distinct and does not by itself establish session lock. The monotonic idle timer cannot substitute for sleep notifications. Actual Lock Screen, user switching, physical sleep and wake remain manual release checks under #28.
 
 ## Verification
 

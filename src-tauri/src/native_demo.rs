@@ -30,7 +30,10 @@ use crate::{MAIN_WINDOW_LABEL, allows_shell_document, command_boundary::is_main_
 #[cfg(feature = "native-demo-smoke")]
 mod smoke;
 
-#[cfg(all(target_os = "macos", feature = "mac-quick-access"))]
+#[cfg(all(
+    target_os = "macos",
+    any(feature = "mac-quick-access", feature = "native-local-host")
+))]
 mod mac;
 
 #[cfg(feature = "native-local-host")]
@@ -408,7 +411,7 @@ fn handle_invoke(invoke: Invoke) -> bool {
                 invoke.resolver.reject(DENIED);
                 return;
             };
-            // Commands and lifecycle events share the UI owner. Respond here
+            // Commands and lifecycle events share the owner mutex. Respond here
             // instead of handing a session-bound value to an asynchronous task.
             if let Some(result) = command.run(&mut owner, invoke.message.payload(), focused) {
                 if matches!(command, Command::Unlock | Command::Lock) {
@@ -496,9 +499,14 @@ fn launch(state: DemoState, context: tauri::Context<tauri::Wry>) -> tauri::Resul
             } else {
                 window
             };
+            #[cfg(all(
+                target_os = "macos",
+                any(feature = "mac-quick-access", feature = "native-local-host")
+            ))]
+            mac::observe_power(app.handle())?;
             #[cfg(all(target_os = "macos", feature = "mac-quick-access"))]
             let window = {
-                let label = mac::install(app.handle())?;
+                let label = mac::install_shortcut(app.handle());
                 window.initialization_script(format!(
                     "window.__DEEPHATCH_QUICK__ = {};",
                     json!(label)

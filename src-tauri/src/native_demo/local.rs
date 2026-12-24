@@ -169,7 +169,7 @@ impl DemoState {
         generation: u64,
         allowed: bool,
         collection: Option<BrowseCollection>,
-    ) -> Option<Value> {
+    ) -> Option<(Value, std::sync::MutexGuard<'_, super::DemoOwner>)> {
         let mut owner = self.owner.lock().ok()?;
         let (attempt, started) = owner.authenticating?;
         if generation != attempt {
@@ -185,7 +185,10 @@ impl DemoState {
             return None;
         }
         self.advance();
-        owner.publish_collection(collection?)
+        // Keep publication serialized with worker-thread revocation through
+        // the synchronous reply, just like every other vault command.
+        let result = owner.publish_collection(collection?)?;
+        Some((result, owner))
     }
 }
 
@@ -224,8 +227,11 @@ pub(super) fn begin(invoke: Invoke, backend: Backend, generation: u64, focused: 
                         && active_application();
                     enforce(main.app_handle(), allowed);
                     let state = main.state::<DemoState>();
-                    if let Some(result) = state.finish_local(generation, allowed, collection) {
+                    if let Some((result, owner)) =
+                        state.finish_local(generation, allowed, collection)
+                    {
                         resolver.resolve(result);
+                        drop(owner);
                     } else {
                         resolver.reject(DENIED);
                     }
@@ -256,6 +262,54 @@ mod tests {
             notes: "Synthetic".into(),
         }])
         .ok()
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn power_signal_on_worker_revokes_inflight_unlock_before_renderer_delivery() {
+        use super::super::mac::process;
+        use nsworkspace::Event;
+
+        let state = DemoState::default();
+        state.owner.lock().unwrap().document_ready = true;
+        for event in [Event::DidSleep, Event::DidWake, Event::DidWake] {
+            let pending = state.generation();
+            assert!(state.reserve_unlock(pending, true));
+            assert!(!process(&state, Event::DidScreenSleep));
+            assert_eq!(state.generation(), pending);
+            // No AppKit loop or renderer is running during this test.
+            std::thread::scope(|scope| {
+                assert!(scope.spawn(|| process(&state, event)).join().unwrap());
+            });
+            assert_ne!(state.generation(), pending);
+            assert!(!state.reserve_unlock(state.generation(), true));
+            assert!(state.finish_local(pending, true, collection()).is_none());
+            assert!(state.owner.lock().unwrap().vault.permit().is_none());
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn reply_and_wake_serialize_on_the_owner_and_stale_work_cannot_reenter() {
+        use super::super::mac::process;
+        use nsworkspace::Event;
+
+        let state = DemoState::default();
+        state.owner.lock().unwrap().document_ready = true;
+        assert!(state.reserve_unlock(0, true));
+        assert!(!process(&state, Event::DidScreenSleep));
+        let (reply, guard) = state.finish_local(0, true, collection()).unwrap();
+        let before = state.generation();
+        assert!(state.owner.try_lock().is_err());
+        let token = reply["session"].as_str().unwrap();
+        std::thread::scope(|scope| {
+            let worker = scope.spawn(|| process(&state, Event::DidWake));
+            drop(guard);
+            assert!(worker.join().unwrap());
+        });
+        assert!(state.owner_for(before, Command::Reveal).is_none());
+        assert!(state.owner.lock().unwrap().search(token, "").is_none());
+        assert!(state.reserve_unlock(state.generation(), true));
     }
 
     #[test]

@@ -13,7 +13,7 @@ shell-smoke = []
 native-demo = ["dep:getrandom", "dep:serde", "dep:serde_json"]
 native-demo-smoke = ["native-demo"]
 native-search-smoke = ["native-demo-smoke"]
-native-local-host = ["native-demo", "dep:objc2", "dep:objc2-app-kit"]
+native-local-host = ["native-demo", "dep:objc2", "dep:objc2-app-kit", "dep:nsworkspace"]
 mac-quick-access = ["native-demo", "dep:global-hotkey", "dep:nsworkspace"]
 
 [dependencies]

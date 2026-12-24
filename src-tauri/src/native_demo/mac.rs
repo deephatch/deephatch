@@ -2,6 +2,7 @@
 use std::cell::RefCell;
 
 use deephatch_core::vault_service::{VaultLifecycleEvent, VaultLifecycleOutcome};
+#[cfg(feature = "mac-quick-access")]
 use global_hotkey::{
     GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState,
     hotkey::{Code, HotKey, Modifiers},
@@ -9,15 +10,19 @@ use global_hotkey::{
 use nsworkspace::{Event, Monitor, NotificationListener};
 use tauri::{AppHandle, Emitter, Manager};
 
-use super::{DemoState, LOCK_EVENT, MAIN_WINDOW_LABEL, NoClipboard, revoke};
+#[cfg(feature = "mac-quick-access")]
+use super::revoke;
+use super::{DemoState, LOCK_EVENT, MAIN_WINDOW_LABEL, NoClipboard};
 
 thread_local! {
     // Both registrations belong to AppKit's main thread. Tauri already owns
     // its event loop. Never replace its delegate with Monitor::run().
     static OBSERVER: RefCell<Option<Monitor>> = const { RefCell::new(None) };
+    #[cfg(feature = "mac-quick-access")]
     static SHORTCUT: RefCell<Option<GlobalHotKeyManager>> = const { RefCell::new(None) };
 }
 
+#[cfg(feature = "mac-quick-access")]
 fn binding(choice: &str) -> Option<(HotKey, &'static str)> {
     let (modifiers, key, label) = match choice {
         "command-option-k" => (Modifiers::META | Modifiers::ALT, Code::KeyK, "⌘⌥K"),
@@ -27,6 +32,7 @@ fn binding(choice: &str) -> Option<(HotKey, &'static str)> {
     Some((HotKey::new(Some(modifiers), key), label))
 }
 
+#[cfg(feature = "mac-quick-access")]
 fn activate(app: &AppHandle) {
     let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) else {
         return;
@@ -41,6 +47,7 @@ fn activate(app: &AppHandle) {
     let _ = window.emit_to(MAIN_WINDOW_LABEL, "quick-access", ());
 }
 
+#[cfg(feature = "mac-quick-access")]
 fn register(app: &AppHandle, choice: &str) -> Option<&'static str> {
     let (hotkey, label) = binding(choice)?;
     let manager = GlobalHotKeyManager::new().ok()?;
@@ -56,7 +63,7 @@ fn register(app: &AppHandle, choice: &str) -> Option<&'static str> {
     Some(label)
 }
 
-fn process(state: &DemoState, event: Event) -> bool {
+pub(super) fn process(state: &DemoState, event: Event) -> bool {
     let signal = match event {
         Event::DidSleep => VaultLifecycleEvent::Suspend,
         Event::DidWake => VaultLifecycleEvent::Resume,
@@ -77,7 +84,7 @@ fn process(state: &DemoState, event: Event) -> bool {
     true
 }
 
-pub(super) fn install(app: &AppHandle) -> std::io::Result<&'static str> {
+pub(super) fn observe_power(app: &AppHandle) -> std::io::Result<()> {
     let (monitor, events, _stop) = Monitor::new()
         .ok_or_else(|| std::io::Error::other("Mac workspace observer requires the main thread"))?;
     let handle = app.clone();
@@ -85,12 +92,14 @@ pub(super) fn install(app: &AppHandle) -> std::io::Result<&'static str> {
         .name("workspace-events".into())
         .spawn(move || {
             for event in events {
-                let main = handle.clone();
-                let _ = handle.run_on_main_thread(move || {
-                    if process(&main.state::<DemoState>(), event) {
+                // Revoke as soon as the channel delivers the signal. Never
+                // wait for the UI queue or hold the owner across scheduling.
+                if process(&handle.state::<DemoState>(), event) {
+                    let main = handle.clone();
+                    let _ = handle.run_on_main_thread(move || {
                         let _ = main.emit_to(MAIN_WINDOW_LABEL, LOCK_EVENT, ());
-                    }
-                });
+                    });
+                }
             }
         })?;
     monitor.subscribe(
@@ -99,6 +108,11 @@ pub(super) fn install(app: &AppHandle) -> std::io::Result<&'static str> {
             | NotificationListener::DidScreenSleep,
     );
     OBSERVER.with(|slot| slot.replace(Some(monitor)));
+    Ok(())
+}
+
+#[cfg(feature = "mac-quick-access")]
+pub(super) fn install_shortcut(app: &AppHandle) -> &'static str {
     let choice =
         std::env::var("DEEPHATCH_QUICK_ACCESS").unwrap_or_else(|_| "command-option-k".into());
     let label = if choice == "off" {
@@ -108,13 +122,14 @@ pub(super) fn install(app: &AppHandle) -> std::io::Result<&'static str> {
     };
     #[cfg(feature = "native-demo-smoke")]
     println!("Mac quick access: {label}");
-    Ok(label)
+    label
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[cfg(feature = "mac-quick-access")]
     #[test]
     fn allowlist_disallows_arbitrary_and_unmodified_keys() {
         for setting in [
