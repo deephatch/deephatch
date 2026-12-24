@@ -264,7 +264,7 @@ function createView(doc, local, shortcut, idleSeconds) {
   if (password) {
     doc.title = "DeepHatch · Local Vaultwarden";
     doc.querySelector(".workspace-name").textContent = "Local Vaultwarden · Read only";
-    doc.querySelector(".gate-content > p").textContent =
+    element("gate-guidance").textContent =
       "Use only the generated sample password. This development vault locks when you leave the window or after " +
       (idleSeconds === 4 ? "4 seconds" : "5 minutes") + " without a search, selection or reveal.";
     const label = doc.createElement("label");
@@ -278,7 +278,7 @@ function createView(doc, local, shortcut, idleSeconds) {
     password.autocomplete = "off";
     password.spellcheck = false;
     password.setAttribute("autocapitalize", "off");
-    password.setAttribute("aria-describedby", "gate-status");
+    password.setAttribute("aria-describedby", "gate-status gate-guidance");
     element("unlock").before(account, label, password);
     gate.classList.add("local-vault");
   }
@@ -314,6 +314,7 @@ function createView(doc, local, shortcut, idleSeconds) {
       button.type = "button";
       button.className = "item";
       button.dataset.item = row.id;
+      if (duplicate) button.setAttribute("aria-label", [row.title, kinds[row.kind], row.id].join(" "));
       button.tabIndex = index === 0 ? 0 : -1;
       button.setAttribute("aria-pressed", "false");
       icon.className = "item-icon " + row.kind;
@@ -358,6 +359,8 @@ function createView(doc, local, shortcut, idleSeconds) {
       gate.hidden = open;
       workspace.hidden = !open;
       element("lock").hidden = !(open || opening);
+      if (opening) element("lock").setAttribute("aria-describedby", "gate-title");
+      else element("lock").removeAttribute("aria-describedby");
       element("unlock").disabled = !connected || locking || opening;
       if (password) password.disabled = !connected || locking || opening || open;
       element("unlock").textContent = opening ? "Opening…" : local ? "Unlock vault" : "Unlock sample vault";

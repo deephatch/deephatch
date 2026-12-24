@@ -9,3 +9,5 @@ The native window revokes access on focus loss and sends a lock notification. Th
 ## Verification
 
 Exercise the renderer with fake IPC that controls delivery order, and the native feature with synthetic fixtures. Verify the packaged WebView on macOS, including focus loss and keyboard navigation. The demo requires no account or credential input. The native event-loop resume notification and renderer timing check are separate from physical macOS sleep and wake verification.
+
+The local Vaultwarden preview shares the demo renderer. Test it offline using a synthetic IPC bridge and Chromium’s accessibility tree. Associate instructions with focused controls and keep note content outside live regions. The test covers exposed semantics and keyboard focus. It cannot establish spoken output in the packaged WebView.

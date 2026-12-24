@@ -118,7 +118,7 @@ cargo run --locked --manifest-path src-tauri/Cargo.toml --features native-demo
 
 Choose **Unlock sample vault** to start browsing. The sample unlock needs no password. Search titles, use the arrow keys to move between results, and press **Enter** to select. Item IDs distinguish matching titles. Use **Reveal note** to see Secure Note text and **Hide note** to clear it. Card and identity rows show their kind and item ID. Press **Escape** or choose **Lock** to clear the view. The demo also locks on window focus loss, native session revocation, and a detected renderer timing pause. macOS sleep and wake delivery still needs verification on a physical host.
 
-Run `node --test tests/test_native_demo.cjs` for fake-IPC tests of the renderer. For the optional browser keyboard test, set `PLAYWRIGHT_MODULE` to your installed Playwright module and run `node --test tests/test_native_demo_browser.cjs`.
+Run `node --test tests/test_native_demo.cjs` for fake-IPC tests of the renderer. For the optional browser keyboard and accessibility tests, set `PLAYWRIGHT_MODULE` to your installed Playwright module and run `node --test tests/test_native_demo_browser.cjs`. Without that variable the browser tests skip. The offline tests use fake IPC and inspect Chromium’s accessibility tree for focus, control names, status messages and removal of revealed text on lock. VoiceOver and the packaged WebView still need a manual screen reader check.
 
 In a logged-in macOS desktop session, run the automated packaged-window smoke as follows. It exits with a fixed pass or failure result.
 
