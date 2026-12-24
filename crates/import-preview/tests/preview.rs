@@ -816,3 +816,123 @@ fn planning_checks_actual_deflate_length_even_for_an_unreferenced_entry() {
         assert_eq!(plan_1pux(&changed), Err(PreviewError::InvalidEntryBody));
     }
 }
+
+#[test]
+fn mismatched_or_ambiguous_form_metadata_never_promotes_passwords_to_usernames() {
+    use deephatch_import_preview::{FieldCandidate as Field, LossCode as Loss, plan_1pux};
+    let data = br#"{"accounts":[{"vaults":[{"items":[
+        {"categoryUuid":"001","state":"active","details":{"loginFields":[
+            {"designation":"username","type":"P","value":"sentinel-hidden"},
+            {"designation":"password","fieldType":"P","id":"","name":"password","value":"sentinel-password"}
+        ]}},
+        {"categoryUuid":"001","state":"active","details":{"loginFields":[
+            {"designation":"username","type":"E","fieldType":"E","value":"sentinel-conflict"},
+            {"designation":"password","type":"P","type":"P","value":"sentinel-double"}
+        ]}},
+        {"categoryUuid":"001","state":"active","details":{"loginFields":[
+            {"designation":"username","type":"E","id":{},"value":"sentinel-invalid"},
+            {"designation":"password","name":"a","name":"b","value":"sentinel-repeat"}
+        ]}},
+        {"categoryUuid":"001","state":"active","details":{"loginFields":[
+            {"designation":"username","fieldType":"E","value":"sentinel-email"},
+            {"designation":"password","type":"P","value":"sentinel-pass"}
+        ]}}
+    ]}]}]}"#;
+    let plan = plan_1pux(&with_data(data)).unwrap();
+    assert_eq!(plan.items[0].candidates.count(Field::LoginUsername), 0);
+    assert_eq!(plan.items[0].candidates.count(Field::LoginPassword), 1);
+    assert_eq!(plan.items[0].losses.count(Loss::UnmappedLoginField), 1);
+    for item in &plan.items[1..3] {
+        assert_eq!(item.candidates.iter().count(), 0);
+        assert_eq!(item.losses.count(Loss::UnmappedLoginField), 2);
+    }
+    assert_eq!(plan.items[3].candidates.count(Field::LoginUsername), 1);
+    assert_eq!(plan.items[3].candidates.count(Field::LoginPassword), 1);
+    assert_eq!(plan.items_needing_review, 3);
+    assert!(!format!("{plan:?}").contains("sentinel-"));
+}
+
+#[test]
+fn title_only_section_needs_review_even_with_a_title_candidate() {
+    let data = br#"{"accounts":[{"vaults":[{"items":[
+      {"categoryUuid":"003","state":"active","overview":{"title":"sentinel-title"},
+       "details":{"sections":[{"name":"sentinel-section","title":"sentinel-label","fields":[]}]}}
+    ]}]}]}"#;
+    let plan = deephatch_import_preview::plan_1pux(&with_data(data)).unwrap();
+    assert_eq!(plan.items_needing_review, 1);
+    assert!(!format!("{plan:?}").contains("sentinel-"));
+}
+
+#[test]
+fn destinations_are_proposals_and_hidden_fields_stay_unmapped() {
+    use deephatch_import_preview::{
+        CandidateTarget, FieldCandidate as Field, LossCode as Loss, plan_1pux,
+    };
+    let data = br#"{"accounts":[{"vaults":[{"items":[
+        {"categoryUuid":"001","state":"active","details":{"loginFields":[
+            {"designation":"username","type":"T","value":"sentinel-user"},
+            {"designation":"password","fieldType":"P","value":"sentinel-password"}
+        ]}},
+        {"categoryUuid":"003","state":"active","overview":{"title":"sentinel-note"},
+         "details":{"notesPlain":"sentinel-body","sections":[{"title":"sentinel-label","fields":[
+            {"value":{"concealed":"sentinel-concealed"}},
+            {"value":{"concealed":"sentinel-mixed","other":"sentinel-unknown"}},
+            {"value":{"concealed":"sentinel-repeated"},"value":{"text":"sentinel-repeated"}},
+            {"value":{"sshKey":" "}},{"value":{"sshKey":{}}}
+         ]}]}},
+        {"categoryUuid":"003","state":"active","details":{"sections":[{"fields":[
+            {"value":{"concealed":"sentinel-only"}}
+        ]}]}},
+        {"categoryUuid":"001","state":"archived","overview":{"title":"sentinel-archived"}},
+        {"categoryUuid":"002","state":"active","overview":{"title":"sentinel-card"}}
+    ]}]}]}"#;
+    let plan = plan_1pux(&with_data(data)).unwrap();
+    let [login, note, concealed, archived, card] = plan.items.as_slice() else {
+        panic!("expected five preview rows");
+    };
+    assert_eq!(login.target, Some(CandidateTarget::Login));
+    assert_eq!(note.target, Some(CandidateTarget::SecureNote));
+    assert_eq!(Field::Title.destination_path(), "name");
+    assert_eq!(Field::NoteText.destination_path(), "notes");
+    assert_eq!(Field::LoginUsername.destination_path(), "login.username");
+    assert_eq!(Field::LoginPassword.destination_path(), "login.password");
+    assert_eq!(note.losses.count(Loss::SectionMetadataDeferred), 1);
+    assert_eq!(note.losses.count(Loss::ConcealedFieldDeferred), 3);
+    assert_eq!(note.losses.count(Loss::SshKeyMaterialMissing), 2);
+    assert_eq!(plan.losses.count(Loss::ConcealedFieldDeferred), 4);
+    assert_eq!(plan.items_needing_review, 4);
+    for item in [concealed, archived, card] {
+        assert_eq!(item.target, None);
+        assert_eq!(item.candidates.iter().count(), 0);
+    }
+    assert!(!format!("{plan:?}").contains("sentinel-"));
+}
+
+#[test]
+fn ambiguous_type_metadata_is_counted_beyond_the_review_window() {
+    use deephatch_import_preview::{FieldCandidate as Field, LossCode as Loss, plan_1pux};
+    let mut items = Vec::new();
+    for field in [
+        r#""type":"P","fieldType":"T""#,
+        r#""fieldType":"T","field\u0054ype":"T""#,
+        r#""type":null"#,
+        r#""type":"unknown""#,
+        r#""name":23"#,
+        r#""id":"sentinel-\uD800""#,
+    ] {
+        for _ in 0..24 {
+            items.push(format!(r#"{{"categoryUuid":"001","state":"active","details":{{"loginFields":[{{"designation":"username","value":"sentinel-hidden",{field}}}]}}}}"#));
+        }
+    }
+    let data = format!(
+        r#"{{"accounts":[{{"vaults":[{{"items":[{}]}}]}}]}}"#,
+        items.join(",")
+    );
+    let plan = plan_1pux(&with_data(data.as_bytes())).unwrap();
+    assert_eq!(plan.items.len(), 128);
+    assert_eq!(plan.omitted, 16);
+    assert_eq!(plan.items_needing_review, 144);
+    assert_eq!(plan.losses.count(Loss::UnmappedLoginField), 144);
+    assert_eq!(plan.candidates.count(Field::LoginUsername), 0);
+    assert!(!format!("{plan:?}").contains("sentinel-"));
+}

@@ -4,7 +4,9 @@
 mod loss;
 mod schema;
 
-pub use loss::{CandidateCounts, FieldCandidate, LossCode, LossCounts, LossItem, LossReport};
+pub use loss::{
+    CandidateCounts, CandidateTarget, FieldCandidate, LossCode, LossCounts, LossItem, LossReport,
+};
 
 use std::{
     collections::BTreeSet,

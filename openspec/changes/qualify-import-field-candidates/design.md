@@ -1,0 +1,9 @@
+# Provisional import field projection
+
+The [1Password export format](https://support.1password.com/1pux-format/) describes a login field type using `type` and illustrates it with `fieldType`. It distinguishes a form hint from the field designation. The planner uses the designation only once per login and accepts either spelling for a single compatible hint. The synthetic subset permits text or email hints for a username and a password hint for a password. A missing hint retains the original designation-only fixture behavior. Repeated properties, both spellings together, unknown or conflicting types and malformed identifiers or names withhold that candidate. A form type alone cannot assign a destination.
+
+A row with at least one recognized field proposes a Login or Secure Note. Title and note text propose `name` and `notes`. Login designations propose `login.username` and `login.password`. All source values remain absent from the report. These fixed projection paths aid review only. A row can contain both candidates and findings. Count findings across the whole input even when a row falls outside the display limit.
+
+A section name or title contributes one metadata finding per section. A concealed marker contributes one hidden-field warning per field in addition to its unmapped finding, even when value properties repeat. Never promote hidden section values into a visible note. A null, blank string or empty object in a single synthetic SSH key marker prompts a missing-material check. Other markers remain deferred and do not establish private key presence or usability. Issue totals can overlap. Use the distinct affected item count to measure review work.
+
+Server roundtrip, authenticated decryption, official-client comparison, hidden-field display behavior, template fallback, cards and identities, usable SSH keys and passkeys, history and attachment transfer remain unqualified. Do not use real exports.
