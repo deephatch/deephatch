@@ -1,0 +1,19 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "DeepHatch",
+  "version": "0.0.0",
+  "identifier": "org.deephatch.desktop",
+  "build": {"frontendDist": "../dist"},
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [
+      {"label": "main", "title": "DeepHatch", "url": "index.html", "create": false, "width": 720, "height": 480, "devtools": false}
+    ],
+    "security": {
+      "csp": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      "capabilities": [],
+      "assetProtocol": {"enable": false}
+    }
+  },
+  "bundle": {"active": false, "icon": ["icons/icon.png", "icons/icon.ico"]}
+}

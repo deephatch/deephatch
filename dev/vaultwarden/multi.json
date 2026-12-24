@@ -1,0 +1,46 @@
+{
+  "name": "deephatch-vaultwarden-multi",
+  "services": {
+    "vaultwarden": {
+      "image": "docker.io/vaultwarden/server:1.37.5@sha256:4fe17f415f90087377d37c755e0ea3cf189dcc6794e49cdd2a9adbb4937d9e1f",
+      "read_only": true,
+      "cap_drop": ["ALL"],
+      "security_opt": ["no-new-privileges:true"],
+      "tmpfs": ["/tmp:rw,noexec,nosuid,nodev,size=32m"],
+      "ports": [
+        {"host_ip": "127.0.0.1", "published": "18281", "target": 8080, "protocol": "tcp"}
+      ],
+      "volumes": [
+        {"type": "volume", "source": "vault-data", "target": "/data"},
+        {
+          "type": "volume",
+          "source": "tls",
+          "target": "/tls",
+          "read_only": true,
+          "volume": {"nocopy": true}
+        }
+      ],
+      "networks": ["fixture"],
+      "environment": {
+        "DOMAIN": "https://127.0.0.1:18281",
+        "ROCKET_ADDRESS": "0.0.0.0",
+        "ROCKET_PORT": "8080",
+        "ROCKET_TLS": "{certs=\"/tls/server.crt\",key=\"/tls/server.key\"}",
+        "SIGNUPS_ALLOWED": "false",
+        "INVITATIONS_ALLOWED": "false",
+        "PUSH_ENABLED": "false",
+        "DISABLE_ICON_DOWNLOAD": "true",
+        "LOG_LEVEL": "warn",
+        "EXTENDED_LOGGING": "false"
+      },
+      "healthcheck": {
+        "test": ["CMD", "curl", "--disable", "--fail", "--silent", "--show-error", "--cacert", "/tls/ca.crt", "https://127.0.0.1:8080/alive"],
+        "interval": "3s",
+        "timeout": "2s",
+        "retries": 10
+      }
+    }
+  },
+  "networks": {"fixture": {"driver": "bridge"}},
+  "volumes": {"vault-data": {}, "tls": {}}
+}

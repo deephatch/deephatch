@@ -1,0 +1,714 @@
+//! Feature-gated, local synthetic demonstration of the native vault boundary.
+
+use std::{
+    collections::BTreeMap,
+    sync::{
+        Mutex, MutexGuard,
+        atomic::{AtomicU64, Ordering},
+    },
+};
+
+use deephatch_core::{
+    SessionPermit,
+    clipboard_expiry::{ConditionalClear, ConditionalClearResult},
+    vault_browse::{
+        BrowseCollection, BrowseDetail, BrowseItem, BrowseItemKind, BrowseSelection, BrowseSummary,
+        MAX_TITLE_QUERY_BYTES, UnsupportedItemKind,
+    },
+    vault_service::VaultService,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use tauri::{
+    Emitter, Manager, RunEvent, WebviewWindowBuilder, WindowEvent,
+    ipc::{Invoke, InvokeBody},
+    webview::{NewWindowResponse, PageLoadEvent},
+};
+
+use crate::{MAIN_WINDOW_LABEL, allows_shell_document, command_boundary::is_main_packaged_webview};
+
+#[cfg(feature = "native-demo-smoke")]
+mod smoke;
+
+#[cfg(all(
+    target_os = "macos",
+    any(feature = "mac-quick-access", feature = "native-local-host")
+))]
+mod mac;
+
+#[cfg(feature = "native-local-host")]
+mod local;
+#[cfg(feature = "native-local-host")]
+pub use local::run_local;
+
+const DATASET: &str = include_str!("../../dev/vaultwarden/synthetic-dataset.json");
+const DENIED: &str = "Native demo command denied";
+const LOCK_EVENT: &str = "demo-locked";
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum FixtureItem {
+    SecureNote {
+        id: String,
+        title: String,
+        notes: String,
+    },
+    Card {
+        id: String,
+        title: String,
+    },
+    Identity {
+        id: String,
+        title: String,
+    },
+}
+
+impl From<FixtureItem> for BrowseItem {
+    fn from(item: FixtureItem) -> Self {
+        match item {
+            FixtureItem::SecureNote { id, title, notes } => Self::SecureNote { id, title, notes },
+            FixtureItem::Card { id, title } => Self::Unsupported {
+                id,
+                title,
+                kind: UnsupportedItemKind::Card,
+            },
+            FixtureItem::Identity { id, title } => Self::Unsupported {
+                id,
+                title,
+                kind: UnsupportedItemKind::Identity,
+            },
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct Summary<'a> {
+    id: &'a str,
+    title: &'a str,
+    kind: &'static str,
+}
+
+fn kind_name(kind: BrowseItemKind) -> &'static str {
+    match kind {
+        BrowseItemKind::SecureNote => "secure_note",
+        BrowseItemKind::Unsupported(kind) => match kind {
+            UnsupportedItemKind::Login => "login",
+            UnsupportedItemKind::Card => "card",
+            UnsupportedItemKind::Identity => "identity",
+            UnsupportedItemKind::SshKey => "ssh_key",
+            UnsupportedItemKind::Other => "other",
+        },
+    }
+}
+
+struct DemoSession {
+    #[cfg(feature = "native-local-host")]
+    activity: std::time::Instant,
+    token: String,
+    permit: SessionPermit,
+    visible: BTreeMap<String, BrowseSelection>,
+    selected: Option<String>,
+}
+
+#[derive(Default)]
+struct DemoOwner {
+    vault: VaultService<(), BrowseCollection, ()>,
+    session: Option<DemoSession>,
+    document_ready: bool,
+    #[cfg(feature = "native-local-host")]
+    authenticating: Option<(u64, std::time::Instant)>,
+}
+
+#[derive(Default)]
+struct DemoState {
+    owner: Mutex<DemoOwner>,
+    generation: AtomicU64,
+    #[cfg(feature = "native-local-host")]
+    backend: Option<local::Backend>,
+}
+
+impl DemoState {
+    fn generation(&self) -> u64 {
+        self.generation.load(Ordering::Acquire)
+    }
+
+    fn advance(&self) {
+        self.generation.fetch_add(1, Ordering::Release);
+    }
+
+    fn owner_for(&self, generation: u64, command: Command) -> Option<MutexGuard<'_, DemoOwner>> {
+        let owner = self.owner.lock().ok()?;
+        // A queued lock can always remove authority. Its optional non-null
+        // session identifier is still checked by the owner.
+        (matches!(command, Command::Lock) || generation == self.generation()).then_some(owner)
+    }
+}
+
+struct NoClipboard;
+
+impl ConditionalClear<()> for NoClipboard {
+    fn clear_if_current(&mut self, (): ()) -> ConditionalClearResult {
+        ConditionalClearResult::Unavailable
+    }
+}
+
+impl DemoOwner {
+    fn lock(&mut self) {
+        self.vault.lock(&mut NoClipboard);
+        self.session = None;
+    }
+
+    fn document_started(&mut self) {
+        self.document_ready = false;
+        self.lock();
+    }
+
+    fn unlock(&mut self) -> Option<Value> {
+        self.lock();
+        #[cfg(feature = "native-search-smoke")]
+        if smoke::BENCHMARK {
+            let items = (0..10_000)
+                .map(|n| BrowseItem::SecureNote {
+                    id: format!("note-{n:05}"),
+                    title: format!("Synthetic title {n:05}"),
+                    notes: String::new(),
+                })
+                .collect();
+            return self.publish_collection(BrowseCollection::try_new(items).ok()?);
+        }
+        let fixture = serde_json::from_str::<Vec<FixtureItem>>(DATASET).ok()?;
+        let collection =
+            BrowseCollection::try_new(fixture.into_iter().map(BrowseItem::from).collect()).ok()?;
+        self.publish_collection(collection)
+    }
+
+    fn publish_collection(&mut self, collection: BrowseCollection) -> Option<Value> {
+        let mut nonce = [0_u8; 16];
+        getrandom::fill(&mut nonce).ok()?;
+        let token: String = nonce.iter().map(|byte| format!("{byte:02x}")).collect();
+
+        let attempt = self.vault.begin_unlock()?;
+        if !self.vault.finish_unlock(attempt, Some(())) {
+            self.lock();
+            return None;
+        }
+        let permit = self.vault.permit()?;
+        if !self.vault.complete_sync(&permit, collection) {
+            self.lock();
+            return None;
+        }
+        let response = json!({ "session": &token });
+        self.session = Some(DemoSession {
+            #[cfg(feature = "native-local-host")]
+            activity: std::time::Instant::now(),
+            token,
+            permit,
+            visible: BTreeMap::new(),
+            selected: None,
+        });
+        Some(response)
+    }
+
+    fn search(&mut self, token: &str, query: &str) -> Option<Value> {
+        let active = self
+            .session
+            .as_mut()
+            .filter(|session| session.token == token)?;
+        active.selected = None;
+        active.visible.clear();
+        if query.len() > MAX_TITLE_QUERY_BYTES {
+            return None;
+        }
+
+        let mut result = None;
+        let visible = &mut active.visible;
+        let mut publish = |summaries: &[BrowseSummary<'_>]| {
+            let rows = summaries
+                .iter()
+                .map(|summary| {
+                    visible.insert(summary.id.to_owned(), summary.selection.clone());
+                    Summary {
+                        id: summary.id,
+                        title: summary.title,
+                        kind: kind_name(summary.kind),
+                    }
+                })
+                .collect::<Vec<_>>();
+            result = serde_json::to_value(rows).ok();
+        };
+        if query.trim().is_empty() {
+            self.vault
+                .publish_browse_summaries(&active.permit, publish)
+                .ok()?;
+        } else {
+            let request = self.vault.begin_title_search(&active.permit).ok()?;
+            self.vault
+                .publish_title_search(&request, query, 0, |page| publish(page.matches))
+                .ok()?;
+        }
+        result
+    }
+
+    fn select(&mut self, token: &str, id: &str) -> Option<Value> {
+        let active = self
+            .session
+            .as_mut()
+            .filter(|session| session.token == token)?;
+        active.selected = active.visible.get_key_value(id).map(|(id, _)| id.clone());
+        active.selected.as_ref()?;
+        Some(Value::Null)
+    }
+
+    fn reveal(&self, token: &str, id: &str) -> Option<Value> {
+        let session = self
+            .session
+            .as_ref()
+            .filter(|session| session.token == token)?;
+        let selected = session
+            .selected
+            .as_deref()
+            .filter(|selected| *selected == id)?;
+        let selection = session.visible.get(selected)?;
+        let mut output = None;
+        self.vault
+            .publish_browse_detail(&session.permit, selection, |detail| {
+                let (item_id, title, kind, note) = match detail {
+                    BrowseDetail::SecureNote { id, title, notes } => {
+                        (id, title, "secure_note", notes)
+                    }
+                    BrowseDetail::Unsupported { id, title, kind } => {
+                        (id, title, kind_name(BrowseItemKind::Unsupported(kind)), "")
+                    }
+                };
+                if item_id == id {
+                    output = Some(json!({
+                        "id": id, "title": title, "kind": kind, "note": note, "fields": [],
+                    }));
+                }
+            })
+            .ok()?;
+        output
+    }
+
+    fn lock_from_caller(&mut self, token: Option<&str>) -> Option<Value> {
+        if let Some(token) = token {
+            self.session
+                .as_ref()
+                .filter(|session| session.token == token)?;
+        }
+        self.lock();
+        Some(Value::Null)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Command {
+    Unlock,
+    Search,
+    Select,
+    Reveal,
+    Lock,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UnlockArgs {}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SearchArgs {
+    session: String,
+    query: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ItemArgs {
+    session: String,
+    id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LockArgs {
+    session: Option<String>,
+}
+
+impl Command {
+    fn parse(name: &str) -> Option<Self> {
+        Some(match name {
+            "demo_unlock" => Self::Unlock,
+            "demo_search" => Self::Search,
+            "demo_select" => Self::Select,
+            "demo_reveal" => Self::Reveal,
+            "demo_lock" => Self::Lock,
+            _ => return None,
+        })
+    }
+
+    fn run(self, owner: &mut DemoOwner, payload: &InvokeBody, focused: bool) -> Option<Value> {
+        let InvokeBody::Json(body) = payload else {
+            return None;
+        };
+        if !owner.document_ready || (!focused && !matches!(self, Self::Lock)) {
+            return None;
+        }
+        match self {
+            Self::Unlock => {
+                UnlockArgs::deserialize(body).ok()?;
+                owner.unlock()
+            }
+            Self::Search => {
+                let args = SearchArgs::deserialize(body).ok()?;
+                owner.search(&args.session, &args.query)
+            }
+            Self::Select => {
+                let args = ItemArgs::deserialize(body).ok()?;
+                owner.select(&args.session, &args.id)
+            }
+            Self::Reveal => {
+                let args = ItemArgs::deserialize(body).ok()?;
+                owner.reveal(&args.session, &args.id)
+            }
+            Self::Lock => {
+                let args = LockArgs::deserialize(body).ok()?;
+                owner.lock_from_caller(args.session.as_deref())
+            }
+        }
+    }
+}
+
+fn handle_invoke(invoke: Invoke) -> bool {
+    let Some(command) = Command::parse(invoke.message.command()) else {
+        return false;
+    };
+    let webview = invoke.message.webview();
+    let generation = webview.state::<DemoState>().generation();
+    let reject = invoke.resolver.clone();
+    if webview
+        .run_on_main_thread(move || {
+            let caller = invoke.message.webview_ref();
+            if !is_main_packaged_webview(caller) {
+                invoke.resolver.reject(DENIED);
+                return;
+            }
+            let focused = caller.window().is_focused().unwrap_or(false);
+            let state = caller.state::<DemoState>();
+            #[cfg(feature = "native-local-host")]
+            let focused = if state.backend.is_some() {
+                let active = focused && local::active_application();
+                local::enforce(caller.app_handle(), active);
+                active
+            } else {
+                focused
+            };
+            #[cfg(feature = "native-local-host")]
+            if let (Some(backend), Command::Unlock) = (state.backend, command) {
+                local::begin(invoke, backend, generation, focused);
+                return;
+            }
+            let Some(mut owner) = state.owner_for(generation, command) else {
+                invoke.resolver.reject(DENIED);
+                return;
+            };
+            // Commands and lifecycle events share the owner mutex. Respond here
+            // instead of handing a session-bound value to an asynchronous task.
+            if let Some(result) = command.run(&mut owner, invoke.message.payload(), focused) {
+                if matches!(command, Command::Unlock | Command::Lock) {
+                    state.advance();
+                }
+                #[cfg(feature = "native-local-host")]
+                if matches!(command, Command::Search | Command::Select | Command::Reveal)
+                    && let Some(session) = owner.session.as_mut()
+                {
+                    session.activity = std::time::Instant::now();
+                }
+                invoke.resolver.resolve(result);
+                drop(owner);
+                if matches!(command, Command::Lock) {
+                    let _ = caller.emit_to(MAIN_WINDOW_LABEL, LOCK_EVENT, ());
+                }
+            } else {
+                invoke.resolver.reject(DENIED);
+            }
+        })
+        .is_err()
+    {
+        reject.reject(DENIED);
+    }
+    true
+}
+
+fn revoke(app: &tauri::AppHandle, document_ended: bool) {
+    let state = app.state::<DemoState>();
+    if let Ok(mut owner) = state.owner.lock() {
+        state.advance();
+        if document_ended {
+            owner.document_started();
+        } else {
+            owner.lock();
+        }
+    }
+    let _ = app.emit_to(MAIN_WINDOW_LABEL, LOCK_EVENT, ());
+}
+
+pub fn run() -> tauri::Result<()> {
+    launch(
+        DemoState::default(),
+        tauri::generate_context!("native-demo/tauri.conf.json"),
+    )
+}
+
+fn launch(state: DemoState, context: tauri::Context<tauri::Wry>) -> tauri::Result<()> {
+    let builder = tauri::Builder::default()
+        .manage(state)
+        .invoke_handler(handle_invoke);
+    #[cfg(feature = "native-demo-smoke")]
+    let builder = builder.manage(smoke::SmokeState::default());
+    builder
+        .setup(|app| {
+            #[cfg(feature = "native-demo-smoke")]
+            smoke::arm_deadline(app.handle())?;
+            let config = app
+                .config()
+                .app
+                .windows
+                .iter()
+                .find(|window| window.label == MAIN_WINDOW_LABEL && !window.create)
+                .ok_or("missing guarded demo window configuration")?;
+            let window = WebviewWindowBuilder::from_config(app, config)?
+                .on_navigation(allows_shell_document)
+                .on_new_window(|_, _| NewWindowResponse::Deny)
+                .on_page_load(|window, payload| match payload.event() {
+                    PageLoadEvent::Started => revoke(window.app_handle(), true),
+                    PageLoadEvent::Finished if allows_shell_document(payload.url()) => {
+                        if let Ok(mut owner) = window.state::<DemoState>().owner.lock() {
+                            owner.document_ready = true;
+                        }
+                        #[cfg(feature = "native-demo-smoke")]
+                        smoke::start(&window);
+                    }
+                    PageLoadEvent::Finished => revoke(window.app_handle(), true),
+                });
+            #[cfg(feature = "native-local-host")]
+            let window = if app.state::<DemoState>().backend.is_some() {
+                window.initialization_script(format!(
+                    "window.__DEEPHATCH_LOCAL__ = true; window.__DEEPHATCH_IDLE__ = {};",
+                    local::IDLE.as_secs()
+                ))
+            } else {
+                window
+            };
+            #[cfg(all(
+                target_os = "macos",
+                any(feature = "mac-quick-access", feature = "native-local-host")
+            ))]
+            mac::observe_power(app.handle())?;
+            #[cfg(all(target_os = "macos", feature = "mac-quick-access"))]
+            let window = {
+                let label = mac::install_shortcut(app.handle());
+                window.initialization_script(format!(
+                    "window.__DEEPHATCH_QUICK__ = {};",
+                    json!(label)
+                ))
+            };
+            #[cfg(feature = "native-demo-smoke")]
+            let window = window.on_document_title_changed(smoke::document_title_changed);
+            let _window = window.build()?;
+            #[cfg(feature = "native-local-host")]
+            if app.state::<DemoState>().backend.is_some() {
+                local::start_guard(app.handle())?;
+            }
+            #[cfg(feature = "native-demo-smoke")]
+            smoke::focus(&_window);
+            Ok(())
+        })
+        .build(context)?
+        .run(|app, event| match event {
+            RunEvent::WindowEvent { label, event, .. } if label == MAIN_WINDOW_LABEL => match event
+            {
+                WindowEvent::Focused(false) => {
+                    revoke(app, false);
+                    #[cfg(feature = "native-demo-smoke")]
+                    smoke::focus_lost(app);
+                }
+                WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed => revoke(app, true),
+                _ => {}
+            },
+            RunEvent::Resumed => revoke(app, false),
+            _ => {}
+        });
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NORTH: &str = "synthetic-note-north";
+    const SOUTH: &str = "synthetic-note-south";
+
+    fn token(owner: &mut DemoOwner) -> String {
+        owner.unlock().unwrap()["session"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    fn command(owner: &mut DemoOwner, cmd: Command, body: Value, focused: bool) -> Option<Value> {
+        cmd.run(owner, &InvokeBody::Json(body), focused)
+    }
+
+    #[test]
+    fn all_demo_commands_require_the_packaged_ready_document_and_active_focus() {
+        let mut owner = DemoOwner::default();
+        assert!(owner.vault.permit().is_none());
+        assert!(Command::parse("demo_arbitrary").is_none());
+        assert!(command(&mut owner, Command::Unlock, json!({}), true).is_none());
+        owner.document_ready = true;
+        assert!(command(&mut owner, Command::Unlock, json!({}), false).is_none());
+        assert!(
+            command(
+                &mut owner,
+                Command::Unlock,
+                json!({"origin":"tauri://localhost"}),
+                true
+            )
+            .is_none()
+        );
+        assert!(
+            Command::Unlock
+                .run(&mut owner, &InvokeBody::Raw(vec![]), true)
+                .is_none()
+        );
+        let session = command(&mut owner, Command::Unlock, json!({}), true).unwrap()["session"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(
+            command(
+                &mut owner,
+                Command::Search,
+                json!({"session":session,"query":""}),
+                false
+            )
+            .is_none()
+        );
+        assert!(command(&mut owner, Command::Lock, json!({"session":null}), false).is_some());
+        assert!(owner.vault.permit().is_none());
+    }
+
+    #[test]
+    fn queued_unlock_cannot_cross_a_native_revocation() {
+        let state = DemoState::default();
+        let scheduled = state.generation();
+        {
+            let mut owner = state.owner_for(scheduled, Command::Unlock).unwrap();
+            owner.document_ready = true;
+            token(&mut owner);
+            state.advance();
+        }
+        assert!(state.owner_for(scheduled, Command::Unlock).is_none());
+        {
+            let mut owner = state.owner_for(scheduled, Command::Lock).unwrap();
+            assert!(command(&mut owner, Command::Lock, json!({"session":null}), false).is_some());
+            assert!(owner.vault.permit().is_none());
+        }
+        assert!(
+            state
+                .owner_for(state.generation(), Command::Unlock)
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn exact_fixture_summaries_and_duplicate_titles_reveal_only_the_selected_note() {
+        let mut owner = DemoOwner::default();
+        let session = token(&mut owner);
+        assert!(owner.select(&session, NORTH).is_none());
+        assert!(owner.reveal(&session, NORTH).is_none());
+        let summaries = owner.search(&session, "").unwrap();
+        assert_eq!(summaries.as_array().unwrap().len(), 5);
+        assert!(
+            summaries
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|row| row.as_object().unwrap().len() == 3)
+        );
+        assert!(!summaries.to_string().contains("Synthetic detail"));
+
+        let matches = owner.search(&session, "  SHARED   ").unwrap();
+        assert_eq!(
+            matches,
+            json!([
+                {"id":NORTH,"title":"Shared title","kind":"secure_note"},
+                {"id":SOUTH,"title":"Shared title","kind":"secure_note"}
+            ])
+        );
+        owner.select(&session, NORTH).unwrap();
+        assert!(owner.reveal(&session, SOUTH).is_none());
+        assert_eq!(
+            owner.reveal(&session, NORTH).unwrap()["note"],
+            "Synthetic detail for the north note."
+        );
+        owner.select(&session, SOUTH).unwrap();
+        assert!(owner.reveal(&session, NORTH).is_none());
+        assert_eq!(
+            owner.reveal(&session, SOUTH).unwrap()["note"],
+            "Synthetic detail for the south note."
+        );
+    }
+
+    #[test]
+    fn search_replaces_native_selections_and_returns_no_unsupported_detail() {
+        let mut owner = DemoOwner::default();
+        let session = token(&mut owner);
+        owner.search(&session, "").unwrap();
+        owner.select(&session, "synthetic-card").unwrap();
+        assert_eq!(
+            owner.reveal(&session, "synthetic-card").unwrap(),
+            json!({"id":"synthetic-card","title":"Sample card","kind":"card","note":"","fields":[]})
+        );
+        let matches = owner.search(&session, "  CAFÉ  ").unwrap();
+        assert_eq!(matches[0]["id"], "synthetic-note-unicode");
+        assert!(owner.reveal(&session, "synthetic-card").is_none());
+        assert!(owner.select(&session, "synthetic-card").is_none());
+        assert!(
+            owner
+                .search(&session, "Sample detail")
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            owner
+                .search(&session, &"a".repeat(MAX_TITLE_QUERY_BYTES + 1))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn repeat_unlock_and_reload_revoke_old_tokens_and_native_selections() {
+        let mut owner = DemoOwner {
+            document_ready: true,
+            ..DemoOwner::default()
+        };
+        let first = token(&mut owner);
+        owner.search(&first, "").unwrap();
+        owner.select(&first, NORTH).unwrap();
+        let second = token(&mut owner);
+        assert_ne!(first, second);
+        assert!(owner.reveal(&first, NORTH).is_none());
+        assert!(owner.search(&first, "").is_none());
+        assert!(owner.lock_from_caller(Some(&first)).is_none());
+        assert!(owner.reveal(&second, NORTH).is_none());
+        owner.search(&second, "").unwrap();
+        owner.select(&second, NORTH).unwrap();
+        owner.document_started();
+        assert!(!owner.document_ready);
+        assert!(owner.reveal(&second, NORTH).is_none());
+        assert!(owner.vault.permit().is_none());
+    }
+}

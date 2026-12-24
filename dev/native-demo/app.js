@@ -1,0 +1,500 @@
+const kinds = Object.freeze({ secure_note: "Secure note", card: "Card", identity: "Identity" });
+const wakeGapMs = 2500;
+const emptyState = () => ({
+  phase: "locked", query: "", rows: [], search: "idle", selected: null,
+  detail: "idle", reveal: "hidden", note: "", notice: "",
+});
+
+function validRows(rows) {
+  return Array.isArray(rows) && rows.length <= 32 && rows.every(row =>
+    row && typeof row.id === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(row.id) &&
+    typeof row.title === "string" && row.title.length <= 4096 && Object.hasOwn(kinds, row.kind)
+  ) && new Set(rows.map(row => row.id)).size === rows.length;
+}
+
+export function createDemoSession(bridge, view, now = Date.now) {
+  let state = emptyState();
+  let session = null;
+  let pendingPassword;
+  function clearPassword() {
+    view.clearPassword?.();
+    pendingPassword?.fill(0);
+    pendingPassword = undefined;
+  }
+  let epoch = 0;
+  let searchVersion = 0;
+  let selectionVersion = 0;
+  let revealVersion = 0;
+  let navigationQueue = Promise.resolve();
+  let connected = false;
+  let connecting = true;
+  let locking = false;
+  let lastActivity = now();
+  const render = () => view.render(state, { connected, connecting, locking });
+
+  const clearSelection = () => {
+    selectionVersion++;
+    revealVersion++;
+    state.selected = null;
+    state.detail = "idle";
+    state.reveal = "hidden";
+    state.note = "";
+  };
+
+  async function lock(message = "", notifyNative = true) {
+    clearPassword();
+    if (state.phase === "locked") return;
+    const sendLock = notifyNative && connected;
+    if (sendLock) locking = true;
+    epoch++;
+    session = null;
+    navigationQueue = Promise.resolve();
+    state = { ...emptyState(), notice: message };
+    render();
+    view.focus("unlock");
+    if (sendLock) {
+      try {
+        await bridge.invoke("demo_lock", { session: null });
+      } catch {
+        connected = false;
+        state.notice = "Native lock could not be confirmed. Close and reopen this window.";
+      } finally {
+        locking = false;
+        render();
+        view.focus("unlock");
+      }
+    }
+  }
+
+  function pulse() {
+    const current = now();
+    const elapsed = current - lastActivity;
+    lastActivity = current;
+    if (elapsed < 0 || elapsed >= wakeGapMs) {
+      void lock("The vault locked after the window paused.");
+      return false;
+    }
+    return true;
+  }
+
+  function navigate(command, fields, isCurrent) {
+    // Search replaces the native visible IDs and clears the selection.
+    // Run one mutation at a time and skip requests superseded in the queue.
+    const next = navigationQueue.then(() => {
+      if (isCurrent() && pulse()) return bridge.invoke(command, fields);
+    });
+    navigationQueue = next.catch(() => {});
+    return next;
+  }
+
+  function quickAccess() {
+    if (!pulse() || !connected || locking) return;
+    if (state.phase === "open") {
+      void search("");
+      view.focus("search");
+    } else if (state.phase === "locked") {
+      view.focus("unlock");
+    }
+  }
+
+  async function start() {
+    render();
+    try {
+      await bridge.listen("demo-locked", event => {
+        const notice = event?.payload === "timeout"
+          ? state.phase === "opening" ? "Sign-in timed out. Try again." : "Vault locked after inactivity."
+          : "";
+        void lock(notice, false);
+      });
+      if (view.quickButton) await bridge.listen("quick-access", quickAccess);
+      connected = true;
+    } catch {
+      state.notice = "The native demo connection is unavailable.";
+    } finally {
+      connecting = false;
+      render();
+      if (connected) view.focus("unlock");
+    }
+  }
+
+  async function unlock() {
+    if (!pulse() || !connected || locking || state.phase !== "locked") return;
+    if (view.takePassword) {
+      pendingPassword = view.takePassword();
+      if (!pendingPassword.length || pendingPassword.length > 1024) {
+        clearPassword();
+        state.notice = "Enter the sample password for this local vault.";
+        render();
+        view.focus("unlock");
+        return;
+      }
+    }
+    const started = ++epoch;
+    state = { ...emptyState(), phase: "opening" };
+    render();
+    view.focus("lock");
+    try {
+      const result = await bridge.invoke("demo_unlock", pendingPassword);
+      if (started === epoch) clearPassword();
+      const token = result?.session;
+      const validToken = typeof token === "string" && token.length > 0 && token.length <= 128;
+      if (started !== epoch || !pulse()) {
+        if (validToken) {
+          try {
+            await bridge.invoke("demo_lock", { session: token });
+          } catch {
+            // The native owner may already have revoked this exact token.
+          }
+        }
+        return;
+      }
+      if (!validToken) throw new Error("invalid native result");
+      session = token;
+      state.phase = "open";
+      void search("");
+      view.focus("search");
+    } catch {
+      if (started === epoch && pulse()) {
+        await lock(view.takePassword
+          ? "Couldn’t unlock. Check the sample password and make sure local Vaultwarden is running."
+          : "Couldn’t unlock the sample vault.");
+      }
+    }
+  }
+
+  async function search(query) {
+    if (!pulse() || state.phase !== "open") return;
+    const started = epoch;
+    const request = ++searchVersion;
+    const isCurrent = () => started === epoch && request === searchVersion;
+    clearSelection();
+    state.query = query;
+    state.rows = [];
+    state.search = "loading";
+    if (new TextEncoder().encode(query).length > 256) {
+      state.search = "too-long";
+      render();
+      return;
+    }
+    render();
+    try {
+      const rows = await navigate("demo_search", { session, query }, isCurrent);
+      if (!isCurrent() || !pulse()) return;
+      if (!validRows(rows)) throw new Error("invalid native result");
+      state.rows = rows;
+      state.search = "ready";
+    } catch {
+      if (!isCurrent() || !pulse()) return;
+      state.search = "error";
+    }
+    render();
+  }
+
+  async function select(id) {
+    if (!pulse() || state.phase !== "open") return;
+    const item = state.rows.find(row => row.id === id);
+    if (!item) return;
+    const started = epoch;
+    clearSelection();
+    const request = selectionVersion;
+    const isCurrent = () => started === epoch && request === selectionVersion;
+    state.selected = item;
+    state.detail = "loading";
+    render();
+    try {
+      await navigate("demo_select", { session, id }, isCurrent);
+      if (!isCurrent() || !pulse()) return;
+      state.detail = "ready";
+    } catch {
+      if (!isCurrent() || !pulse()) return;
+      state.selected = null;
+      state.detail = "error";
+    }
+    render();
+  }
+
+  async function toggleReveal() {
+    if (!pulse() || state.phase !== "open" || state.detail !== "ready" ||
+        state.selected?.kind !== "secure_note") return;
+    const request = ++revealVersion;
+    if (state.reveal === "visible" || state.reveal === "loading") {
+      state.note = "";
+      state.reveal = "hidden";
+      render();
+      return;
+    }
+    const started = epoch;
+    const { id, title } = state.selected;
+    state.reveal = "loading";
+    render();
+    try {
+      const detail = await bridge.invoke("demo_reveal", { session, id });
+      if (started !== epoch || request !== revealVersion || !pulse()) return;
+      if (detail?.id !== id || detail.title !== title || detail.kind !== "secure_note" ||
+          typeof detail.note !== "string" || detail.note.length > 32768 ||
+          !Array.isArray(detail.fields) || detail.fields.length !== 0) {
+        throw new Error("invalid native result");
+      }
+      state.note = detail.note;
+      state.reveal = "visible";
+    } catch {
+      if (started !== epoch || request !== revealVersion || !pulse()) return;
+      state.reveal = "error";
+    }
+    render();
+  }
+
+  return {
+    start, unlock, lock, pulse, search, select, toggleReveal, quickAccess,
+    retrySearch: () => search(state.query),
+    windowFocused() {
+      pulse();
+      if (state.phase === "locked" && connected && !locking) view.focus("unlock");
+    },
+  };
+}
+
+function createView(doc, local, shortcut, idleSeconds) {
+  const element = id => doc.getElementById(id);
+  const gate = element("gate");
+  const workspace = element("workspace");
+  const query = element("search");
+  const list = element("items");
+  const password = local ? doc.createElement("input") : null;
+  if (password) {
+    doc.title = "DeepHatch · Local Vaultwarden";
+    doc.querySelector(".workspace-name").textContent = "Local Vaultwarden · Read only";
+    element("gate-guidance").textContent =
+      "Use only the generated sample password. This development vault locks when you leave the window or after " +
+      (idleSeconds === 4 ? "4 seconds" : "5 minutes") + " without a search, selection or reveal.";
+    const label = doc.createElement("label");
+    label.htmlFor = "password";
+    label.textContent = "Sample password";
+    const account = doc.createElement("p");
+    account.className = "local-account";
+    account.textContent = "roundtrip@deephatch.test · 127.0.0.1:18281";
+    password.id = "password";
+    password.type = "password";
+    password.autocomplete = "off";
+    password.spellcheck = false;
+    password.setAttribute("autocapitalize", "off");
+    password.setAttribute("aria-describedby", "gate-status gate-guidance");
+    element("unlock").before(account, label, password);
+    gate.classList.add("local-vault");
+  }
+  let quickButton;
+  if (shortcut) {
+    quickButton = doc.createElement("button");
+    quickButton.id = "quick-access";
+    quickButton.type = "button";
+    quickButton.className = "button button-quiet";
+    quickButton.textContent = "Quick Access · ⌘K";
+    quickButton.setAttribute("aria-keyshortcuts", "Meta+K");
+    const hint = doc.createElement("span");
+    hint.id = "quick-hint";
+    hint.textContent = shortcut;
+    quickButton.setAttribute("aria-describedby", hint.id);
+    element("lock").before(quickButton, hint);
+  }
+  let lastRows;
+
+  function drawRows(rows) {
+    if (rows === lastRows) return;
+    lastRows = rows;
+    const titleCounts = new Map();
+    for (const row of rows) titleCounts.set(row.title, (titleCounts.get(row.title) ?? 0) + 1);
+    list.replaceChildren(...rows.map((row, index) => {
+      const li = doc.createElement("li");
+      const button = doc.createElement("button");
+      const icon = doc.createElement("span");
+      const caption = doc.createElement("span");
+      const title = doc.createElement("span");
+      const meta = doc.createElement("span");
+      const duplicate = titleCounts.get(row.title) > 1;
+      button.type = "button";
+      button.className = "item";
+      button.dataset.item = row.id;
+      if (duplicate) button.setAttribute("aria-label", [row.title, kinds[row.kind], row.id].join(" "));
+      button.tabIndex = index === 0 ? 0 : -1;
+      button.setAttribute("aria-pressed", "false");
+      icon.className = "item-icon " + row.kind;
+      icon.setAttribute("aria-hidden", "true");
+      caption.className = "item-caption";
+      title.className = "item-title";
+      title.textContent = row.title;
+      meta.className = duplicate ? "item-meta identifier" : "item-meta";
+      meta.textContent = duplicate ? row.id : kinds[row.kind];
+      caption.append(title, meta);
+      button.append(icon, caption);
+      li.append(button);
+      return li;
+    }));
+  }
+
+  function focusItem(item) {
+    if (!item) return;
+    for (const row of list.querySelectorAll("button")) row.tabIndex = row === item ? 0 : -1;
+    item.focus();
+  }
+
+  return {
+    quickButton,
+    clearPassword() {
+      if (password) password.value = "";
+    },
+    takePassword: password && (() => {
+      const bytes = new TextEncoder().encode(password.value);
+      password.value = "";
+      return bytes;
+    }),
+    focus(id) {
+      if (doc.hidden || !doc.hasFocus()) return;
+      (id === "unlock" && password ? password : element(id)).focus();
+    },
+    focusItem,
+    render(state, { connected, connecting, locking }) {
+      const open = state.phase === "open";
+      const opening = state.phase === "opening";
+      if (quickButton) quickButton.disabled = !connected || opening || locking;
+      gate.hidden = open;
+      workspace.hidden = !open;
+      element("lock").hidden = !(open || opening);
+      if (opening) element("lock").setAttribute("aria-describedby", "gate-title");
+      else element("lock").removeAttribute("aria-describedby");
+      element("unlock").disabled = !connected || locking || opening;
+      if (password) password.disabled = !connected || locking || opening || open;
+      element("unlock").textContent = opening ? "Opening…" : local ? "Unlock vault" : "Unlock sample vault";
+      element("gate-title").textContent = local
+        ? opening ? "Syncing local vault…" : "Unlock local vault"
+        : opening ? "Opening the sample vault" : "Sample vault locked";
+      element("gate-status").textContent = state.notice ||
+        (connecting ? "Preparing native window…" : locking ? "Locking…" : "");
+
+      if (query.value !== state.query) query.value = state.query;
+      drawRows(state.rows);
+      for (const row of list.querySelectorAll("button")) {
+        row.setAttribute("aria-pressed", String(row.dataset.item === state.selected?.id));
+      }
+      const results = element("results-status");
+      const readyWithItems = state.search === "ready" && state.rows.length > 0;
+      element("item-count").textContent = state.search === "ready" ? String(state.rows.length) : "";
+      element("retry").hidden = state.search !== "error";
+      results.classList.toggle("sr-only", readyWithItems);
+      results.textContent = {
+        idle: "", loading: "Loading vault items…", error: "Couldn’t load vault items.",
+        "too-long": "Search is too long. Shorten the query.",
+        ready: readyWithItems ? state.rows.length + " results" :
+          state.query ? "No items match this search." : "The sample vault is empty.",
+      }[state.search];
+
+      const ready = state.detail === "ready";
+      const note = ready && state.selected.kind === "secure_note";
+      element("detail-ready").hidden = !ready;
+      element("detail-placeholder").hidden = ready;
+      element("detail").setAttribute("aria-labelledby", ready ? "detail-title" : "placeholder-title");
+      element("item-kind").textContent = ready ? kinds[state.selected.kind] : "";
+      element("detail-title").textContent = ready ? state.selected.title : "";
+      element("item-id").textContent = ready ? state.selected.id : "";
+      element("placeholder-title").textContent =
+        state.detail === "loading" ? "Selecting item…" : "Select an item";
+      element("placeholder-description").hidden = state.detail !== "idle" || !state.rows.length;
+      element("detail-status").textContent = state.detail === "error" ? "Couldn’t select that item. Try again." : "";
+
+      element("note-card").hidden = !note;
+      element("unsupported").hidden = !ready || note;
+      element("unsupported").textContent = ready && !note ?
+        kinds[state.selected.kind] + " details are unavailable in this sample vault." : "";
+      const revealed = note && state.reveal === "visible";
+      const button = element("reveal");
+      button.setAttribute("aria-expanded", String(revealed));
+      button.textContent = revealed ? "Hide note" : state.reveal === "loading" ? "Cancel reveal" : "Reveal note";
+      element("note-body").hidden = !revealed;
+      element("note-body").textContent = revealed ? state.note : "";
+      element("note-status").textContent = note ? {
+        hidden: "Note contents are hidden.", visible: "", loading: "Loading note…",
+        error: "Couldn’t reveal the note. Try again.",
+      }[state.reveal] : "";
+    },
+  };
+}
+
+function mount(win) {
+  const doc = win.document;
+  const ipc = win.__TAURI__;
+  const view = createView(doc, win.__DEEPHATCH_LOCAL__ === true, win.__DEEPHATCH_QUICK__, win.__DEEPHATCH_IDLE__);
+  const demo = createDemoSession({
+    invoke: (command, fields) => ipc.core.invoke(command, fields),
+    listen: (event, callback) => ipc.event.listen(event, callback),
+  }, view);
+  const items = doc.getElementById("items");
+  const search = doc.getElementById("search");
+  const workspace = doc.getElementById("workspace");
+  const button = id => doc.getElementById(id);
+
+  view.quickButton?.addEventListener("click", demo.quickAccess);
+  button("unlock").addEventListener("click", () => { void demo.unlock(); });
+  button("lock").addEventListener("click", () => { void demo.lock(); });
+  button("retry").addEventListener("click", () => { view.focus("search"); void demo.retrySearch(); });
+  button("reveal").addEventListener("click", () => { void demo.toggleReveal(); });
+  search.addEventListener("input", () => { void demo.search(search.value); });
+  items.addEventListener("click", event => {
+    const row = event.target.closest("button[data-item]");
+    if (row) {
+      view.focusItem(row);
+      void demo.select(row.dataset.item);
+    }
+  });
+
+  win.addEventListener("keydown", event => {
+    if (!demo.pulse()) { event.preventDefault(); return; }
+    if (!event.isComposing && event.target === button("password") && event.key === "Enter") {
+      event.preventDefault();
+      if (!event.repeat) void demo.unlock();
+      return;
+    }
+    if (event.key === "Escape" && (!button("lock").hidden || button("password"))) {
+      event.preventDefault();
+      void demo.lock();
+      return;
+    }
+    if (view.quickButton && !event.isComposing && event.metaKey && !event.shiftKey &&
+        !event.altKey && !event.ctrlKey && event.key.toLowerCase() === "k") {
+      event.preventDefault();
+      if (!event.repeat) demo.quickAccess();
+      return;
+    }
+    if (workspace.hidden || event.isComposing) return;
+    if (event.key.toLowerCase() === "f" && (event.metaKey || event.ctrlKey)) {
+      event.preventDefault();
+      view.focus("search");
+      return;
+    }
+    const rows = [...items.querySelectorAll("button")];
+    if (event.target === search && event.key === "ArrowDown" && rows.length) {
+      event.preventDefault();
+      view.focusItem(rows[0]);
+      return;
+    }
+    const position = rows.indexOf(event.target);
+    if (position === -1) return;
+    const next = {
+      ArrowDown: Math.min(position + 1, rows.length - 1),
+      ArrowUp: position - 1, Home: 0, End: rows.length - 1,
+    }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    if (next < 0) view.focus("search");
+    else view.focusItem(rows[next]);
+  }, { capture: true });
+  win.addEventListener("blur", () => { void demo.lock(); });
+  win.addEventListener("focus", () => { demo.windowFocused(); });
+  win.addEventListener("pagehide", () => { void demo.lock(); });
+  doc.addEventListener("visibilitychange", () => {
+    if (doc.hidden) void demo.lock();
+    else demo.windowFocused();
+  });
+  win.setInterval(() => { demo.pulse(); }, 500);
+  void demo.start();
+}
+
+if (typeof window !== "undefined") mount(window);

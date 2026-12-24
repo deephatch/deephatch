@@ -1,0 +1,10 @@
+{
+  "name": "deephatch-preview-ui",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc --project tsconfig.json && node --eval \"const f = require('node:fs'); for (const entry of ['index.html', 'shell.css']) f.copyFileSync('ui/' + entry, 'dist/' + entry);\""
+  },
+  "devDependencies": {"typescript": "6.0.3"}
+}

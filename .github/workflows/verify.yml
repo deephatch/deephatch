@@ -1,0 +1,94 @@
+name: Verify
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+jobs:
+  foundation:
+    name: Foundation (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-26, windows-2025]
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
+        with:
+          python-version: '3.13.9'
+      - name: Check checkout did not persist Git HTTP authentication
+        run: >-
+          python -c "import subprocess;
+          code = subprocess.run(['git', 'config', '--local', '--name-only', '--get-regexp', r'^http\..*\.extraheader$'], stdout=subprocess.DEVNULL).returncode;
+          raise SystemExit(0 if code == 1 else 'Unexpected Git checkout authentication configuration')"
+      - name: Verify architecture and README links
+        run: python -B -m unittest discover -s tests -p 'test_*.py' -v
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install 1.89.0 --profile minimal --component rustfmt --component clippy
+      - name: Check formatting
+        run: cargo +1.89.0 fmt --all -- --check
+      - name: Lint
+        run: cargo +1.89.0 clippy --locked --offline --all-targets -- -D warnings
+      - name: Test
+        run: cargo +1.89.0 test --locked --offline
+      - name: Fetch locked prelogin decoder dependencies
+        run: cargo +1.89.0 fetch --manifest-path crates/prelogin/Cargo.toml --locked
+      - name: Check prelogin decoder formatting
+        run: cargo +1.89.0 fmt --manifest-path crates/prelogin/Cargo.toml -- --check
+      - name: Lint prelogin decoder
+        run: cargo +1.89.0 clippy --manifest-path crates/prelogin/Cargo.toml --locked --offline --all-targets --all-features -- -D warnings
+      - name: Test prelogin decoder (strict default)
+        run: cargo +1.89.0 test --manifest-path crates/prelogin/Cargo.toml --locked --offline
+      - name: Test opt-in local fixture policy
+        run: cargo +1.89.0 test --manifest-path crates/prelogin/Cargo.toml --locked --offline --features vaultwarden-loopback-fixture
+      - name: Test offline synthetic password login fixtures and result contract
+        run: cargo +1.89.0 test --manifest-path crates/prelogin/Cargo.toml --locked --offline --features vaultwarden-loopback-login-fixture
+      - name: Test multi-item prelogin and origin isolation
+        run: cargo +1.89.0 test --manifest-path crates/prelogin/Cargo.toml --locked --offline --all-features
+      - name: Fetch locked fixture transport dependencies
+        run: cargo +1.89.0 fetch --manifest-path crates/fixture-prelogin/Cargo.toml --locked
+      - name: Check fixture transport formatting
+        run: cargo +1.89.0 fmt --manifest-path crates/fixture-prelogin/Cargo.toml -- --check
+      - name: Lint fixture transport
+        run: cargo +1.89.0 clippy --manifest-path crates/fixture-prelogin/Cargo.toml --locked --offline --all-targets -- -D warnings
+      - name: Test fixture transport against disposable loopback TLS
+        env:
+          HTTPS_PROXY: http://127.0.0.1:1
+          ALL_PROXY: http://127.0.0.1:1
+          NO_PROXY: ''
+        run: cargo +1.89.0 test --manifest-path crates/fixture-prelogin/Cargo.toml --locked --offline
+      - name: Test synthetic token transport against disposable loopback TLS
+        env:
+          HTTPS_PROXY: http://127.0.0.1:1
+          ALL_PROXY: http://127.0.0.1:1
+          NO_PROXY: ''
+        run: cargo +1.89.0 test --manifest-path crates/fixture-prelogin/Cargo.toml --locked --offline --features vaultwarden-loopback-token-fixture
+      - name: Test synthetic read-only sync transport against disposable loopback TLS
+        env:
+          HTTPS_PROXY: http://127.0.0.1:1
+          ALL_PROXY: http://127.0.0.1:1
+          NO_PROXY: ''
+        run: cargo +1.89.0 test --manifest-path crates/fixture-prelogin/Cargo.toml --locked --offline --features vaultwarden-loopback-sync-fixture
+      - name: Test multi-item projection against disposable loopback TLS
+        env:
+          HTTPS_PROXY: http://127.0.0.1:1
+          ALL_PROXY: http://127.0.0.1:1
+          NO_PROXY: ''
+        run: cargo +1.89.0 test --manifest-path crates/fixture-prelogin/Cargo.toml --locked --offline --all-features
+      - name: Fetch locked 1PUX inventory dependencies
+        run: cargo +1.89.0 fetch --manifest-path crates/import-preview/Cargo.toml --locked
+      - name: Check 1PUX inventory formatting
+        run: cargo +1.89.0 fmt --manifest-path crates/import-preview/Cargo.toml -- --check
+      - name: Lint 1PUX inventory
+        run: cargo +1.89.0 clippy --manifest-path crates/import-preview/Cargo.toml --locked --offline --all-targets -- -D warnings
+      - name: Test offline synthetic 1PUX inventory
+        run: cargo +1.89.0 test --manifest-path crates/import-preview/Cargo.toml --locked --offline

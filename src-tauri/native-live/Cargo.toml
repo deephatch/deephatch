@@ -1,0 +1,45 @@
+[package]
+name = "deephatch-native-live"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.94.0"
+license = "GPL-3.0-only"
+publish = false
+
+[[bin]]
+name = "deephatch-native-live"
+path = "main.rs"
+required-features = ["native-live"]
+
+[features]
+native-live = [
+    "dep:deephatch-core",
+    "dep:deephatch-desktop",
+    "dep:deephatch-synthetic-client",
+]
+mac-quick-access = ["native-live", "deephatch-desktop/mac-quick-access"]
+native-live-smoke = ["native-live", "deephatch-desktop/native-demo-smoke", "dep:zeroize"]
+
+[dependencies]
+deephatch-core = { path = "../..", optional = true }
+deephatch-desktop = { path = "..", features = ["native-local-host"], optional = true }
+deephatch-synthetic-client = { path = "../../crates/synthetic-client", features = ["live-synthetic-collection"], optional = true }
+zeroize = { version = "=1.9.2", default-features = false, features = ["alloc"], optional = true }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+# Keep application debug assertions and the full server-specified KDF cost.
+# Compile the SDK's password derivation dependencies with normal optimizations
+# so the private desktop build does not spend seconds in debug loops.
+[profile.dev.package.bitwarden-crypto-primitives]
+opt-level = 2
+
+[profile.dev.package.sha2]
+opt-level = 2
+
+[profile.dev.package.hmac]
+opt-level = 2
+
+[profile.dev.package.pbkdf2]
+opt-level = 2

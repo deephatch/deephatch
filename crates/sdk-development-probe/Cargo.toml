@@ -1,0 +1,32 @@
+[package]
+name = "deephatch-sdk-development-probe"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.94.0"
+license = "GPL-3.0-only"
+publish = false
+
+# Test-only development probe under the #4 SDK exception (KNOWN_ISSUES.md).
+# The ordinary build graph has no dependencies: the pinned Bitwarden SDK and
+# the decoder fixture are dev-dependencies compiled only behind the explicit
+# opt-in feature on the single test target below.
+[dev-dependencies]
+bitwarden-auth = { git = "https://github.com/bitwarden/sdk-internal", rev = "3523f624a9a24591748b4affb28a9c77963ce9b1", default-features = false }
+bitwarden-core = { git = "https://github.com/bitwarden/sdk-internal", rev = "3523f624a9a24591748b4affb28a9c77963ce9b1", default-features = false }
+bitwarden-crypto = { git = "https://github.com/bitwarden/sdk-internal", rev = "3523f624a9a24591748b4affb28a9c77963ce9b1", default-features = false }
+bitwarden-vault = { git = "https://github.com/bitwarden/sdk-internal", rev = "3523f624a9a24591748b4affb28a9c77963ce9b1", default-features = false }
+serde_json = "=1.0.157"
+url = "=2.5.9"
+deephatch-core = { path = "../.." }
+deephatch-prelogin = { path = "../prelogin", features = ["vaultwarden-loopback-login-fixture"] }
+
+[features]
+sdk-development-probe = []
+
+[[test]]
+name = "offline_sdk_probe"
+path = "probe.rs"
+required-features = ["sdk-development-probe"]
+
+[lints.rust]
+unsafe_code = "forbid"

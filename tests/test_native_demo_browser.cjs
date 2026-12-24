@@ -1,0 +1,336 @@
+const assert = require("node:assert/strict");
+const { readFileSync } = require("node:fs");
+const path = require("node:path");
+const { test } = require("node:test");
+
+const playwright = process.env.PLAYWRIGHT_MODULE;
+const assets = path.join(__dirname, "../dev/native-demo");
+const files = {
+  "/": ["index.html", "text/html"],
+  "/app.js": ["app.js", "text/javascript"],
+  "/style.css": ["style.css", "text/css"],
+};
+
+test("packaged renderer supports keyboard selection and clears the DOM on lock", { skip: !playwright }, async () => {
+  const { chromium } = require(playwright);
+  const browser = await chromium.launch();
+  try {
+    const context = await browser.newContext({ offline: true, viewport: { width: 860, height: 580 } });
+    const page = await context.newPage();
+    const unexpectedRequests = [];
+    const errors = [];
+    page.on("pageerror", error => errors.push(error.message));
+    await page.route("**/*", route => {
+      const url = new URL(route.request().url());
+      const asset = files[url.pathname];
+      if (url.origin !== "https://native-demo.test" || !asset) {
+        unexpectedRequests.push(url.pathname);
+        return route.abort();
+      }
+      return route.fulfill({ contentType: asset[1], body: readFileSync(path.join(assets, asset[0])) });
+    });
+    await page.addInitScript(() => {
+      const rows = [
+        { id: "synthetic-note-north", title: "Shared title", kind: "secure_note" },
+        { id: "synthetic-note-south", title: "Shared title", kind: "secure_note" },
+        { id: "synthetic-card", title: "Sample card", kind: "card" },
+        { id: "synthetic-note-unicode", title: "Café 東京 🐣", kind: "secure_note" },
+        { id: "synthetic-identity", title: "Sample identity", kind: "identity" },
+      ];
+      let selected;
+      let resolveReveal;
+      const ipc = window.fixture = { holdReveal: false, release: () => resolveReveal?.() };
+      window.__TAURI__ = {
+        event: { listen: async () => {} },
+        core: { async invoke(command, fields) {
+          if (command === "demo_unlock") return { session: "synthetic-session" };
+          if (command === "demo_search") {
+            return rows.filter(row => row.title.toLowerCase().includes(fields.query.toLowerCase()));
+          }
+          if (command === "demo_select") selected = rows.find(row => row.id === fields.id);
+          if (command === "demo_reveal") {
+            const detail = { ...selected, note: "Synthetic detail for " + selected.id, fields: [] };
+            if (ipc.holdReveal) await new Promise(resolve => { resolveReveal = resolve; });
+            return detail;
+          }
+          if (command === "demo_lock") selected = null;
+        } },
+      };
+    });
+
+    await page.goto("https://native-demo.test/");
+    const query = page.getByRole("searchbox", { name: "Search item titles" });
+    const open = page.getByRole("button", { name: "Unlock sample vault" });
+    const focused = page.locator(":focus");
+    const reveal = page.getByRole("button", { name: "Reveal note" });
+    const list = page.getByRole("list", { name: "Vault items" });
+    await open.waitFor();
+    await page.waitForFunction(() => document.activeElement?.id === "unlock");
+    await page.keyboard.press("Enter");
+    await query.waitFor();
+    await page.waitForFunction(() => document.activeElement?.id === "search");
+    await page.keyboard.insertText("shared");
+    await list.getByText("synthetic-note-south").waitFor();
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowDown");
+    assert.match(await focused.innerText(), /synthetic-note-south/);
+    await page.keyboard.press("Enter");
+    await reveal.waitFor();
+    assert.doesNotMatch(await page.locator("body").textContent(), /Synthetic detail/);
+    await page.keyboard.press("Tab");
+    assert.equal(await focused.innerText(), "Reveal note");
+    await page.keyboard.press("Enter");
+    await page.getByText("Synthetic detail for synthetic-note-south", { exact: true }).waitFor();
+    await page.keyboard.press("Enter");
+    assert.doesNotMatch(await page.locator("body").textContent(), /Synthetic detail/);
+
+    await page.evaluate(() => { window.fixture.holdReveal = true; });
+    await page.keyboard.press("Enter");
+    await page.getByRole("button", { name: "Cancel reveal" }).waitFor();
+    await page.keyboard.press("Escape");
+    await open.waitFor();
+    await page.evaluate(() => window.fixture.release());
+    await page.waitForFunction(() => document.activeElement?.id === "unlock");
+    assert.doesNotMatch(await page.locator("body").textContent(), /Shared title|Synthetic detail/);
+    assert.equal(await page.locator("#search").inputValue(), "");
+
+    await open.click();
+    await query.fill("card");
+    await list.getByText("Sample card").click();
+    await page.getByText("Card details are unavailable in this sample vault.").waitFor();
+    assert.equal(await reveal.count(), 0);
+    await query.fill("absent");
+    await page.getByText("No items match this search.").waitFor();
+    await page.setViewportSize({ width: 450, height: 650 });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 450);
+    await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+    await open.waitFor();
+    assert.doesNotMatch(await page.locator("body").textContent(), /Sample card|Shared title/);
+    assert.deepEqual(unexpectedRequests, []);
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+});
+
+test("local login clears input on blur, failure, pending lock and successful unlock", { skip: !playwright }, async () => {
+  const { chromium } = require(playwright);
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ offline: true, viewport: { width: 450, height: 540 } });
+    page.setDefaultTimeout(4000);
+    const errors = [];
+    page.on("pageerror", () => errors.push("page error"));
+    page.on("console", event => { if (event.text().includes("fake-test")) errors.push("log"); });
+    await page.route("**/*", route => {
+      const url = new URL(route.request().url());
+      const asset = files[url.pathname];
+      if (url.origin !== "https://native-demo.test" || !asset) return route.abort();
+      return route.fulfill({ contentType: asset[1], body: readFileSync(path.join(assets, asset[0])) });
+    });
+    await page.addInitScript(() => {
+      window.__DEEPHATCH_LOCAL__ = true;
+      window.__DEEPHATCH_QUICK__ = "Shortcut unavailable";
+      window.attempts = 0;
+      window.__TAURI__ = {
+        event: { listen: async (name, callback) => {
+          if (name === "demo-locked") window.revoke = callback;
+          if (name === "quick-access") window.quick = callback;
+        } },
+        core: { async invoke(command, fields) {
+          if (command === "demo_unlock") {
+            window.attempts++;
+            window.bytes = fields;
+            if (!(fields instanceof Uint8Array) || new TextDecoder().decode(fields) !== "fake-test") {
+              throw new Error("fake-test internal error");
+            }
+            if (window.attempts === 2) {
+              await new Promise(resolve => { window.resume = resolve; });
+            }
+            return { session: "synthetic" };
+          }
+          if (command === "demo_search") return [];
+        } },
+      };
+    });
+    await page.goto("https://native-demo.test/");
+    const password = page.getByLabel("Sample password", { exact: true });
+    const status = page.locator("#gate-status");
+    await page.waitForFunction(() => document.activeElement?.id === "password");
+    assert.equal(await page.locator("#quick-hint").textContent(), "Shortcut unavailable");
+    await page.evaluate(() => window.quick());
+    assert.equal(await page.evaluate(() => window.attempts), 0);
+    assert.equal(await password.getAttribute("type"), "password");
+    assert.equal(await password.getAttribute("autocomplete"), "off");
+    await password.fill("old");
+    await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+    assert.equal(await password.inputValue(), "");
+    await password.fill("old");
+    await page.evaluate(() => window.revoke());
+    assert.equal(await password.inputValue(), "");
+    await password.press("Enter");
+    assert.equal(await page.evaluate(() => window.attempts), 0);
+    await password.fill("incorrect");
+    await password.press("Enter");
+    await page.waitForFunction(() => document.querySelector("#gate-status").textContent.includes("Couldn’t unlock"));
+    assert.doesNotMatch(await status.textContent(), /fake-test|internal/);
+    assert.equal(await password.inputValue(), "");
+    assert.equal(await page.evaluate(() => window.bytes.every(byte => byte === 0)), true);
+    await password.fill("fake-test");
+    await password.press("Enter");
+    await page.waitForFunction(() => typeof window.resume === "function");
+    assert.equal(await password.inputValue(), "");
+    await page.keyboard.press("Escape");
+    assert.equal(await page.evaluate(() => window.bytes.every(byte => byte === 0)), true);
+    await page.evaluate(() => window.resume());
+    await password.waitFor();
+    assert.equal(await page.locator("#workspace").isHidden(), true);
+    await password.fill("fake-test");
+    await page.locator("#unlock").click();
+    await page.locator("#search").waitFor();
+    await page.locator("#search").fill("previous");
+    await page.keyboard.press("Meta+k");
+    assert.equal(await page.locator("#search").inputValue(), "");
+    await page.locator("#search").fill("old");
+    await page.evaluate(() => window.quick());
+    assert.equal(await page.locator("#search").inputValue(), "");
+    assert.equal(await page.evaluate(() => document.activeElement?.id), "search");
+    assert.equal(await password.inputValue(), "");
+    await page.keyboard.press("Escape");
+    await password.waitFor();
+    assert.equal(await password.inputValue(), "");
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 450);
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+});
+
+test("local renderer exposes keyboard focus and revocation in Chromium's accessibility tree",
+  { skip: !playwright }, async () => {
+    const browser = await require(playwright).chromium.launch();
+    try {
+      const context = await browser.newContext({ offline: true });
+      const page = await context.newPage();
+      page.setDefaultTimeout(4000);
+      const unexpected = [];
+      page.on("pageerror", error => unexpected.push(error.message));
+      await page.route("**/*", route => {
+        const url = new URL(route.request().url());
+        const asset = files[url.pathname];
+        if (url.origin !== "https://native-demo.test" || !asset) {
+          unexpected.push(url.pathname);
+          return route.abort();
+        }
+        return route.fulfill({ contentType: asset[1], body: readFileSync(path.join(assets, asset[0])) });
+      });
+      await page.addInitScript(() => {
+        window.__DEEPHATCH_LOCAL__ = true;
+        window.__DEEPHATCH_QUICK__ = "Shortcut unavailable";
+        let failed = false;
+        window.__TAURI__ = {
+          event: { listen: async (name, callback) => {
+            if (name === "demo-locked") window.revoke = callback;
+          } },
+          core: { async invoke(command, fields) {
+            if (command === "demo_unlock") {
+              await new Promise(resolve => { window.resume = resolve; });
+              return { session: "synthetic-session" };
+            }
+            if (command === "demo_search") {
+              if (!failed) {
+                failed = true;
+                throw new Error("private IPC failure");
+              }
+              if (fields.query) return [];
+              return ["north", "south"].map(id => ({ id, title: "Twin", kind: "secure_note" }));
+            }
+            if (command === "demo_reveal") {
+              return { id: fields.id, title: "Twin", kind: "secure_note", fields: [], note: "Synthetic contents" };
+            }
+          } },
+        };
+      });
+      const session = await context.newCDPSession(page);
+      await session.send("Accessibility.enable");
+      const property = (node, name) => node.properties?.find(p => p.name === name)?.value.value;
+      async function tree() {
+        const { nodes } = await session.send("Accessibility.getFullAXTree");
+        const exposed = nodes.filter(node => !node.ignored);
+        assert.doesNotMatch(JSON.stringify(exposed), /private IPC failure|synthetic-session|fixture-password/);
+        return exposed;
+      }
+      async function focused(role, name) {
+        const active = (await tree()).filter(node => property(node, "focused") && node.role.value !== "RootWebArea");
+        assert.deepEqual(active.map(node => [node.role.value, node.name.value]), [[role, name]]);
+        return active[0];
+      }
+      const press = key => page.keyboard.press(key);
+      await page.goto("https://native-demo.test/");
+      await page.waitForFunction(() => document.activeElement.id === "password");
+      const password = await focused("textbox", "Sample password");
+      assert.match(password.description.value, /generated sample password/);
+      await page.keyboard.insertText("fixture-password");
+      await focused("textbox", "Sample password");
+      await press("Enter");
+      await page.waitForFunction(() => typeof window.resume === "function");
+      const lock = await focused("button", "Lock");
+      assert.match(lock.description.value, /Syncing local vault/);
+      assert.equal(property(lock, "keyshortcuts"), "Escape");
+      await page.evaluate(() => window.resume());
+      await page.getByRole("button", { name: "Retry search" }).waitFor();
+      const search = await focused("searchbox", "Search item titles");
+      assert.match(search.description.value, /Down Arrow.*Enter/);
+      const failedSearch = await tree();
+      const error = failedSearch.find(node => node.name.value === "Couldn’t load vault items.");
+      const status = failedSearch.find(node => node.nodeId === error.parentId);
+      assert.equal(status.role.value, "status");
+      assert.equal(property(status, "live"), "polite");
+      await press("Tab");
+      await focused("button", "Retry search");
+      await press("Enter");
+      await page.getByText("2 results").waitFor();
+      await focused("searchbox", "Search item titles");
+      await page.keyboard.insertText("absent");
+      await page.getByText("No items match this search.").waitFor();
+      assert.doesNotMatch(JSON.stringify(await tree()), /Twin/);
+      await press("Home");
+      await press("Shift+End");
+      await press("Backspace");
+      await page.getByText("2 results").waitFor();
+      await press("ArrowDown");
+      await focused("button", "Twin Secure note north");
+      await press("End");
+      const south = await focused("button", "Twin Secure note south");
+      assert.equal(property(south, "pressed"), "false");
+      await press("Enter");
+      await page.getByRole("button", { name: "Reveal note" }).waitFor();
+      assert.equal(property(await focused("button", "Twin Secure note south"), "pressed"), "true");
+      await press("Tab");
+      assert.equal(property(await focused("button", "Reveal note"), "expanded"), false);
+      assert.doesNotMatch(JSON.stringify(await tree()), /Synthetic contents/);
+      await press("Space");
+      await page.getByText("Synthetic contents").waitFor();
+      assert.equal(property(await focused("button", "Hide note"), "expanded"), true);
+      const revealed = await tree();
+      const detail = revealed.find(node => node.name.value === "Synthetic contents");
+      assert.equal(detail.role.value, "StaticText");
+      for (let node = detail; node; node = revealed.find(parent => parent.nodeId === node.parentId)) {
+        assert.equal(property(node, "live"), undefined);
+      }
+      await press("Space");
+      assert.doesNotMatch(JSON.stringify(await tree()), /Synthetic contents/);
+      await press("Shift+Tab");
+      await focused("button", "Twin Secure note south");
+      await press("Tab");
+      await press("Enter");
+      await page.getByText("Synthetic contents").waitFor();
+      await page.evaluate(() => window.revoke({ payload: "timeout" }));
+      const locked = await focused("textbox", "Sample password");
+      assert.match(locked.description.value, /locked after inactivity/);
+      assert.doesNotMatch(JSON.stringify(await tree()), /Twin|Synthetic contents|Search item titles|Hide note/);
+      assert.deepEqual(unexpected, []);
+    } finally {
+      await browser.close();
+    }
+  });

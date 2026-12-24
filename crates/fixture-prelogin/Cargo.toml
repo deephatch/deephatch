@@ -1,0 +1,40 @@
+[package]
+name = "deephatch-fixture-prelogin"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.89.0"
+license = "GPL-3.0-only"
+publish = false
+
+[dependencies]
+deephatch-prelogin = { path = "../prelogin", features = ["vaultwarden-loopback-fixture"] }
+ureq = { version = "=3.6.0", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "=0.23.48", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+base64 = { version = "=0.23.1", optional = true, default-features = false, features = ["std"] }
+zeroize = { version = "=1.9.2", optional = true, default-features = false, features = ["alloc"] }
+serde = { version = "=1.0.230", optional = true, features = ["derive"] }
+serde_json = { version = "=1.0.157", optional = true }
+
+[dev-dependencies]
+rcgen = { version = "=0.14.12", default-features = false, features = ["aws_lc_rs", "pem"] }
+
+[features]
+vaultwarden-live-multi-sync-fixture = ["vaultwarden-offline-multi-sync-fixture", "deephatch-prelogin/vaultwarden-live-multi-login-fixture"]
+# Opt-in synthetic password-token exchange for the designated loopback
+# fixture only. Adds no SDK and stays out of the default graph.
+vaultwarden-loopback-token-fixture = [
+    "dep:base64",
+    "dep:zeroize",
+    "dep:serde",
+    "dep:serde_json",
+    "deephatch-prelogin/vaultwarden-loopback-login-fixture",
+]
+# Opt-in one-shot read-only sync probe for the designated loopback fixture
+# only. Builds on the token feature, adds no SDK, and stays out of the
+# default graph.
+vaultwarden-loopback-sync-fixture = ["vaultwarden-loopback-token-fixture"]
+# Offline fixture projection only. It adds no network operation or SDK.
+vaultwarden-offline-multi-sync-fixture = ["vaultwarden-loopback-sync-fixture"]
+
+[lints.rust]
+unsafe_code = "forbid"

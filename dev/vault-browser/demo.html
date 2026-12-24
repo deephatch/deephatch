@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>Synthetic vault browser · DeepHatch</title>
+  <style>@@STYLE@@</style>
+</head>
+<body>
+  <main>
+    <header class="masthead">
+      <div class="brand"><span aria-hidden="true" class="mark">DH</span> DeepHatch</div>
+      <span class="edition">Offline developer demo</span>
+    </header>
+    <div class="intro">
+      <h1>Synthetic vault browser</h1>
+      <p>Browse the bundled synthetic dataset.</p>
+    </div>
+    <section id="entry" class="entry panel" aria-labelledby="entry-heading">
+      <h2 id="entry-heading">Demo vault locked</h2>
+      <div id="load-error" role="alert"></div>
+      <div class="opening">
+        <div class="field">
+          <label for="scenario">Fixture scenario</label>
+          <select id="scenario">
+            <option value="sample">Sample items</option>
+            <option value="empty">Empty vault</option>
+            <option value="error">Load failure</option>
+          </select>
+        </div>
+        <button type="button" class="primary" id="open">Open demo vault</button>
+      </div>
+    </section>
+    <section id="loading" class="entry panel" aria-labelledby="loading-heading" hidden>
+      <h2 id="loading-heading" tabindex="-1">Loading synthetic items…</h2>
+    </section>
+    <section id="workspace" class="workspace panel" aria-label="Vault workspace" hidden>
+      <section class="catalogue" aria-labelledby="list-heading">
+        <h2 id="list-heading">Vault items</h2>
+        <div class="field" id="search-field">
+          <label for="search">Search items</label>
+          <input id="search" type="search" autocomplete="off" spellcheck="false" placeholder="Title or item type">
+        </div>
+        <p id="list-status" class="caption" role="status"></p>
+        <ul id="items" role="list" aria-labelledby="list-heading"></ul>
+      </section>
+      <section class="detail" id="detail" aria-labelledby="detail-heading">
+        <p id="item-type" class="caption"></p>
+        <h2 id="detail-heading" tabindex="-1" aria-describedby="item-type">Item details</h2>
+        <p id="item-context">Select an item to see its details.</p>
+        <div class="note" id="note" hidden>
+          <button type="button" id="toggle" aria-controls="note-body" aria-expanded="false">Show note contents</button>
+          <p id="note-body" aria-live="polite"></p>
+        </div>
+        <button type="button" id="back" hidden>Back to selected item</button>
+      </section>
+    </section>
+    <footer class="actions" id="actions" hidden>
+      <button type="button" class="primary" id="lock">Lock demo</button>
+    </footer>
+    <noscript>This demo requires JavaScript to display the bundled dataset.</noscript>
+  </main>
+  <script id="fixture" type="application/json">@@DATA@@</script>
+  <script>@@SCRIPT@@</script>
+</body>
+</html>

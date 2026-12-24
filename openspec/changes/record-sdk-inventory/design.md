@@ -1,0 +1,47 @@
+# Desktop Cargo metadata inventory
+
+## Reproduce the evidence
+
+The [inventory](../../../docs/sdk-inventory.json) uses the manifests and locked dependencies in this checkout including the [Mac power observer](../observe-local-mac-power/design.md), Cargo 1.100.1 on Apple Silicon and [Bitwarden SDK 3523f624](https://github.com/bitwarden/sdk-internal/commit/3523f624a9a24591748b4affb28a9c77963ce9b1). Run from the repository root with Python 3.9 or newer and a populated Cargo cache. Use the same Cargo version when comparing snapshots.
+
+```sh
+python3 -B dev/sdk_inventory.py
+python3 -B -m unittest discover -s tests -p test_sdk_inventory.py -v
+```
+
+The first command compares a freshly generated report with the checked-in file. Exit 1 indicates drift. Exit 2 indicates incomplete evidence. Inspect the changes before regenerating with `python3 -B dev/sdk_inventory.py --write`. The second command tests the stored report and generator with synthetic metadata, without invoking Cargo. Avoid publishing raw metadata, which can include local paths.
+
+The generator invokes `cargo metadata --locked --offline --format-version 1 --filter-platform TARGET` with the manifest and optional feature recorded for each profile. It does not build the application. The default profile uses the desktop manifest and its normal defaults. The live and quick profiles use the separate native-live manifest with `native-live` and `mac-quick-access`, respectively.
+
+| Metadata profile | aarch64-apple-darwin | x86_64-unknown-linux-gnu | x86_64-pc-windows-msvc | SDK packages per target |
+| --- | ---: | ---: | ---: | ---: |
+| default | 233 | 265 | 243 | 0 |
+| live | 453 | 466 | 445 | 23 |
+| quick | 454 | 466 | 445 | 23 |
+
+## Interpret the report
+
+Each package key combines name and version. Its source refers to the exact registry or SDK source, or a repository-relative entry in `local_manifests`. Groups in `selections` identify the graphs sharing one resolved feature list. The 557 distinct entries cover 528 registry packages, 23 SDK packages and six local packages. License strings retain the manifests' spelling. A null expression indicates missing metadata. The license-file flag records presence only.
+
+Lockfile hashes normalize CRLF to LF. The resolved SHA-256 covers the sorted projection of package names and versions, source labels, declared licenses, license-file flags, features and sorted dependency edges classified as normal or build. Compare the source table and lock hashes alongside this digest. The tool refuses unknown sources, package identity collisions, duplicate nodes, inaccessible roots and unexpected edge kinds. It never serializes Cargo IDs, raw manifest paths or license file paths.
+
+The shortest routes in `review_paths` include build and optional edges visible in metadata. They can overstate active dependencies. In particular, the default metadata includes a path through `tauri-utils` and `serde_with` 3.25.0 to `chrono` 0.4.45. This normal dependency is optional and renamed `chrono_0_4`. The selected `serde_with` features are alloc, default, macros and std. Their weak feature forwarding does not activate that dependency.
+
+For an independent check of active normal and build edges, run the following read-only commands in a POSIX shell.
+
+```sh
+for target in aarch64-apple-darwin x86_64-unknown-linux-gnu x86_64-pc-windows-msvc
+do
+  cargo tree --locked --offline --manifest-path src-tauri/Cargo.toml --target "$target" -e normal,build -i chrono
+  for feature in native-live mac-quick-access
+  do
+    cargo tree --locked --offline --manifest-path src-tauri/native-live/Cargo.toml --features "$feature" --target "$target" -e normal,build -i chrono
+  done
+done
+```
+
+All three default checks reported nothing to print. All six opt-in checks included chrono through bitwarden-core. Neither result establishes runtime behavior. Advisory checks require separate evidence.
+
+## Review still required
+
+The 23 SDK packages declare `GPL-3.0-only OR LicenseRef-Bitwarden-SDK`. Five registry packages declare MPL-2.0 across the nine projections. The Linux projections also include target-lexicon under `Apache-2.0 WITH LLVM-exception`. Both live-mac and quick-mac use nsworkspace. Only quick-mac adds global-hotkey. These statements describe manifest declarations. Review actual license texts, third-party notices, corresponding source materials, packaged resources, native libraries and the final artifact separately. The [open qualification gates](../../../KNOWN_ISSUES.md) remain in effect.
