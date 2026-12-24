@@ -96,4 +96,64 @@ class GnomeSmokeTests(unittest.TestCase):
             with patch.object(smoke, "verify") as verify:
                 smoke.main(["--clipboard"])
                 start.assert_called_once_with(["gnome-shell"])
-                verify.assert_called_once_with(start.return_value.__enter__.return_value, clipboard=True)
+                verify.assert_called_once_with(start.return_value.__enter__.return_value, clipboard=True, wayland=False)
+
+    @patch.object(smoke, "query")
+    def test_wayland_requires_same_socket_and_bus_owner(self, query):
+        query.side_effect = ["(uint32 11,)", "(uint32 10,)", "(uint32 10,)", "(<'46.0'>,)"]
+        with patch.object(smoke, "wayland_peer", side_effect=[11, 10]):
+            self.assertIsNone(smoke.shell_version(10, wayland=True))
+            self.assertIsNone(smoke.shell_version(10, wayland=True))
+            self.assertEqual(smoke.shell_version(10, wayland=True), "(<'46.0'>,)")
+        self.assertTrue(all(call.args[0] == "gdbus" for call in query.call_args_list))
+
+    @patch.object(smoke, "shell_version", side_effect=["46", "47"])
+    @patch.object(smoke.subprocess, "run")
+    @patch("builtins.print")
+    def test_wayland_fails_on_shell_change_after_probe(self, output, run, version):
+        shell = Mock(pid=10)
+        shell.poll.return_value = None
+        with self.assertRaisesRegex(SystemExit, "lost"):
+            smoke.verify(shell, clipboard=True, wayland=True)
+        self.assertEqual(run.call_args.kwargs["env"]["WAYLAND_DISPLAY"], "wayland-deephatch")
+        self.assertEqual(run.call_args.kwargs["env"]["DEEPHATCH_SHELL_PID"], "10")
+        self.assertTrue(run.call_args.kwargs["check"])
+        self.assertEqual(version.call_count, 2)
+
+    def test_wayland_rejects_inherited_displays_and_missing_isolation(self):
+        env = {
+            "GITHUB_ACTIONS": "true", "XDG_RUNTIME_DIR": "/tmp/test/runtime",
+            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/test/bus",
+            "GITHUB_REPOSITORY": "deephatch/deephatch", "DEEPHATCH_RUNNER_TYPE": "github-hosted",
+            "RUNNER_OS": "Linux", "DEEPHATCH_CLIPBOARD_PROOF": "hosted-synthetic",
+            "HOME": "/tmp/test", "GDK_BACKEND": "wayland", "XDG_SESSION_TYPE": "wayland",
+            "XDG_CURRENT_DESKTOP": "GNOME", "GSETTINGS_BACKEND": "memory",
+        }
+        with patch.dict(os.environ, env, clear=True), patch.object(smoke.subprocess, "Popen") as start:
+            for key in ("DISPLAY", "WAYLAND_SOCKET", "XAUTHORITY"):
+                with self.subTest(key=key), patch.dict(os.environ, {key: "inherited"}):
+                    with self.assertRaises(RuntimeError):
+                        smoke.main(["--clipboard-wayland"])
+            for key, value in env.items():
+                with self.subTest(key=key):
+                    del os.environ[key]
+                    with self.assertRaises(RuntimeError):
+                        smoke.main(["--clipboard-wayland"])
+                    os.environ[key] = value
+            start.assert_not_called()
+
+    def test_wayland_refuses_existing_socket_and_uses_no_x11(self):
+        path = Mock()
+        path.name = "wayland-deephatch"
+        path.exists.side_effect = [True, False]
+        path.is_symlink.return_value = False
+        guard = {"check_private_wayland": lambda: path}
+        with patch.dict(os.environ, {}, clear=True), patch.object(smoke.runpy, "run_path", return_value=guard), \
+                patch.object(smoke.subprocess, "Popen") as start, patch.object(smoke, "verify") as verify:
+            with self.assertRaisesRegex(SystemExit, "unused"):
+                smoke.main(["--clipboard-wayland"])
+            start.assert_not_called()
+            smoke.main(["--clipboard-wayland"])
+            start.assert_called_once_with(["gnome-shell", "--headless", "--wayland", "--no-x11",
+                                           "--virtual-monitor", "1280x800", "--wayland-display", path.name])
+            verify.assert_called_once_with(start.return_value.__enter__.return_value, clipboard=True, wayland=True)

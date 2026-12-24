@@ -29,3 +29,9 @@ No separate check and clear is safe on this evidence. Virtual X11 does not prove
 ## Risks / Trade-offs
 
 A pre-populated Windows runner, a missing GUI session or unexpected sequence transitions can fail the job. Preserve the failure for investigation and keep application copy disabled. A successful job is scoped to that runner and those eager formats. A production adapter still needs platform review, lifecycle integration and a safe token lifetime.
+
+## Headless GNOME Wayland
+
+The workflow starts a second GNOME Shell on a virtual monitor in a new private home, runtime directory and D-Bus session. Disable X11 and refuse inherited display connections. Before and after the GTK experiment, compare the Unix socket peer PID and D-Bus owner with the launched Shell process and check the Shell version. Both GTK processes also check the socket peer, actual GDK Wayland display type and expected display name before publishing.
+
+[Wayland selection notifications](https://wayland.freedesktop.org/docs/book/Protocol.html) depend on keyboard focus. The second window must observe both offered formats before replacing the fixture. It then hides while keeping the owner process alive. The first must regain activation and see remote ownership and both formats. A missing offer, denied focus, failed compositor startup or wrong backend fails the job. No clipboard bytes are retrieved. A successful run covers one headless compositor configuration only. Physical sessions, history retention and exclusive conditional clearing remain unproven.

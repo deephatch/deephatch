@@ -41,3 +41,44 @@ def check_virtual_x11():
     require(os.environ.get("GDK_BACKEND") == "x11")
     require(os.environ.get("DISPLAY", "").startswith(":"))
     require("/xvfb-run." in os.environ.get("XAUTHORITY", ""))
+
+
+WAYLAND_NAME = "wayland-deephatch"
+
+
+def check_private_wayland():
+    from pathlib import Path
+    import stat
+
+    check_runner("Linux")
+    for key, value in {
+        "GDK_BACKEND": "wayland", "XDG_SESSION_TYPE": "wayland",
+        "XDG_CURRENT_DESKTOP": "GNOME", "GSETTINGS_BACKEND": "memory",
+    }.items():
+        require(os.environ.get(key) == value)
+    require(not any(key in os.environ for key in ("DISPLAY", "XAUTHORITY", "WAYLAND_SOCKET")))
+    require(os.environ.get("DBUS_SESSION_BUS_ADDRESS", "").startswith("unix:"))
+    home = Path(os.environ.get("HOME", ""))
+    runtime = home / "runtime"
+    require(home.is_absolute() and os.environ.get("XDG_RUNTIME_DIR") == str(runtime))
+    for directory in (home, runtime):
+        info = directory.lstat()
+        require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid())
+        require(stat.S_IMODE(info.st_mode) == 0o700)
+    return runtime / WAYLAND_NAME
+
+
+def wayland_peer():
+    import socket
+    import struct
+
+    path = check_private_wayland()
+    if not path.is_socket():
+        return None
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+        connection.settimeout(3)
+        connection.connect(str(path))
+        creds = connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("iII"))
+        pid, uid, _ = struct.unpack("iII", creds)
+        require(uid == os.getuid())
+        return pid
