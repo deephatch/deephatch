@@ -1,7 +1,10 @@
-//! Offline inventory and selected manual-review reasons for synthetic 1PUX.
-//! Outputs contain only counts, ordinals and fixed flags. No item data is mapped or imported.
+//! Offline inventory and field-level loss preview for synthetic 1PUX.
+//! Outputs contain only counts, ordinals and fixed codes.
 
+mod loss;
 mod schema;
+
+pub use loss::{CandidateCounts, FieldCandidate, LossCode, LossCounts, LossItem, LossReport};
 
 use std::{
     collections::BTreeSet,
@@ -34,7 +37,7 @@ pub struct Preview {
     pub archived_items: usize,
     pub trashed_items: usize,
     pub items: Categories,
-    /// Direct `files/` entries only. Bodies are not inflated or correlated to items.
+    /// Count of direct `files/` entries, including unreferenced ones.
     pub archive_files: usize,
     pub warnings: Warnings,
 }
@@ -132,7 +135,49 @@ pub fn review_1pux(bytes: &[u8]) -> Result<ReviewReport, PreviewError> {
     inventory_1pux(bytes, true)
 }
 
+/// Report source field candidates and potential losses in a synthetic version 3
+/// archive supplied in memory. Check every attachment stream before returning
+/// a report. ZIP length and CRC checks do not establish provenance, matching
+/// contents at a destination, or safe transfer.
+pub fn plan_1pux(bytes: &[u8]) -> Result<LossReport, PreviewError> {
+    let mut source = read_1pux(bytes)?;
+    let preview = schema::inventory(&source.data, source.files, false)?.preview;
+    let mut names = Vec::with_capacity(source.files);
+    for index in 0..source.archive.len() {
+        let entry = source
+            .archive
+            .by_index(index)
+            .map_err(|_| PreviewError::InvalidEntryBody)?;
+        let name =
+            std::str::from_utf8(entry.name_raw()).map_err(|_| PreviewError::EntryNameInvalid)?;
+        if !name.starts_with("files/") || name == "files/" {
+            continue;
+        }
+        names.push(name.to_owned());
+        // Metadata bounds the sum of declared sizes. Read one extra byte
+        // to force the ZIP reader's EOF/CRC check or reject excess output.
+        let declared = entry.size();
+        let observed = std::io::copy(&mut entry.take(declared + 1), &mut std::io::sink())
+            .map_err(|_| PreviewError::InvalidEntryBody)?;
+        if observed != declared {
+            return Err(PreviewError::InvalidEntryBody);
+        }
+    }
+    loss::plan(&source.data, preview, names.iter().map(String::as_str))
+}
+
 fn inventory_1pux(bytes: &[u8], include_review: bool) -> Result<ReviewReport, PreviewError> {
+    let source = read_1pux(bytes)?;
+    schema::inventory(&source.data, source.files, include_review)
+}
+
+struct ArchiveData<'a> {
+    archive: ZipArchive<Cursor<&'a [u8]>>,
+    data: Vec<u8>,
+    files: usize,
+}
+
+fn read_1pux(bytes: &[u8]) -> Result<ArchiveData<'_>, PreviewError> {
     use PreviewError as E;
     if bytes.len() > MAX_ARCHIVE {
         return Err(E::InputTooLarge);
@@ -237,7 +282,11 @@ fn inventory_1pux(bytes: &[u8], include_review: bool) -> Result<ReviewReport, Pr
     let attributes = read_json(&mut archive, "export.attributes", MAX_ATTRIBUTES)?;
     schema::check_version(&attributes)?;
     let data = read_json(&mut archive, "export.data", MAX_DATA)?;
-    schema::inventory(&data, files, include_review)
+    Ok(ArchiveData {
+        archive,
+        data,
+        files,
+    })
 }
 
 fn validate_name(name: &str) -> Result<(), PreviewError> {

@@ -130,9 +130,13 @@ test("local login clears input on blur, failure, pending lock and successful unl
     });
     await page.addInitScript(() => {
       window.__DEEPHATCH_LOCAL__ = true;
+      window.__DEEPHATCH_QUICK__ = "Shortcut unavailable";
       window.attempts = 0;
       window.__TAURI__ = {
-        event: { listen: async (_, callback) => { window.revoke = callback; } },
+        event: { listen: async (name, callback) => {
+          if (name === "demo-locked") window.revoke = callback;
+          if (name === "quick-access") window.quick = callback;
+        } },
         core: { async invoke(command, fields) {
           if (command === "demo_unlock") {
             window.attempts++;
@@ -153,6 +157,9 @@ test("local login clears input on blur, failure, pending lock and successful unl
     const password = page.getByLabel("Sample password", { exact: true });
     const status = page.locator("#gate-status");
     await page.waitForFunction(() => document.activeElement?.id === "password");
+    assert.equal(await page.locator("#quick-hint").textContent(), "Shortcut unavailable");
+    await page.evaluate(() => window.quick());
+    assert.equal(await page.evaluate(() => window.attempts), 0);
     assert.equal(await password.getAttribute("type"), "password");
     assert.equal(await password.getAttribute("autocomplete"), "off");
     await password.fill("old");
@@ -181,6 +188,13 @@ test("local login clears input on blur, failure, pending lock and successful unl
     await password.fill("fake-test");
     await page.locator("#unlock").click();
     await page.locator("#search").waitFor();
+    await page.locator("#search").fill("previous");
+    await page.keyboard.press("Meta+k");
+    assert.equal(await page.locator("#search").inputValue(), "");
+    await page.locator("#search").fill("old");
+    await page.evaluate(() => window.quick());
+    assert.equal(await page.locator("#search").inputValue(), "");
+    assert.equal(await page.evaluate(() => document.activeElement?.id), "search");
     assert.equal(await password.inputValue(), "");
     await page.keyboard.press("Escape");
     await password.waitFor();

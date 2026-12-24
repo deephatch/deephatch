@@ -89,7 +89,7 @@ class SyntheticVaultDatasetTests(unittest.TestCase):
                         with self.assertRaises(synthetic_dataset.DatasetError) as caught:
                             synthetic_dataset.load_dataset()
                     error = caught.exception
-                    diagnostic = "".join(traceback.format_exception(error))
+                    diagnostic = "".join(traceback.format_exception(type(error), error, error.__traceback__))
                     self.assertTrue(str(error) == expected, "diagnostic category changed")
                     self.assertTrue(marker not in diagnostic, "exception disclosed input or path")
                     self.assertIsNone(error.__context__)

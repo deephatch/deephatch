@@ -24,18 +24,24 @@ jobs:
       - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0
         with:
           node-version: '22.22.2'
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
+        if: runner.os == 'Linux' || runner.os == 'Windows'
+        with:
+          python-version: '3.13.9'
       - name: Update Linux package lists
         if: runner.os == 'Linux'
         run: sudo apt-get update
       - name: Install Linux WebKit build prerequisites
         if: runner.os == 'Linux'
-        run: sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev
+        run: sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev xvfb xauth dbus-x11
       - name: Install locked frontend dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Compile packaged UI
         run: npm run build
       - name: Test the WebView smoke probe
         run: node --test tests/test_shell_smoke.cjs
+      - name: Test the opt-in sample renderer with synthetic IPC
+        run: node --test tests/test_native_demo.cjs
       - name: Install pinned Rust toolchain
         run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt
       - name: Check Rust formatting
@@ -44,3 +50,15 @@ jobs:
         run: cargo +1.100.1 test --manifest-path src-tauri/Cargo.toml --locked
       - name: Build and test desktop policy with shell smoke enabled
         run: cargo +1.100.1 test --manifest-path src-tauri/Cargo.toml --locked --features shell-smoke
+      - name: Run the locked WebKitGTK preview on a virtual X11 display
+        if: runner.os == 'Linux'
+        env:
+          RUSTUP_TOOLCHAIN: '1.100.1'
+          GDK_BACKEND: x11
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: xvfb-run -a dbus-run-session -- python -B tests/run_desktop_smoke.py --offline
+      - name: Run the locked WebView2 preview on Windows
+        if: runner.os == 'Windows'
+        env:
+          RUSTUP_TOOLCHAIN: '1.100.1'
+        run: python -B tests/run_desktop_smoke.py --offline

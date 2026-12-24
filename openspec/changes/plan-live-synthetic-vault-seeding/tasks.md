@@ -17,3 +17,9 @@
 
 - [ ] 3.1 Notify JT before starting the additional local service. Verify the context and disposable target, then run fresh provision, read-back, and a read-only repeat. Obtain explicit owner approval before destructive reset and fresh provision. Confirm digest, TLS, item counts, kind and content match, and ID-based duplicate-title selection. Compare logical fixture content across generations.
 - [ ] 3.2 Check that the existing one-note smoke proof and its origin, TLS configuration, and resource definitions remain intact. Use read-only verification for any already-running standing fixture. Record sanitized results, qualified tool versions and platform, and limitations under issue #22. Document the fixture handoff to issue #23 without publishing credentials or item contents.
+
+## 4. Repository tooling follow-up
+
+- [x] 4.1 Add the developer-only SDK helper, dedicated Compose definition, bounded opt-in registration and read-back, ownership guards and serialized teardown.
+- [x] 4.2 Exercise offline approval, configuration drift, restoration, read-only repetition, ID verification, consumer ownership, symlink and partial teardown tests in `tests/test_multi_provision.py`.
+- [ ] 4.3 Qualify the checked-in workflow and updated SDK on a fresh disposable project, compare two generations after an authorized guarded reset and recheck standing fixture isolation. The earlier pilot remains separate evidence.

@@ -107,6 +107,12 @@
     assert(firstNote !== secondNote && expected.includes(firstNote) && expected.includes(secondNote));
     if (!live) assert(firstNote === expected[0]);
 
+    if (window.__DEEPHATCH_QUICK__) {
+      byId("quick-access").click();
+      await waitFor(() => document.activeElement === search && rows().length === 5);
+      assert(!search.value && byId("note-body").hidden && !byId("note-body").textContent);
+    }
+
     stage = "lock";
     key(document.activeElement, "Escape");
     await waitFor(() => locked() && !byId("unlock").disabled);

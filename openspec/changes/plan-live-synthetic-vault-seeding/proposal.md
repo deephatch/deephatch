@@ -6,7 +6,7 @@ The offline dataset exercises duplicate-title selection, Unicode, and unsupporte
 
 ## What Changes
 
-- Propose an opt-in disposable Docker Compose project, HTTPS origin, CA, account, and data volume for the multi-item workflow.
+- Add an opt-in disposable Docker Compose project, HTTPS origin, CA, account, and data volume for the multi-item workflow.
 - Define provisioning, independent read-back, and reset criteria for the checked-in synthetic manifest.
 - Add an offline preflight that checks the manifest and records the pinned standing fixture as a compatibility and isolation baseline.
 
@@ -18,4 +18,4 @@ The offline dataset exercises duplicate-title selection, Unicode, and unsupporte
 
 ## Impact
 
-This change proposes fixture provisioning and its handoff to issue #23. Notify JT before starting the additional local service. Obtain explicit approval for any security relaxation, user-facing tradeoff, or destructive reset. The existing one-note Compose file, credentials, data, and probe keep their current behavior. Production and desktop dependency graphs gain no fixture dependencies.
+This change stages fixture provisioning and its handoff to issue #23. Notify JT before starting the additional local service. Obtain explicit approval for any security relaxation, user-facing tradeoff, or destructive reset. The existing one-note Compose file, credentials, data, and probe keep their current behavior. Production and desktop dependency graphs gain no fixture dependencies.

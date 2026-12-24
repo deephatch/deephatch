@@ -41,18 +41,27 @@ struct Attributes {
 }
 
 #[derive(Deserialize)]
-struct Data {
-    accounts: Vec<Object<Account>>,
+pub(super) struct Data<T> {
+    accounts: Vec<Object<Account<T>>>,
 }
 
 #[derive(Deserialize)]
-struct Account {
-    vaults: Vec<Object<Vault>>,
+struct Account<T> {
+    vaults: Vec<Object<Vault<T>>>,
 }
 
 #[derive(Deserialize)]
-struct Vault {
-    items: Vec<Object<Item>>,
+struct Vault<T> {
+    items: Vec<T>,
+}
+
+impl<T> Data<T> {
+    pub(super) fn into_items(self) -> impl Iterator<Item = T> {
+        self.accounts
+            .into_iter()
+            .flat_map(|Object(account)| account.vaults)
+            .flat_map(|Object(vault)| vault.items)
+    }
 }
 
 #[derive(Deserialize)]
@@ -160,8 +169,7 @@ pub(super) fn inventory(
 ) -> Result<ReviewReport, E> {
     std::str::from_utf8(bytes).map_err(|_| E::InvalidExportData)?;
     check_depth(bytes)?;
-    let Object(data): Object<Data> =
-        serde_json::from_slice(bytes).map_err(|_| E::InvalidExportData)?;
+    let data = parse_data::<Object<Item>>(bytes)?;
     let mut report = ReviewReport {
         preview: Preview {
             archive_files,
@@ -223,6 +231,11 @@ pub(super) fn inventory(
         }
     }
     Ok(report)
+}
+
+pub(super) fn parse_data<'a, T: Deserialize<'a>>(bytes: &'a [u8]) -> Result<Data<T>, E> {
+    let Object(data) = serde_json::from_slice(bytes).map_err(|_| E::InvalidExportData)?;
+    Ok(data)
 }
 
 fn has_entries<T>(values: Option<Vec<T>>) -> bool {

@@ -8,7 +8,9 @@ DeepHatch is a planned keyboard-first desktop password manager for Windows, macO
 
 The [opt-in developer probe](#run-the-live-synthetic-sdk-proof-on-macos) demonstrated sign-in, read-only sync and decryption of one Secure Note, and local access revocation against the dedicated synthetic Vaultwarden fixture on macOS ARM64. That evidence applies to the pinned fixture and test path. Production Vaultwarden and Bitwarden Cloud compatibility remain unverified. The native session gate, [prelogin validation](docs/kdf-policy.md), clipboard policy, and offline 1PUX inventory have isolated tests.
 
-Use only synthetic fixtures. Keep real credentials, vault data, `.1pux` exports, and production endpoints out of this checkout. The [SDK development exception](KNOWN_ISSUES.md) remains limited to synthetic work, with SDK qualification and distribution outstanding under [#4](https://github.com/deephatch/deephatch/issues/4). The [desktop architecture](docs/deephatch_cross_platform_desktop_client_architecture.md) governs hardening and release criteria. The [encrypted cache and recovery design](docs/encrypted-cache.md) has a synthetic acceptance model. The native vault service keeps vault state in memory. The desktop preview has no offline unlock or persistent cache.
+Use only synthetic fixtures. Keep real credentials, vault data, `.1pux` exports, and production endpoints out of this checkout. The [SDK development exception](KNOWN_ISSUES.md) remains limited to synthetic work, with SDK qualification and distribution outstanding under [#4](https://github.com/deephatch/deephatch/issues/4). The [desktop architecture](docs/deephatch_cross_platform_desktop_client_architecture.md) governs hardening and release criteria. The [desktop packaging and update policy](docs/desktop-packaging.md) records the distribution gates and planned release controls. The [encrypted cache and recovery design](docs/encrypted-cache.md) has a synthetic acceptance model. The native vault service keeps vault state in memory. The desktop preview has no offline unlock or persistent cache.
+
+The [Bitwarden Cloud qualification plan](docs/bitwarden-cloud-qualification.md) defines future synthetic runs and evidence requirements. Its matrix starts unverified.
 
 ## Specifications and design changes
 
@@ -43,6 +45,10 @@ On every pull request and branch push, the [Verify workflow](.github/workflows/v
 
 Every change needs test evidence, including documentation and configuration changes. Record it in a GitHub issue and reference that issue in every commit (`Refs #<number>`).
 
+## Verify the native lifecycle policy
+
+Run `cargo test --locked --offline --test vault_service` to exercise session lock, system suspend and resume, display sleep, and session-bound timeout with synthetic state. The tests cover delayed results and ownership-checked clipboard cleanup. The [desktop evidence matrix](docs/vault-service.md#desktop-evidence-for-the-release-gate) tracks the real macOS, Windows, and GNOME checks still needed for [#28](https://github.com/deephatch/deephatch/issues/28).
+
 ## Verify native read-only browsing and title search
 
 Run `cargo test --locked --offline --test vault_browse` for offline tests based on the synthetic dataset from [#22](https://github.com/deephatch/deephatch/issues/22).
@@ -54,6 +60,31 @@ List and detail publication run synchronously on the native session owner. Lock 
 Native title search uses an in-memory index of titles for all listed item kinds. It trims whitespace and matches a contiguous substring after lowercasing each Unicode character. Accents and composed versus decomposed forms remain distinct. Blank queries return no matches. Queries are limited to 256 UTF-8 bytes before trimming. Results use the browse selections and come in pages of up to 100 matches in ascending ID order. The caller can use the match offset to read subsequent pages when a page reports more results.
 
 The native owner binds a search request to the current unlock and collection before any delay. Lock, suspend, and collection replacement reject earlier requests. Search queries are used only during the call and produce no telemetry. The owner releases the in-memory index on lock or suspend.
+
+The offline browse tests also check all result pages and selection revocation on lock with 10,000 deterministic synthetic notes. To measure search latency with the same collection, run:
+
+```sh
+cargo test --locked --offline --release --test vault_browse measure_title_search_10k -- --ignored --exact --nocapture
+```
+
+The measurement reports local p50 and p95 for broad and narrow first pages, a search with no matches, and the broad last page. It times native request binding and result publication against an already installed in-memory collection. It excludes collection creation, sync, and desktop rendering. It prints only case labels and timings and imposes no timing assertions.
+
+## Try Mac Quick Access
+
+For [#33](https://github.com/deephatch/deephatch/issues/33), build the sample client with the optional shortcut and native power adapter. Run these commands separately on a logged-in Mac with the desktop prerequisites below.
+
+```sh
+cargo run --locked --manifest-path src-tauri/Cargo.toml --features mac-quick-access
+cargo test --locked --manifest-path src-tauri/Cargo.toml --features mac-quick-access
+cargo run --locked --manifest-path src-tauri/Cargo.toml --features mac-quick-access,native-demo-smoke
+cargo run --locked --manifest-path src-tauri/Cargo.toml --features native-search-smoke
+```
+
+Press **Command Option K** while the app is running. A background window returns locked. In the focused window use **Command K** or **Quick Access** to focus the unlock control or clear the selection and search again. Set `DEEPHATCH_QUICK_ACCESS=command-shift-space` for the alternate shortcut or `DEEPHATCH_QUICK_ACCESS=off` for in-app access only. If the shortcut is unavailable the in-app controls continue working. Add `,mac-quick-access` to the separate local client's `native-live` feature list to use the same Mac adapter there.
+
+The adapter observes system sleep, system wake and display sleep. It locks on system sleep and every wake. A separate Lock Screen signal, physical sleep/wake and global key delivery need manual verification. Clipboard integration remains disabled. See the [design and test boundaries](openspec/changes/quick-access/design.md).
+
+The dedicated `native-search-smoke` process uses only 10,000 synthetic rows. It measures broad, narrow and absent title queries from WebView invocation through response deserialization, with 20 warmups and 200 measurements per case. Compare each p95 with the architecture target of 50 ms. The measurement excludes startup, indexing and rendering. On an Apple M3 with 24 GiB of memory running macOS 27.2.1, the debug build without debug symbols measured 5 ms for the first 100 matches, 5 ms for one hit near the end and 4 ms for no matches. These are local observations from the synthetic WebView smoke.
 
 ## Run the locked desktop preview
 
@@ -75,7 +106,7 @@ To test the smoke probe logic without launching a window, run `node --test tests
 python3 tests/run_desktop_smoke.py
 ```
 
-The runner requests a locked Cargo build with `shell-smoke` and launches only the executable Cargo reports for that build. It honors custom target directories without guessing the path. Use `--offline` after Cargo's dependencies are cached. The smoke probe allows up to five seconds for frontend initialization and requires native IPC and external navigation denials. Real runtime evidence is macOS only so far. CI compiles the smoke code and tests the probe and runner logic; it does not launch a WebView.
+The runner requests a locked Cargo build with `shell-smoke` and launches only the executable Cargo reports for that build. It honors custom target directories without guessing the path. Use `--offline` after Cargo's dependencies are cached. The smoke probe allows up to five seconds for frontend initialization and requires native IPC and external navigation denials. The Desktop preview workflow runs this check on Windows with WebView2 and on Ubuntu with WebKitGTK under Xvfb and a private D-Bus session. The Linux check covers a virtual X11 display. A full GNOME session and physical operating system events need separate verification. macOS runtime checks run locally.
 
 ## Run the native sample vault on macOS
 
@@ -109,6 +140,8 @@ If you use a custom Cargo target directory, use its built executable for `--bina
 ## Try the local Vaultwarden client on macOS
 
 Use **DeepHatch Local Vault** only with the five-item synthetic fixture from [#22](https://github.com/deephatch/deephatch/issues/22). This separate debug build links the pinned Bitwarden SDK under the [development exception](KNOWN_ISSUES.md). It has no server picker and no write commands. Never enter a personal password. To explore without configuring a server, [use the sample vault](#run-the-native-sample-vault-on-macos).
+
+For a clean development environment, follow the [multi-item setup and ownership checks](openspec/changes/plan-live-synthetic-vault-seeding/design.md). The setup command creates disposable state and requires a bounded registration window. The new tooling intentionally refuses to reset an older unmarked pilot.
 
 1. Check that the isolated multi-item fixture is running on `https://127.0.0.1:18281` with registration disabled. The one-note fixture on port 18280 cannot substitute for it. The client reads only the dedicated CA from `~/.local/state/deephatch/vaultwarden-multi/tls/ca.crt`.
 2. Run the command below on the development Mac. Enter the disposable account password in the window. The normal build requires password entry on each unlock.
@@ -185,7 +218,7 @@ This opt-in test uses disposable loopback TLS servers, not the standing fixture.
 
 ## Offline SDK development probe
 
-Development only under the [#4](https://github.com/deephatch/deephatch/issues/4) SDK exception in [known issues](KNOWN_ISSUES.md). `crates/sdk-development-probe` is a standalone test-only package that exercises the unchanged Bitwarden SDK pinned to upstream `sdk-internal` revision `b4467706d9e45c555f8183bc0040cdda5fc5034e` against the reviewed prelogin decoder. It never signs in to a server, uses only synthetic data, and is not linked by the desktop preview, the prelogin crate, or any default workflow. Its ordinary build graph has no dependencies at all; the SDK, the decoder fixture, and the existing core enter only as dev-dependencies of one test target gated behind the off-by-default `sdk-development-probe` feature.
+Development only under the [#4](https://github.com/deephatch/deephatch/issues/4) SDK exception in [known issues](KNOWN_ISSUES.md). `crates/sdk-development-probe` is a standalone test-only package that exercises the unchanged Bitwarden SDK pinned to upstream `sdk-internal` revision `3523f624a9a24591748b4affb28a9c77963ce9b1` against the reviewed prelogin decoder. It never signs in to a server, uses only synthetic data, and is not linked by the desktop preview, the prelogin crate, or any default workflow. Its ordinary build graph has no dependencies at all; the SDK, the decoder fixture, and the existing core enter only as dev-dependencies of one test target gated behind the off-by-default `sdk-development-probe` feature.
 
 ```sh
 # The ordinary build graph: this must print only the probe package itself.
@@ -202,11 +235,20 @@ cargo test --manifest-path crates/sdk-development-probe/Cargo.toml --locked --of
   --features sdk-development-probe
 ```
 
-Run with Rust 1.100.1, which was verified on macOS ARM64. Cargo's `--offline` mode prevents dependency fetching; it does not sandbox the test process. The macOS test binary was also run separately with networking denied by the host.
+The SDK packages require Rust 1.94.0 or newer. Use Rust 1.100.1 for the development instructions on macOS ARM64. Cargo's `--offline` mode prevents dependency fetching; it does not sandbox the test process. The macOS test binary was also run separately with networking denied by the host.
 
-The nine tests exercise KDF and raw-salt agreement, SDK unwrap and read-only decryption of one synthetic note, and denial of stale access after lock. They also confirm a wrong password or a bad envelope never unlocks the test session. Preserve the checked-in `Cargo.lock`: Bitwarden pins `p521 =0.14.0`, which has been yanked on crates.io, so a fresh resolution of this graph fails.
+The probe exercises KDF and raw-salt agreement, SDK unwrap and read-only decryption of one synthetic note, and denial of stale access after lock. It also confirms a wrong password or a bad envelope never unlocks the test session. Use the checked-in lockfile. The SDK revision includes the [upstream p521 update](https://github.com/bitwarden/sdk-internal/pull/2020) to 0.14.1.
 
-Limits: this proves the narrow offline SDK handoff, not production support. No live Vaultwarden or Bitwarden Cloud sign-in, token validation, UI, or secure erasure is exercised. The opt-in test graph still contains the two open findings tracked in [KNOWN_ISSUES.md](KNOWN_ISSUES.md): unmaintained `chrono` 0.4.45 ([RUSTSEC-2026-0543](https://rustsec.org/advisories/RUSTSEC-2026-0543)) and `p521` 0.14.0 ([RUSTSEC-2026-0662](https://rustsec.org/advisories/RUSTSEC-2026-0662)); they are acceptable only inside this gated test target and must not reach the default or desktop graphs. Do not enable the feature in CI default jobs or reference the probe from any production manifest.
+The collection tests encrypt the three Secure Notes in the checked-in dataset in memory. The SDK decrypts the titles and bodies for a native `BrowseCollection`. The tests select distinct notes with the same title, preserve Unicode in search and detail, and verify that lock revokes access. Wrong passwords, unreadable notes and duplicate IDs prevent an unlock from completing. [#23](https://github.com/deephatch/deephatch/issues/23) · [Synthetic dataset](dev/vaultwarden/synthetic-dataset.json)
+
+Run just the collection tests after fetching the locked dependencies.
+
+```sh
+cargo test --manifest-path crates/sdk-development-probe/Cargo.toml --locked --offline \
+  --features sdk-development-probe --test offline_sdk_probe collection_tests
+```
+
+This proof covers the narrow offline SDK handoff. It does not exercise sign-in, token validation, UI or secure erasure. The opt-in graph still includes unmaintained `chrono` 0.4.45 ([RUSTSEC-2026-0543](https://rustsec.org/advisories/RUSTSEC-2026-0543)). See [KNOWN_ISSUES.md](KNOWN_ISSUES.md) for the development exception. Keep this probe out of the default jobs and production manifests.
 
 ## Run the live synthetic SDK proof on macOS
 
@@ -218,7 +260,7 @@ DEEPHATCH_RUN_LIVE_SYNTHETIC_FIXTURE=1 cargo test --manifest-path crates/sdk-liv
 
 Cargo's `--offline` only prevents dependency fetches. The live test requires the ignored-test selection and the environment opt-in to contact the dedicated loopback server. The known-wrong password must receive HTTP 400 at the token endpoint with the credential rejection message and fields from the pinned Vaultwarden implementation. The transport caps the accepted rejection JSON at 1 KiB and applies the same TLS, deadline, and response validation as the success path. The test then signs in with the correct password, performs one read-only sync, decrypts a nonempty synthetic note through the SDK, and verifies that local lock denies the prior native session permit. Output is limited to a fixed result or categorized failure. [Vaultwarden password login](https://github.com/dani-garcia/vaultwarden/blob/6ed6921cc2b0e03b4d74189574d2a5e71c512e97/src/api/identity.rs#L345-L397) · [Vaultwarden error fields](https://github.com/dani-garcia/vaultwarden/blob/6ed6921cc2b0e03b4d74189574d2a5e71c512e97/src/error.rs#L209-L238)
 
-Preserve the test-only target's checked-in lock. The yanked `p521` pin and the other SDK findings remain tracked in [#4](https://github.com/deephatch/deephatch/issues/4).
+Preserve the test-only target's checked-in lock. Remaining SDK findings are tracked in [#4](https://github.com/deephatch/deephatch/issues/4).
 
 ## Test the offline SDK sync collection
 
@@ -243,7 +285,7 @@ The [dataset manifest](dev/vaultwarden/synthetic-dataset.json) has three Secure 
 python3 -B -m unittest discover -s tests -p test_synthetic_vault_dataset.py -v
 ```
 
-Run from the repository root. Each loader call reads the checked-in manifest into a fresh in-memory snapshot. The manifest IDs are stable fixture keys so tests can select a specific item after reordering or when titles match. Errors use fixed messages without item data or input paths. Native browse tests cover the in-memory dataset, and the opt-in SDK probe covers its Secure Notes. Provisioning the dataset in the live loopback fixture and browsing it there remain follow-up work. [#22](https://github.com/deephatch/deephatch/issues/22)
+Run from the repository root. Each loader call reads the checked-in manifest into a fresh in-memory snapshot. The manifest IDs are stable fixture keys so tests can select a specific item after reordering or when titles match. Errors use fixed messages without item data or input paths. Native browse tests cover the in-memory dataset, and the opt-in SDK probe covers its Secure Notes. The [separate local Vaultwarden client](#try-the-local-vaultwarden-client-on-macos) reads a seeded multi-item fixture by server-issued IDs. [#22](https://github.com/deephatch/deephatch/issues/22)
 
 The [offline synthetic vault browser](dev/vault-browser/README.md) bundles this manifest into a standalone HTML demo that opens directly in a browser.
 
@@ -255,11 +297,21 @@ The [offline synthetic vault browser](dev/vault-browser/README.md) bundles this 
 cargo test --manifest-path crates/import-preview/Cargo.toml --locked --offline
 ```
 
-The preview reports only counts of accounts, vaults, source categories and item states, plus item counts flagging password history, section fields, file references and unclassified categories. It does not return titles, credentials, notes, file names or raw parser errors. The file count is a ZIP-entry count; attachments are neither opened, validated, nor matched to items. No file extraction, vault writes, mappings, import resumption, SDK linkage or desktop integration. Do not try it with a real export; a 1PUX archive is unencrypted, and this preview is not a memory-erasure guarantee.
+Call `preview_1pux` for counts of accounts, vaults, source categories, item states and selected field classes. Its file count covers direct entries under `files/`. Call `review_1pux` for the same inventory and the first 128 items flagged for special state, unclassified category, password history, section fields or a file reference.
 
-For a more specific preflight, `review_1pux` returns the same aggregate inventory plus up to 128 flagged items in source order, with a count of additional flagged items not shown. Rows contain only a one-based item position and fixed reasons: non-active state, unclassified category, password history, section fields, or a file reference. Positions are specific to the input and cannot serve as stable identifiers or resume tokens. An unflagged item has not been approved for import; the flags identify selected fields that need review, not a complete mapping or loss assessment.
+For [issue #31](https://github.com/deephatch/deephatch/issues/31), call `plan_1pux` with a synthetic archive already in memory. The report includes the inventory, field candidate and loss counts for the whole input, and up to 128 rows. Rows with findings get priority, and the selected rows appear in source order. `omitted` counts additional rows. Use `item.candidates.iter()` to list recognized source shapes and `item.losses.iter()` to list findings. Each loss code exposes fixed follow-up text through `action()`. Rows use one-based positions within the specific input.
+
+The fixture rules recognize title and note text on active Logins and Secure Notes, plus unique text username and password designations on Logins. Other categories and non-active items are flagged. Extra fields, ambiguous or malformed recognized fields, password history, and synthetic SSH key and passkey section markers receive review codes. For the synthetic `file` object and `attachments` arrays, a reference is matched by its exact direct `files/` path. The report distinguishes present, missing and unresolved references, counts ZIP entries with no matched reference, and flags document metadata for review.
+
+The report contains fixed codes, counts and positions. The plan flags active items without candidate fields and counts all items needing review, including those omitted from the rows. It streams each synthetic attachment through bounded expansion and ZIP CRC checks without extracting it. The lighter `preview_1pux` and `review_1pux` paths inspect attachment metadata only. Destination mappings, attachment contents and transfer await round-trip verification. The crate operates in memory and performs zero vault writes. Only use the repository's synthetic fixtures with this prototype. Real exports contain unencrypted data.
 
 The accepted subset is Stored or Deflate ZIP with exact `export.attributes`, `export.data`, and optional `files/` and direct children. Bounds: 8 MiB input, 128 entries, 256-byte entry names, 8 MiB per declared entry, 24 MiB declared expanded total, 200:1 declared per-entry ratio, 64 KiB attributes and 2 MiB data observed/declared JSON caps, and JSON nesting depth 32. Unsupported shapes or ambiguous archive entries are rejected without returning data.
+
+This section also includes a synthetic in-memory model of how an import could resume after an ambiguous create. The integration tests cover adopting a confirmed item without a second create, waiting while a previous attempt could still commit, and recording a new attempt only after authoritative terminal-no-commit evidence for the previous one. The completion report distinguishes an unresolved item, a pending attachment, an attachment intent with an unresolved outcome, and a completed item with no attachments. Attachment work becomes eligible once the journal records the parent identity. The attachment simulator binds each observation to the plan, destination, item, parent and attempt. An ambiguous upload waits for confirmation or definitive evidence that it was never stored. A missing response alone cannot authorize another upload. These tests use simulated observations and in-memory journal transitions. Durable storage and real server behavior remain unverified.
+
+```sh
+cargo test --manifest-path crates/import-preview/Cargo.toml --locked --offline --test resume_model
+```
 
 ## Clipboard cleanup policy
 

@@ -9,6 +9,22 @@ use crate::{
     },
 };
 
+/// Events classified by the trusted native owner. Timers carry the permit from
+/// when they were scheduled. The scheduler checks that its deadline is due.
+pub enum VaultLifecycleEvent<'a> {
+    SessionLock,
+    Suspend,
+    Resume,
+    DisplaySleep,
+    Timeout(&'a SessionPermit),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VaultLifecycleOutcome {
+    Locked(CleanupOutcome),
+    Ignored,
+}
+
 struct ActiveSession<S, Index> {
     session: S,
     search_index: Option<Index>,
@@ -109,6 +125,28 @@ impl<S, Index, ClipboardToken> VaultService<S, Index, ClipboardToken> {
         backend: &mut impl ConditionalClear<ClipboardToken>,
     ) -> CleanupOutcome {
         self.clipboard.on_timer(timer, now, backend)
+    }
+
+    /// Apply a trusted native event on the owner that serializes publication.
+    /// Every system resume locks the vault, including delayed and duplicate events.
+    /// Display sleep leaves the vault and its independently scheduled timers alone.
+    pub fn on_native_event(
+        &mut self,
+        event: VaultLifecycleEvent<'_>,
+        backend: &mut impl ConditionalClear<ClipboardToken>,
+    ) -> VaultLifecycleOutcome {
+        match event {
+            VaultLifecycleEvent::DisplaySleep => VaultLifecycleOutcome::Ignored,
+            VaultLifecycleEvent::Timeout(permit)
+                if self.with_session(permit, |_, _| ()).is_none() =>
+            {
+                VaultLifecycleOutcome::Ignored
+            }
+            VaultLifecycleEvent::SessionLock
+            | VaultLifecycleEvent::Suspend
+            | VaultLifecycleEvent::Resume
+            | VaultLifecycleEvent::Timeout(_) => VaultLifecycleOutcome::Locked(self.lock(backend)),
+        }
     }
 
     /// Invalidate work, drop the owned session and index, and conditionally clear

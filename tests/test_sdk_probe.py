@@ -16,19 +16,18 @@ ROOT = Path(__file__).resolve().parents[1]
 PROBE_DIR = ROOT / "crates" / "sdk-development-probe"
 MANIFEST = PROBE_DIR / "Cargo.toml"
 LOCK = PROBE_DIR / "Cargo.lock"
-SDK_REV = "b4467706d9e45c555f8183bc0040cdda5fc5034e"
+SDK_REV = "3523f624a9a24591748b4affb28a9c77963ce9b1"
 SDK_GIT = "https://github.com/bitwarden/sdk-internal"
 FEATURE = "sdk-development-probe"
 TEST_TARGET = "offline_sdk_probe"
-# Versions from the independently reviewed handoff resolution
-# (consumer/Cargo.lock SHA-256 3f2e3242114ea7de7c15c0a74255c97a9913eb74258a
-# 841af536770061d61d40). A regeneration must not silently move them.
-REVIEWED_VERSIONS = {
+# Selected versions for the pinned synthetic SDK graphs. Tracking the
+# unmaintained chrono version here does not waive the release gate in #4.
+PINNED_VERSIONS = {
     "serde_json": "1.0.157",
     "url": "2.5.9",
     "base64": "0.23.1",
     "chrono": "0.4.45",
-    "p521": "0.14.0",
+    "p521": "0.14.1",
 }
 
 
@@ -57,7 +56,7 @@ class ProbeManifestBoundary(unittest.TestCase):
         self.assertRegex(package, r'(?m)^publish\s*=\s*false\s*$')
         self.assertRegex(package, r'(?m)^license\s*=\s*"GPL-3\.0-only"\s*$')
         self.assertRegex(package, r'(?m)^edition\s*=\s*"2024"\s*$')
-        self.assertRegex(package, r'(?m)^rust-version\s*=\s*"1\.89\.0"\s*$')
+        self.assertRegex(package, r'(?m)^rust-version\s*=\s*"1\.94\.0"\s*$')
         lints = section(self.manifest, "lints.rust")
         if lints is None:
             self.fail("probe manifest has no [lints.rust] section")
@@ -157,7 +156,7 @@ class ProbeOptInGate(unittest.TestCase):
 
 
 class ProbeLockfile(unittest.TestCase):
-    def test_lockfile_pins_the_reviewed_resolution(self):
+    def test_lockfile_pins_the_selected_resolution(self):
         self.assertTrue(
             LOCK.is_file(),
             "probe lockfile is missing; commit-ready resolution is required",
@@ -177,7 +176,7 @@ class ProbeLockfile(unittest.TestCase):
             if entry is None:
                 self.fail("lock is missing %s" % crate)
             self.assertIn(SDK_GIT, entry.group(1))
-        for crate, version in REVIEWED_VERSIONS.items():
+        for crate, version in PINNED_VERSIONS.items():
             entry = re.search(
                 r'(?m)^name = "%s"\s*\nversion = "([^"]+)"' % re.escape(crate),
                 lock,
@@ -187,8 +186,32 @@ class ProbeLockfile(unittest.TestCase):
             self.assertEqual(
                 entry.group(1),
                 version,
-                "%s moved off the reviewed resolution" % crate,
+                "%s moved off the selected resolution" % crate,
             )
+
+    def test_probe_and_client_graphs_have_one_source_and_fixed_p521(self):
+        expected = f'source = "git+{SDK_GIT}?rev={SDK_REV}#{SDK_REV}"'
+        for path in (
+            PROBE_DIR,
+            ROOT / "crates" / "sdk-live-fixture-probe",
+            ROOT / "crates" / "synthetic-client",
+            ROOT / "src-tauri" / "native-live",
+        ):
+            with self.subTest(path=path):
+                lock = (path / "Cargo.lock").read_text(encoding="utf-8")
+                packages = lock.split("[[package]]")[1:]
+                sdk = [p for p in packages if re.search(r'(?m)^name = "bitwarden-', p)]
+                self.assertTrue(sdk, "missing SDK dependencies")
+                for package in sdk:
+                    self.assertIn(expected, package.splitlines())
+                self.assertEqual(
+                    re.findall(r'(?m)^name = "p521"\nversion = "([^"]+)"', lock),
+                    [PINNED_VERSIONS["p521"]],
+                )
+
+        preview_lock = (ROOT / "src-tauri" / "Cargo.lock").read_text(encoding="utf-8")
+        self.assertNotIn("sdk-internal", preview_lock)
+        self.assertNotIn("bitwarden-", preview_lock)
 
 
 class ProbeDocumentation(unittest.TestCase):

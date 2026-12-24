@@ -2,7 +2,7 @@
 name = "deephatch-native-live"
 version = "0.0.0"
 edition = "2024"
-rust-version = "1.92"
+rust-version = "1.94.0"
 license = "GPL-3.0-only"
 publish = false
 
@@ -17,6 +17,7 @@ native-live = [
     "dep:deephatch-desktop",
     "dep:deephatch-synthetic-client",
 ]
+mac-quick-access = ["native-live", "deephatch-desktop/mac-quick-access"]
 native-live-smoke = ["native-live", "deephatch-desktop/native-demo-smoke", "dep:zeroize"]
 
 [dependencies]

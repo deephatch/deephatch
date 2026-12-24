@@ -35,3 +35,21 @@ Reset must verify the exact local Docker context, project name, Compose resource
 ## Compatibility and handoff
 
 Record the pinned image, client and Compose versions, tested host and architecture, and sanitized outcomes in the issue. The existing one-note proof keeps its hard-coded origin, CA, account path, and response constraints. Hand the dedicated origin, CA and account setup, manifest identity rules, expected item kinds, and generation readiness criteria to issue #23. Issue #23 starts with an offline synthetic wire-to-SDK-to-native test that uses the same manifest IDs. Future live integration can build on that test with a separately gated read-only client for the prepared fixture. Reverify the provisioning route and isolation when any qualified version or dependency changes. The result is evidence for the tested synthetic Vaultwarden configuration.
+
+## Operator procedure for the disposable development project
+
+JT approved a temporary registration window of up to five minutes per setup on the dedicated loopback origin and scoped resets of this project on December 24. The bootstrap starts the pinned image with a server-side 150-second timeout and five-second kill grace. A one-use directory on the generation's data volume prevents restarting registration on that generation. The controller requests the normal hardened runtime in a finally block and verifies disabled registration over HTTPS before login. A failed restoration stops the workflow. After a controller crash, wait for the server timeout and use the approved reset procedure before reprovisioning. Registration can admit other local users during the window. Use a trusted development machine with no untrusted workloads.
+
+The initial local qualification on macOS arm64 used Docker Desktop, Compose 5.8.1, Vaultwarden 1.37.5 and Bitwarden SDK revision `b4467706d9e45c555f8183bc0040cdda5fc5034e`. The registration handler used the verification token returned to the local client with mail disabled, the SDK-generated wrapped symmetric key and asymmetric key pair, and PBKDF2 with 600,000 iterations. Five personal items were encrypted with separate item keys, created under the authenticated account and verified against the manifest by independent reads. Both temporary registration windows lasted about four seconds. No live reset was attempted. The original pilot lacks the generation labels and ready record required here. The repository tool refuses to adopt or remove it.
+
+The standalone helper now pins SDK revision `3523f624a9a24591748b4affb28a9c77963ce9b1`. Fresh live qualification of this revision and the guarded reset remains pending. Its private input and output travel over subprocess pipes. Never run the helper directly, redirect its output to disk, or use real credentials. Use a clean trusted checkout and build it locally with the default Cargo target location. No fixture registration or seeding runs in CI or in the desktop client.
+
+Use the local macOS Docker Desktop context `desktop-linux`, Compose 5.8.1, Python 3.10 or newer, OpenSSL and Rust. Before starting, notify the owner and ensure the exact image in `dev/vaultwarden/multi.json` is cached locally. The operator must have permission for the temporary registration window. Run from the repository root.
+
+```sh
+cargo build --locked --manifest-path dev/vaultwarden/seed/Cargo.toml
+python3 -B -m dev.vaultwarden.multi provision --allow-temporary-registration
+python3 -B -m dev.vaultwarden.multi verify
+```
+
+The opt-in client uses `~/.local/state/deephatch/vaultwarden-multi/tls/ca.crt` and the private sibling file `vaultwarden-multi/password`. A fresh provision creates a local ownership marker and matching labels. Only a completed read-back yields the generation and ID mapping in the private ready file. Later provision calls verify the existing generation. A mismatch, an unknown file, an incomplete seed or ambiguous ownership fails closed. Keep the client stopped during teardown. With explicit reset authorization for this generation only, run `python3 -B -m dev.vaultwarden.multi reset --delete deephatch-vaultwarden-multi`. Inspect the failure before retrying any partial teardown. Do not remove foreign resources to make a check pass.

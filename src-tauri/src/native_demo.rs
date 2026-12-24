@@ -30,6 +30,9 @@ use crate::{MAIN_WINDOW_LABEL, allows_shell_document, command_boundary::is_main_
 #[cfg(feature = "native-demo-smoke")]
 mod smoke;
 
+#[cfg(all(target_os = "macos", feature = "mac-quick-access"))]
+mod mac;
+
 #[cfg(feature = "native-local-host")]
 mod local;
 #[cfg(feature = "native-local-host")]
@@ -157,6 +160,17 @@ impl DemoOwner {
 
     fn unlock(&mut self) -> Option<Value> {
         self.lock();
+        #[cfg(feature = "native-search-smoke")]
+        if smoke::BENCHMARK {
+            let items = (0..10_000)
+                .map(|n| BrowseItem::SecureNote {
+                    id: format!("note-{n:05}"),
+                    title: format!("Synthetic title {n:05}"),
+                    notes: String::new(),
+                })
+                .collect();
+            return self.publish_collection(BrowseCollection::try_new(items).ok()?);
+        }
         let fixture = serde_json::from_str::<Vec<FixtureItem>>(DATASET).ok()?;
         let collection =
             BrowseCollection::try_new(fixture.into_iter().map(BrowseItem::from).collect()).ok()?;
@@ -460,6 +474,14 @@ fn launch(state: DemoState, context: tauri::Context<tauri::Wry>) -> tauri::Resul
                 window.initialization_script("window.__DEEPHATCH_LOCAL__ = true;")
             } else {
                 window
+            };
+            #[cfg(all(target_os = "macos", feature = "mac-quick-access"))]
+            let window = {
+                let label = mac::install(app.handle())?;
+                window.initialization_script(format!(
+                    "window.__DEEPHATCH_QUICK__ = {};",
+                    json!(label)
+                ))
             };
             #[cfg(feature = "native-demo-smoke")]
             let window = window.on_document_title_changed(smoke::document_title_changed);

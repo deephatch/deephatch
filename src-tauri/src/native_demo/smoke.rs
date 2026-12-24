@@ -10,6 +10,12 @@ use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
 use super::{DemoState, MAIN_WINDOW_LABEL, allows_shell_document};
 
+// No benchmark changes in unit tests or when compiling any live client.
+pub(super) const BENCHMARK: bool = cfg!(all(
+    feature = "native-search-smoke",
+    not(test),
+    not(feature = "native-local-host")
+));
 const WAITING: u8 = 0;
 const STARTED: u8 = 1;
 const HIDING: u8 = 2;
@@ -33,7 +39,7 @@ pub(super) fn arm_deadline(app: &AppHandle) -> io::Result<()> {
     std::thread::Builder::new()
         .name("native-demo-smoke-deadline".into())
         .spawn(move || {
-            let deadline = if cfg!(feature = "native-local-host") {
+            let deadline = if BENCHMARK || cfg!(feature = "native-local-host") {
                 60
             } else {
                 18
@@ -59,7 +65,12 @@ pub(super) fn start(window: &WebviewWindow) {
     if window.as_ref().set_focus().is_err() {
         finish(window.app_handle(), false, "webview focus request");
     }
-    if window.eval(include_str!("smoke.js")).is_err() {
+    let script = if BENCHMARK {
+        include_str!("search_smoke.js")
+    } else {
+        include_str!("smoke.js")
+    };
+    if window.eval(script).is_err() {
         finish(window.app_handle(), false, "script initialization");
     }
 }
@@ -69,6 +80,23 @@ pub(super) fn document_title_changed(window: WebviewWindow, title: String) {
     if window.label() != MAIN_WINDOW_LABEL
         || !window.url().is_ok_and(|url| allows_shell_document(&url))
     {
+        return;
+    }
+    if BENCHMARK {
+        if let Some(payload) = title.strip_prefix("DeepHatch search smoke: ") {
+            let timings = serde_json::from_str::<[u32; 3]>(payload);
+            let locked = app
+                .state::<DemoState>()
+                .owner
+                .lock()
+                .is_ok_and(|owner| owner.vault.permit().is_none() && owner.session.is_none());
+            if let Ok([broad, narrow, absent]) = timings {
+                println!("Warm IPC p95 (µs) broad={broad} narrow={narrow} absent={absent}");
+                finish(app, locked, "benchmark lock");
+            } else {
+                finish(app, false, "benchmark");
+            }
+        }
         return;
     }
     match title.as_str() {

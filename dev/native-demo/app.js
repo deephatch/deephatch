@@ -87,10 +87,21 @@ export function createDemoSession(bridge, view, now = Date.now) {
     return next;
   }
 
+  function quickAccess() {
+    if (!pulse() || !connected || locking) return;
+    if (state.phase === "open") {
+      void search("");
+      view.focus("search");
+    } else if (state.phase === "locked") {
+      view.focus("unlock");
+    }
+  }
+
   async function start() {
     render();
     try {
       await bridge.listen("demo-locked", () => { void lock("", false); });
+      if (view.quickButton) await bridge.listen("quick-access", quickAccess);
       connected = true;
     } catch {
       state.notice = "The native demo connection is unavailable.";
@@ -229,7 +240,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
   }
 
   return {
-    start, unlock, lock, pulse, search, select, toggleReveal,
+    start, unlock, lock, pulse, search, select, toggleReveal, quickAccess,
     retrySearch: () => search(state.query),
     windowFocused() {
       pulse();
@@ -238,7 +249,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
   };
 }
 
-function createView(doc, local) {
+function createView(doc, local, shortcut) {
   const element = id => doc.getElementById(id);
   const gate = element("gate");
   const workspace = element("workspace");
@@ -264,6 +275,20 @@ function createView(doc, local) {
     password.setAttribute("aria-describedby", "gate-status");
     element("unlock").before(account, label, password);
     gate.classList.add("local-vault");
+  }
+  let quickButton;
+  if (shortcut) {
+    quickButton = doc.createElement("button");
+    quickButton.id = "quick-access";
+    quickButton.type = "button";
+    quickButton.className = "button button-quiet";
+    quickButton.textContent = "Quick Access · ⌘K";
+    quickButton.setAttribute("aria-keyshortcuts", "Meta+K");
+    const hint = doc.createElement("span");
+    hint.id = "quick-hint";
+    hint.textContent = shortcut;
+    quickButton.setAttribute("aria-describedby", hint.id);
+    element("lock").before(quickButton, hint);
   }
   let lastRows;
 
@@ -306,6 +331,7 @@ function createView(doc, local) {
   }
 
   return {
+    quickButton,
     clearPassword() {
       if (password) password.value = "";
     },
@@ -322,6 +348,7 @@ function createView(doc, local) {
     render(state, { connected, connecting, locking }) {
       const open = state.phase === "open";
       const opening = state.phase === "opening";
+      if (quickButton) quickButton.disabled = !connected || opening || locking;
       gate.hidden = open;
       workspace.hidden = !open;
       element("lock").hidden = !(open || opening);
@@ -385,7 +412,7 @@ function createView(doc, local) {
 function mount(win) {
   const doc = win.document;
   const ipc = win.__TAURI__;
-  const view = createView(doc, win.__DEEPHATCH_LOCAL__ === true);
+  const view = createView(doc, win.__DEEPHATCH_LOCAL__ === true, win.__DEEPHATCH_QUICK__);
   const demo = createDemoSession({
     invoke: (command, fields) => ipc.core.invoke(command, fields),
     listen: (event, callback) => ipc.event.listen(event, callback),
@@ -395,6 +422,7 @@ function mount(win) {
   const workspace = doc.getElementById("workspace");
   const button = id => doc.getElementById(id);
 
+  view.quickButton?.addEventListener("click", demo.quickAccess);
   button("unlock").addEventListener("click", () => { void demo.unlock(); });
   button("lock").addEventListener("click", () => { void demo.lock(); });
   button("retry").addEventListener("click", () => { view.focus("search"); void demo.retrySearch(); });
@@ -418,6 +446,12 @@ function mount(win) {
     if (event.key === "Escape" && (!button("lock").hidden || button("password"))) {
       event.preventDefault();
       void demo.lock();
+      return;
+    }
+    if (view.quickButton && !event.isComposing && event.metaKey && !event.shiftKey &&
+        !event.altKey && !event.ctrlKey && event.key.toLowerCase() === "k") {
+      event.preventDefault();
+      if (!event.repeat) demo.quickAccess();
       return;
     }
     if (workspace.hidden || event.isComposing) return;
