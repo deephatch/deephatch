@@ -100,7 +100,12 @@ export function createDemoSession(bridge, view, now = Date.now) {
   async function start() {
     render();
     try {
-      await bridge.listen("demo-locked", () => { void lock("", false); });
+      await bridge.listen("demo-locked", event => {
+        const notice = event?.payload === "timeout"
+          ? state.phase === "opening" ? "Sign-in timed out. Try again." : "Vault locked after inactivity."
+          : "";
+        void lock(notice, false);
+      });
       if (view.quickButton) await bridge.listen("quick-access", quickAccess);
       connected = true;
     } catch {
@@ -249,7 +254,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
   };
 }
 
-function createView(doc, local, shortcut) {
+function createView(doc, local, shortcut, idleSeconds) {
   const element = id => doc.getElementById(id);
   const gate = element("gate");
   const workspace = element("workspace");
@@ -259,8 +264,9 @@ function createView(doc, local, shortcut) {
   if (password) {
     doc.title = "DeepHatch · Local Vaultwarden";
     doc.querySelector(".workspace-name").textContent = "Local Vaultwarden · Read only";
-    doc.querySelector(".gate-content > p").textContent =
-      "Use only the generated sample password. Leaving this window locks the vault.";
+    element("gate-guidance").textContent =
+      "Use only the generated sample password. This development vault locks when you leave the window or after " +
+      (idleSeconds === 4 ? "4 seconds" : "5 minutes") + " without a search, selection or reveal.";
     const label = doc.createElement("label");
     label.htmlFor = "password";
     label.textContent = "Sample password";
@@ -272,7 +278,7 @@ function createView(doc, local, shortcut) {
     password.autocomplete = "off";
     password.spellcheck = false;
     password.setAttribute("autocapitalize", "off");
-    password.setAttribute("aria-describedby", "gate-status");
+    password.setAttribute("aria-describedby", "gate-status gate-guidance");
     element("unlock").before(account, label, password);
     gate.classList.add("local-vault");
   }
@@ -308,6 +314,7 @@ function createView(doc, local, shortcut) {
       button.type = "button";
       button.className = "item";
       button.dataset.item = row.id;
+      if (duplicate) button.setAttribute("aria-label", [row.title, kinds[row.kind], row.id].join(" "));
       button.tabIndex = index === 0 ? 0 : -1;
       button.setAttribute("aria-pressed", "false");
       icon.className = "item-icon " + row.kind;
@@ -352,6 +359,8 @@ function createView(doc, local, shortcut) {
       gate.hidden = open;
       workspace.hidden = !open;
       element("lock").hidden = !(open || opening);
+      if (opening) element("lock").setAttribute("aria-describedby", "gate-title");
+      else element("lock").removeAttribute("aria-describedby");
       element("unlock").disabled = !connected || locking || opening;
       if (password) password.disabled = !connected || locking || opening || open;
       element("unlock").textContent = opening ? "Opening…" : local ? "Unlock vault" : "Unlock sample vault";
@@ -412,7 +421,7 @@ function createView(doc, local, shortcut) {
 function mount(win) {
   const doc = win.document;
   const ipc = win.__TAURI__;
-  const view = createView(doc, win.__DEEPHATCH_LOCAL__ === true, win.__DEEPHATCH_QUICK__);
+  const view = createView(doc, win.__DEEPHATCH_LOCAL__ === true, win.__DEEPHATCH_QUICK__, win.__DEEPHATCH_IDLE__);
   const demo = createDemoSession({
     invoke: (command, fields) => ipc.core.invoke(command, fields),
     listen: (event, callback) => ipc.event.listen(event, callback),

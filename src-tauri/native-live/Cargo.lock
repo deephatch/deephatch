@@ -1276,6 +1276,8 @@ dependencies = [
  "getrandom 0.3.4",
  "global-hotkey",
  "nsworkspace",
+ "objc2",
+ "objc2-app-kit",
  "serde",
  "serde_json",
  "tauri",

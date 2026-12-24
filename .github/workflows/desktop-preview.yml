@@ -57,6 +57,28 @@ jobs:
           GDK_BACKEND: x11
           LIBGL_ALWAYS_SOFTWARE: '1'
         run: xvfb-run -a dbus-run-session -- python -B tests/run_desktop_smoke.py --offline
+      - name: Install GNOME Shell for the isolated Linux runtime check
+        if: runner.os == 'Linux'
+        run: sudo apt-get install -y --no-install-recommends gnome-shell libgl1-mesa-dri libglib2.0-bin x11-utils
+      - name: Run the locked WebKitGTK preview under GNOME Shell
+        if: runner.os == 'Linux'
+        timeout-minutes: 4
+        env:
+          RUSTUP_TOOLCHAIN: '1.100.1'
+          GDK_BACKEND: x11
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          LC_ALL: C.UTF-8
+          XDG_CURRENT_DESKTOP: GNOME
+          XDG_SESSION_TYPE: x11
+          GSETTINGS_BACKEND: memory
+        run: |
+          export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
+          session=$(mktemp -d)
+          trap 'rm -rf -- "$session"' EXIT
+          export HOME="$session" XDG_RUNTIME_DIR="$session/runtime"
+          unset XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME WAYLAND_DISPLAY SESSION_MANAGER
+          mkdir -m 700 "$XDG_RUNTIME_DIR"
+          xvfb-run -a dbus-run-session -- python -B tests/run_gnome_smoke.py
       - name: Run the locked WebView2 preview on Windows
         if: runner.os == 'Windows'
         env:

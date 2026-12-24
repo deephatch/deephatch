@@ -6,3 +6,5 @@
 - [x] 4. Document commands to run the demo, renderer tests, and packaged smoke.
 - [x] 5. Verify the packaged WebView and native focus-loss behavior in a logged-in macOS session.
 - [ ] 6. Verify physical macOS sleep and wake delivery.
+- [x] 7. Verify keyboard focus, status, selection and masking in Chromium’s accessibility tree with synthetic local IPC.
+- [ ] 8. Check the packaged WebView with a screen reader, including spoken status and focus changes.

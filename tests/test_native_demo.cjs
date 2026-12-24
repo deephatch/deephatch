@@ -41,7 +41,7 @@ async function fixture(overrides = {}) {
   }, () => clock);
   const started = client.start();
   return {
-    client, started, commands, focus, state: () => latest, revoke: () => revoked(),
+    client, started, commands, focus, state: () => latest, revoke: payload => revoked({ payload }),
     advance: amount => { clock += amount; },
   };
 }
@@ -253,4 +253,20 @@ test("hiding during reveal removes its content even if the response later arrive
   await queued;
   assert.equal(f.state().reveal, "hidden");
   assert.equal(f.state().note, "");
+});
+
+
+test("native timeout drops a pending unlock and ignores its late result", async () => {
+  const gate = deferred();
+  const f = await fixture({ demo_unlock: () => gate.promise });
+  await f.started;
+  const pending = f.client.unlock();
+  f.revoke("timeout");
+  gate.resolve({ session: "expired" });
+  await pending;
+  assert.equal(f.state().phase, "locked");
+  assert.equal(f.state().notice, "Sign-in timed out. Try again.");
+  assert.equal(f.commands.at(-1).command, "demo_lock");
+  assert.deepEqual(f.commands.at(-1).fields, { session: "expired" });
+  assert.equal(f.focus.at(-1), "unlock");
 });

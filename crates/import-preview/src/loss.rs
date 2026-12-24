@@ -19,7 +19,24 @@ pub enum FieldCandidate {
     NoteText,
 }
 
+/// Proposed synthetic destination kind. Does not authorize a transfer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CandidateTarget {
+    Login,
+    SecureNote,
+}
+
 impl FieldCandidate {
+    /// Fixed destination field for an observed source candidate.
+    pub const fn destination_path(self) -> &'static str {
+        match self {
+            Self::Title => "name",
+            Self::LoginUsername => "login.username",
+            Self::LoginPassword => "login.password",
+            Self::NoteText => "notes",
+        }
+    }
+
     pub const ALL: [Self; 4] = [
         Self::Title,
         Self::LoginUsername,
@@ -47,10 +64,12 @@ pub enum LossCode {
     AttachmentEntryMissing,
     AttachmentTransferDeferred,
     NoCandidateFields,
+    SectionMetadataDeferred,
+    ConcealedFieldDeferred,
 }
 
 impl LossCode {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 18] = [
         Self::NonActiveItem,
         Self::UnsupportedCategory,
         Self::UnmappedItemField,
@@ -67,10 +86,18 @@ impl LossCode {
         Self::AttachmentEntryMissing,
         Self::AttachmentTransferDeferred,
         Self::NoCandidateFields,
+        Self::SectionMetadataDeferred,
+        Self::ConcealedFieldDeferred,
     ];
 
     pub fn action(self) -> &'static str {
         match self {
+            Self::SectionMetadataDeferred => {
+                "Check the source section labels and grouping before moving these fields."
+            }
+            Self::ConcealedFieldDeferred => {
+                "Keep the original hidden value. Do not copy it to a visible text field."
+            }
             Self::NoCandidateFields => {
                 "Check the source item. No field was recognized for transfer."
             }
@@ -188,6 +215,8 @@ pub struct LossReport {
 pub struct LossItem {
     /// One-based position across the accounts and vaults in this input.
     pub ordinal: usize,
+    /// Present only when at least one field has a provisional destination.
+    pub target: Option<CandidateTarget>,
     pub candidates: CandidateCounts,
     pub losses: LossCounts,
 }
@@ -300,8 +329,16 @@ fn plan_item(
     if let Some(details) = item.one("details").and_then(Fields::parse) {
         result.details(&details, eligible, login, files);
     }
-    if eligible && result.candidates == CandidateCounts::default() {
-        result.losses.add(L::NoCandidateFields, 1);
+    if eligible {
+        if result.candidates == CandidateCounts::default() {
+            result.losses.add(L::NoCandidateFields, 1);
+        } else {
+            result.target = Some(if login {
+                CandidateTarget::Login
+            } else {
+                CandidateTarget::SecureNote
+            });
+        }
     }
     Ok(result)
 }
@@ -363,6 +400,12 @@ impl LossItem {
                     L::UnmappedSectionField,
                     section.other_count(&["name", "title", "fields"]),
                 );
+                self.losses.add(
+                    L::SectionMetadataDeferred,
+                    usize::from(
+                        !section.get("name").is_empty() || !section.get("title").is_empty(),
+                    ),
+                );
                 for field in section.array("fields") {
                     self.section_field(field);
                 }
@@ -413,9 +456,7 @@ impl LossItem {
                 };
                 let (total, text) = &mut designations[index];
                 *total += 1;
-                if fields.one("value").is_some_and(valid_text)
-                    && fields.other_count(&["designation", "value", "id", "name", "type"]) == 0
-                {
+                if login_candidate(&fields, index) {
                     *text += 1;
                 }
             }
@@ -435,15 +476,30 @@ impl LossItem {
 
     fn section_field(&mut self, raw: &RawValue) {
         use LossCode as L;
-        let value = Fields::parse(raw)
-            .and_then(|field| field.one("value"))
-            .and_then(Fields::parse);
-        let issue = match value.as_ref().and_then(Fields::only_field) {
-            Some(("sshKey", raw)) if raw.get() == "null" => L::SshKeyMaterialMissing,
-            Some(("sshKey", _)) => L::SshKeyDeferred,
-            Some(("passkey", _)) => L::PasskeyDeferred,
-            _ => L::UnmappedSectionField,
+        let Some(field) = Fields::parse(raw) else {
+            self.losses.add(L::UnmappedSectionField, 1);
+            return;
         };
+        let values = field.get("value");
+        let mut issue = L::UnmappedSectionField;
+        let mut concealed = false;
+        for raw in values {
+            let Some(value) = Fields::parse(raw) else {
+                continue;
+            };
+            // Count the secrecy warning once even if repeated values disagree.
+            concealed |= !value.get("concealed").is_empty();
+            if values.len() == 1 {
+                issue = match value.only_field() {
+                    Some(("sshKey", raw)) if empty_key_marker(raw) => L::SshKeyMaterialMissing,
+                    Some(("sshKey", _)) => L::SshKeyDeferred,
+                    Some(("passkey", _)) => L::PasskeyDeferred,
+                    _ => L::UnmappedSectionField,
+                };
+            }
+        }
+        self.losses
+            .add(L::ConcealedFieldDeferred, usize::from(concealed));
         self.losses.add(issue, 1);
     }
 
@@ -477,6 +533,38 @@ impl LossItem {
     }
 }
 
+// A nonempty marker still does not prove that a usable private key exists.
+fn empty_key_marker(raw: &RawValue) -> bool {
+    raw.get() == "null"
+        || Fields::parse(raw).is_some_and(|object| object.0.is_empty())
+        || blank_text(raw) == Some(true)
+}
+
+fn login_candidate(fields: &Fields<'_>, index: usize) -> bool {
+    if !fields.one("value").is_some_and(valid_text)
+        || fields.other_count(&["designation", "value", "id", "name", "type", "fieldType"]) != 0
+        || ["id", "name"]
+            .iter()
+            .any(|name| !fields.get(name).is_empty() && !fields.one(name).is_some_and(valid_text))
+    {
+        return false;
+    }
+    // The format description and example use different spellings. Never
+    // silently pick a winner or infer a designation from a form type.
+    let raw = match (fields.get("type"), fields.get("fieldType")) {
+        ([], []) => return true,
+        ([raw], []) | ([], [raw]) => raw,
+        _ => return false,
+    };
+    matches!(
+        (
+            index,
+            serde_json::from_str::<String>(raw.get()).ok().as_deref()
+        ),
+        (0, Some("T" | "E")) | (1, Some("P"))
+    )
+}
+
 fn login_designation(raw: &RawValue) -> Option<usize> {
     match serde_json::from_str::<String>(raw.get()).ok()?.as_str() {
         "username" => Some(0),
@@ -486,23 +574,28 @@ fn login_designation(raw: &RawValue) -> Option<usize> {
 }
 
 fn valid_text(raw: &RawValue) -> bool {
+    blank_text(raw).is_some()
+}
+
+// Check for blank text without retaining a decoded copy of a secret.
+fn blank_text(raw: &RawValue) -> Option<bool> {
     struct DiscardText;
 
     impl Visitor<'_> for DiscardText {
-        type Value = ();
+        type Value = bool;
 
         fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
             formatter.write_str("a text value")
         }
 
-        fn visit_str<E: serde::de::Error>(self, _: &str) -> Result<(), E> {
-            Ok(())
+        fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<bool, E> {
+            Ok(value.trim().is_empty())
         }
     }
 
     serde_json::Deserializer::from_str(raw.get())
         .deserialize_str(DiscardText)
-        .is_ok()
+        .ok()
 }
 
 /// A shallow view of one object. Values borrow the bounded JSON and property

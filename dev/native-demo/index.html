@@ -25,7 +25,7 @@
       <div class="gate-content">
         <div class="gate-mark" aria-hidden="true"><span class="lock-icon"></span></div>
         <h1 id="gate-title">Sample vault locked</h1>
-        <p>The sample vault contains synthetic data. It locks when you leave this window.</p>
+        <p id="gate-guidance">The sample vault contains synthetic data. It locks when you leave this window.</p>
         <button id="unlock" class="button button-primary" type="button" disabled>Unlock sample vault</button>
         <p id="gate-status" class="gate-status" role="status">Preparing native window…</p>
       </div>
@@ -40,7 +40,8 @@
         <div class="search-field">
           <label class="sr-only" for="search">Search item titles</label>
           <span class="search-icon" aria-hidden="true"></span>
-          <input id="search" type="search" placeholder="Search titles" autocomplete="off" spellcheck="false">
+          <span id="search-guidance" class="sr-only">Use Down Arrow to move to results, Up and Down Arrows to navigate, and Enter to select. Press Escape to lock.</span>
+          <input id="search" aria-describedby="search-guidance" type="search" placeholder="Search titles" autocomplete="off" spellcheck="false">
         </div>
         <p id="results-status" class="results-status" role="status"></p>
         <button id="retry" class="button sidebar-button" type="button" hidden>Retry search</button>

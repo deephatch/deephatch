@@ -24,3 +24,19 @@ The native owner SHALL revoke the demo session on lock and focus loss. The rende
 - **WHEN** a search, detail, or unlock reply arrives after the renderer has locked
 - **THEN** the renderer remains locked and publishes no item content from the reply
 - **AND** the unlock action is the next focus target when the window is active
+
+### Requirement: Accessible local preview interactions
+
+The shared renderer in local preview mode SHALL expose keyboard focus, control names, instructions and state through the accessibility tree. It SHALL keep revealed note contents outside live regions and remove those contents on hide or lock.
+
+#### Scenario: A keyboard user unlocks and retries a failed search
+
+- **WHEN** the user submits the sample password
+- **THEN** the focused lock button describes the pending sync, and successful unlock moves focus to search with keyboard instructions
+- **AND** a failed search exposes a polite status and a keyboard-accessible retry action
+
+#### Scenario: A keyboard user distinguishes equal titles and locks
+
+- **WHEN** the user navigates equal titles, selects a result and reveals its note
+- **THEN** the result exposes its title, kind, identifier and pressed state, and the reveal control exposes its expanded state
+- **AND** a timeout while the window is active restores focus to the password field with the lock reason and removes all result and detail content from the accessibility tree

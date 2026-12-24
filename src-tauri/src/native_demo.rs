@@ -99,6 +99,8 @@ fn kind_name(kind: BrowseItemKind) -> &'static str {
 }
 
 struct DemoSession {
+    #[cfg(feature = "native-local-host")]
+    activity: std::time::Instant,
     token: String,
     permit: SessionPermit,
     visible: BTreeMap<String, BrowseSelection>,
@@ -111,7 +113,7 @@ struct DemoOwner {
     session: Option<DemoSession>,
     document_ready: bool,
     #[cfg(feature = "native-local-host")]
-    authenticating: bool,
+    authenticating: Option<(u64, std::time::Instant)>,
 }
 
 #[derive(Default)]
@@ -194,6 +196,8 @@ impl DemoOwner {
         }
         let response = json!({ "session": &token });
         self.session = Some(DemoSession {
+            #[cfg(feature = "native-local-host")]
+            activity: std::time::Instant::now(),
             token,
             permit,
             visible: BTreeMap::new(),
@@ -388,6 +392,14 @@ fn handle_invoke(invoke: Invoke) -> bool {
             let focused = caller.window().is_focused().unwrap_or(false);
             let state = caller.state::<DemoState>();
             #[cfg(feature = "native-local-host")]
+            let focused = if state.backend.is_some() {
+                let active = focused && local::active_application();
+                local::enforce(caller.app_handle(), active);
+                active
+            } else {
+                focused
+            };
+            #[cfg(feature = "native-local-host")]
             if let (Some(backend), Command::Unlock) = (state.backend, command) {
                 local::begin(invoke, backend, generation, focused);
                 return;
@@ -401,6 +413,12 @@ fn handle_invoke(invoke: Invoke) -> bool {
             if let Some(result) = command.run(&mut owner, invoke.message.payload(), focused) {
                 if matches!(command, Command::Unlock | Command::Lock) {
                     state.advance();
+                }
+                #[cfg(feature = "native-local-host")]
+                if matches!(command, Command::Search | Command::Select | Command::Reveal)
+                    && let Some(session) = owner.session.as_mut()
+                {
+                    session.activity = std::time::Instant::now();
                 }
                 invoke.resolver.resolve(result);
                 drop(owner);
@@ -471,7 +489,10 @@ fn launch(state: DemoState, context: tauri::Context<tauri::Wry>) -> tauri::Resul
                 });
             #[cfg(feature = "native-local-host")]
             let window = if app.state::<DemoState>().backend.is_some() {
-                window.initialization_script("window.__DEEPHATCH_LOCAL__ = true;")
+                window.initialization_script(format!(
+                    "window.__DEEPHATCH_LOCAL__ = true; window.__DEEPHATCH_IDLE__ = {};",
+                    local::IDLE.as_secs()
+                ))
             } else {
                 window
             };
@@ -486,6 +507,10 @@ fn launch(state: DemoState, context: tauri::Context<tauri::Wry>) -> tauri::Resul
             #[cfg(feature = "native-demo-smoke")]
             let window = window.on_document_title_changed(smoke::document_title_changed);
             let _window = window.build()?;
+            #[cfg(feature = "native-local-host")]
+            if app.state::<DemoState>().backend.is_some() {
+                local::start_guard(app.handle())?;
+            }
             #[cfg(feature = "native-demo-smoke")]
             smoke::focus(&_window);
             Ok(())

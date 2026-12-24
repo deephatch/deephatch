@@ -205,3 +205,132 @@ test("local login clears input on blur, failure, pending lock and successful unl
     await browser.close();
   }
 });
+
+test("local renderer exposes keyboard focus and revocation in Chromium's accessibility tree",
+  { skip: !playwright }, async () => {
+    const browser = await require(playwright).chromium.launch();
+    try {
+      const context = await browser.newContext({ offline: true });
+      const page = await context.newPage();
+      page.setDefaultTimeout(4000);
+      const unexpected = [];
+      page.on("pageerror", error => unexpected.push(error.message));
+      await page.route("**/*", route => {
+        const url = new URL(route.request().url());
+        const asset = files[url.pathname];
+        if (url.origin !== "https://native-demo.test" || !asset) {
+          unexpected.push(url.pathname);
+          return route.abort();
+        }
+        return route.fulfill({ contentType: asset[1], body: readFileSync(path.join(assets, asset[0])) });
+      });
+      await page.addInitScript(() => {
+        window.__DEEPHATCH_LOCAL__ = true;
+        window.__DEEPHATCH_QUICK__ = "Shortcut unavailable";
+        let failed = false;
+        window.__TAURI__ = {
+          event: { listen: async (name, callback) => {
+            if (name === "demo-locked") window.revoke = callback;
+          } },
+          core: { async invoke(command, fields) {
+            if (command === "demo_unlock") {
+              await new Promise(resolve => { window.resume = resolve; });
+              return { session: "synthetic-session" };
+            }
+            if (command === "demo_search") {
+              if (!failed) {
+                failed = true;
+                throw new Error("private IPC failure");
+              }
+              if (fields.query) return [];
+              return ["north", "south"].map(id => ({ id, title: "Twin", kind: "secure_note" }));
+            }
+            if (command === "demo_reveal") {
+              return { id: fields.id, title: "Twin", kind: "secure_note", fields: [], note: "Synthetic contents" };
+            }
+          } },
+        };
+      });
+      const session = await context.newCDPSession(page);
+      await session.send("Accessibility.enable");
+      const property = (node, name) => node.properties?.find(p => p.name === name)?.value.value;
+      async function tree() {
+        const { nodes } = await session.send("Accessibility.getFullAXTree");
+        const exposed = nodes.filter(node => !node.ignored);
+        assert.doesNotMatch(JSON.stringify(exposed), /private IPC failure|synthetic-session|fixture-password/);
+        return exposed;
+      }
+      async function focused(role, name) {
+        const active = (await tree()).filter(node => property(node, "focused") && node.role.value !== "RootWebArea");
+        assert.deepEqual(active.map(node => [node.role.value, node.name.value]), [[role, name]]);
+        return active[0];
+      }
+      const press = key => page.keyboard.press(key);
+      await page.goto("https://native-demo.test/");
+      await page.waitForFunction(() => document.activeElement.id === "password");
+      const password = await focused("textbox", "Sample password");
+      assert.match(password.description.value, /generated sample password/);
+      await page.keyboard.insertText("fixture-password");
+      await focused("textbox", "Sample password");
+      await press("Enter");
+      await page.waitForFunction(() => typeof window.resume === "function");
+      const lock = await focused("button", "Lock");
+      assert.match(lock.description.value, /Syncing local vault/);
+      assert.equal(property(lock, "keyshortcuts"), "Escape");
+      await page.evaluate(() => window.resume());
+      await page.getByRole("button", { name: "Retry search" }).waitFor();
+      const search = await focused("searchbox", "Search item titles");
+      assert.match(search.description.value, /Down Arrow.*Enter/);
+      const failedSearch = await tree();
+      const error = failedSearch.find(node => node.name.value === "Couldn’t load vault items.");
+      const status = failedSearch.find(node => node.nodeId === error.parentId);
+      assert.equal(status.role.value, "status");
+      assert.equal(property(status, "live"), "polite");
+      await press("Tab");
+      await focused("button", "Retry search");
+      await press("Enter");
+      await page.getByText("2 results").waitFor();
+      await focused("searchbox", "Search item titles");
+      await page.keyboard.insertText("absent");
+      await page.getByText("No items match this search.").waitFor();
+      assert.doesNotMatch(JSON.stringify(await tree()), /Twin/);
+      await press("Home");
+      await press("Shift+End");
+      await press("Backspace");
+      await page.getByText("2 results").waitFor();
+      await press("ArrowDown");
+      await focused("button", "Twin Secure note north");
+      await press("End");
+      const south = await focused("button", "Twin Secure note south");
+      assert.equal(property(south, "pressed"), "false");
+      await press("Enter");
+      await page.getByRole("button", { name: "Reveal note" }).waitFor();
+      assert.equal(property(await focused("button", "Twin Secure note south"), "pressed"), "true");
+      await press("Tab");
+      assert.equal(property(await focused("button", "Reveal note"), "expanded"), false);
+      assert.doesNotMatch(JSON.stringify(await tree()), /Synthetic contents/);
+      await press("Space");
+      await page.getByText("Synthetic contents").waitFor();
+      assert.equal(property(await focused("button", "Hide note"), "expanded"), true);
+      const revealed = await tree();
+      const detail = revealed.find(node => node.name.value === "Synthetic contents");
+      assert.equal(detail.role.value, "StaticText");
+      for (let node = detail; node; node = revealed.find(parent => parent.nodeId === node.parentId)) {
+        assert.equal(property(node, "live"), undefined);
+      }
+      await press("Space");
+      assert.doesNotMatch(JSON.stringify(await tree()), /Synthetic contents/);
+      await press("Shift+Tab");
+      await focused("button", "Twin Secure note south");
+      await press("Tab");
+      await press("Enter");
+      await page.getByText("Synthetic contents").waitFor();
+      await page.evaluate(() => window.revoke({ payload: "timeout" }));
+      const locked = await focused("textbox", "Sample password");
+      assert.match(locked.description.value, /locked after inactivity/);
+      assert.doesNotMatch(JSON.stringify(await tree()), /Twin|Synthetic contents|Search item titles|Hide note/);
+      assert.deepEqual(unexpected, []);
+    } finally {
+      await browser.close();
+    }
+  });
