@@ -4,7 +4,7 @@ Pushing to a same-repository branch with an open PR currently launches two copie
 
 ## What Changes
 
-Limit push triggers for Verify and Desktop preview to main. Retain all PR bases and cover edits so stacked PRs can be retargeted. Keep the six existing job names and the independent synthetic clipboard proof.
+Limit push triggers for Verify and Desktop preview to main. Retain all PR bases and cover edits so stacked PRs can be retargeted. Use the standard macOS 26 Apple Silicon image as a capacity fallback for both matrices. Keep all six jobs, their OS-specific names and the independent synthetic clipboard proof.
 
 ## Capabilities
 
@@ -14,4 +14,4 @@ Limit push triggers for Verify and Desktop preview to main. Retain all PR bases 
 
 ## Impact
 
-Standalone feature pushes lose automatic matrix feedback until a PR opens. Draft PRs provide early feedback. No repository permissions, rulesets or runner versions change.
+Standalone feature pushes lose automatic matrix feedback until a PR opens. Draft PRs provide early feedback. The two macOS check names follow the new runner label. The change leaves repository permissions and rulesets untouched. Align required check names separately before merging.

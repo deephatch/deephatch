@@ -32,5 +32,5 @@ class RequiredCiTests(unittest.TestCase):
                 self.assertIn("permissions:\n  contents: read\n", header)
                 self.assertIn("jobs:\n  " + job + ":\n    name: " + label + " (${{ matrix.os }})\n", header)
                 self.assertIn("    runs-on: ${{ matrix.os }}\n", header)
-                self.assertIn("        os: [ubuntu-24.04, macos-15, windows-2025]\n", header)
+                self.assertIn("        os: [ubuntu-24.04, macos-26, windows-2025]\n", header)
                 self.assertNotRegex(header, r"(?m)^\s*(if|exclude|continue-on-error|concurrency):")

@@ -2,7 +2,7 @@
 
 ### Requirement: Required cross-platform CI
 
-Verify and Desktop preview SHALL run their existing Ubuntu, macOS and Windows job names on main pushes and on PR open, synchronize, reopen and edit events for every base branch.
+Verify and Desktop preview SHALL run Foundation and Desktop build respectively on `ubuntu-24.04`, `macos-26` and `windows-2025` with the runner label in each check name on main pushes and on PR open, synchronize, reopen and edit events for every base branch.
 
 #### Scenario: Feature branch update
 

@@ -13,7 +13,7 @@ WORKFLOW = (Path(__file__).resolve().parents[1] / ".github/workflows/desktop-pre
 class HostedWebviewTests(unittest.TestCase):
     def test_runtime_smokes_run_after_shell_build_with_pinned_tools(self):
         self.assertIn("name: Desktop build (${{ matrix.os }})", WORKFLOW)
-        self.assertIn("os: [ubuntu-24.04, macos-15, windows-2025]", WORKFLOW)
+        self.assertIn("os: [ubuntu-24.04, macos-26, windows-2025]", WORKFLOW)
         self.assertIn("permissions:\n  contents: read", WORKFLOW)
         self.assertIn("persist-credentials: false", WORKFLOW)
         self.assertRegex(WORKFLOW, r"actions/setup-python@[a-f0-9]{40}\b")
