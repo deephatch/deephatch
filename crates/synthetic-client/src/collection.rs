@@ -2,7 +2,7 @@
 
 use bitwarden_crypto::{EncString, KeyStore};
 use deephatch_core::vault_browse::{
-    BrowseCollection, BrowseInputError, BrowseItem, UnsupportedItemKind,
+    BrowseCollection, BrowseInputError, BrowseItem, RecordKind, UnsupportedItemKind,
 };
 use deephatch_fixture_prelogin::sync::{FixtureSyncItem, FixtureSyncItemKind as Kind};
 use deephatch_prelogin::fixture_login::FixtureUnlock;
@@ -43,8 +43,26 @@ pub(crate) fn open_collection(
                     return Ok(BrowseItem::SecureNote { id, title, notes });
                 }
                 Kind::Login => UnsupportedItemKind::Login,
-                Kind::Card => UnsupportedItemKind::Card,
-                Kind::Identity => UnsupportedItemKind::Identity,
+                Kind::Card | Kind::Identity => {
+                    let kind = if item.kind() == Kind::Card {
+                        RecordKind::Card
+                    } else {
+                        RecordKind::Identity
+                    };
+                    let mut fields = Vec::new();
+                    for (name, encrypted) in item.encrypted_fields() {
+                        let value = decrypt(encrypted)?;
+                        if !value.is_empty() {
+                            fields.push((name.to_owned(), value));
+                        }
+                    }
+                    return Ok(BrowseItem::Record {
+                        id,
+                        title,
+                        kind,
+                        fields,
+                    });
+                }
                 Kind::SshKey => UnsupportedItemKind::SshKey,
             };
             Ok(BrowseItem::Unsupported { id, title, kind })

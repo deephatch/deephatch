@@ -49,7 +49,10 @@ test("packaged renderer supports keyboard selection and clears the DOM on lock",
           }
           if (command === "demo_select") selected = rows.find(row => row.id === fields.id);
           if (command === "demo_reveal") {
-            const detail = { ...selected, note: "Synthetic detail for " + selected.id, fields: [] };
+            const detail = selected.kind === "secure_note"
+              ? { ...selected, note: "Synthetic detail for " + selected.id, fields: [] }
+              : { ...selected, note: "", fields: selected.kind === "card"
+                ? [{ label: "Holder", value: "<b>Sample name</b>" }] : [] };
             if (ipc.holdReveal) await new Promise(resolve => { resolveReveal = resolve; });
             return detail;
           }
@@ -95,10 +98,26 @@ test("packaged renderer supports keyboard selection and clears the DOM on lock",
     assert.equal(await page.locator("#search").inputValue(), "");
 
     await open.click();
+    await page.evaluate(() => { window.fixture.holdReveal = false; });
     await query.fill("card");
     await list.getByText("Sample card").click();
-    await page.getByText("Card details are unavailable in this sample vault.").waitFor();
-    assert.equal(await reveal.count(), 0);
+    await page.getByRole("button", { name: "Reveal card details" }).waitFor();
+    assert.doesNotMatch(await page.locator("body").textContent(), /Sample name/);
+    await page.keyboard.press("Tab");
+    assert.equal(await focused.innerText(), "Reveal card details");
+    await page.keyboard.press("Space");
+    await page.getByText("<b>Sample name</b>", { exact: true }).waitFor();
+    assert.equal(await page.locator("#item-fields b").count(), 0);
+    await page.keyboard.press("Enter");
+    assert.doesNotMatch(await page.locator("body").textContent(), /Sample name/);
+    await page.keyboard.press("Enter");
+    await page.locator("#item-fields dd").waitFor();
+    await query.fill("identity");
+    assert.doesNotMatch(await page.locator("body").textContent(), /Sample name/);
+    await list.getByText("Sample identity").click();
+    await page.getByRole("button", { name: "Reveal identity details" }).click();
+    await page.getByText("No identity details are available for this item.").waitFor();
+    assert.equal(await page.locator("#item-fields").textContent(), "");
     await query.fill("absent");
     await page.getByText("No items match this search.").waitFor();
     await page.setViewportSize({ width: 450, height: 650 });
@@ -242,10 +261,15 @@ test("local renderer exposes keyboard focus and revocation in Chromium's accessi
                 failed = true;
                 throw new Error("private IPC failure");
               }
+              if (fields.query === "person") return [{ id: "person", title: "Example", kind: "identity" }];
               if (fields.query) return [];
               return ["north", "south"].map(id => ({ id, title: "Twin", kind: "secure_note" }));
             }
             if (command === "demo_reveal") {
+              if (fields.id === "person") return {
+                id: "person", title: "Example", kind: "identity", note: "",
+                fields: [{ label: "Name", value: "Example Person" }],
+              };
               return { id: fields.id, title: "Twin", kind: "secure_note", fields: [], note: "Synthetic contents" };
             }
           } },
@@ -325,10 +349,33 @@ test("local renderer exposes keyboard focus and revocation in Chromium's accessi
       await press("Tab");
       await press("Enter");
       await page.getByText("Synthetic contents").waitFor();
+      await press("Control+f");
+      await page.keyboard.insertText("person");
+      await page.getByText("1 result").waitFor();
+      await press("ArrowDown");
+      await press("Enter");
+      await page.getByRole("button", { name: "Reveal identity details" }).waitFor();
+      await press("Tab");
+      assert.equal(property(await focused("button", "Reveal identity details"), "expanded"), false);
+      assert.doesNotMatch(JSON.stringify(await tree()), /Example Person|Synthetic contents/);
+      await press("Enter");
+      await page.getByText("Example Person").waitFor();
+      assert.equal(property(await focused("button", "Hide identity details"), "expanded"), true);
+      const identity = await tree();
+      const value = identity.find(node => node.name.value === "Example Person");
+      assert.equal(value.role.value, "StaticText");
+      for (let node = value; node; node = identity.find(parent => parent.nodeId === node.parentId)) {
+        assert.equal(property(node, "live"), undefined);
+      }
+      await press("Space");
+      assert.doesNotMatch(JSON.stringify(await tree()), /Example Person/);
+      await press("Enter");
+      await page.getByText("Example Person").waitFor();
       await page.evaluate(() => window.revoke({ payload: "timeout" }));
+      assert.equal(await page.locator("#item-fields").textContent(), "");
       const locked = await focused("textbox", "Sample password");
       assert.match(locked.description.value, /locked after inactivity/);
-      assert.doesNotMatch(JSON.stringify(await tree()), /Twin|Synthetic contents|Search item titles|Hide note/);
+      assert.doesNotMatch(JSON.stringify(await tree()), /Twin|Example Person|Synthetic contents|Search item titles|Hide note/);
       assert.deepEqual(unexpected, []);
     } finally {
       await browser.close();

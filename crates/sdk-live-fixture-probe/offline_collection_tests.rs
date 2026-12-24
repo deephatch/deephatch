@@ -3,8 +3,7 @@ use bitwarden_crypto::{EncString, KeyStore, PrimitiveEncryptable};
 use deephatch_core::{
     clipboard_expiry::{ConditionalClear, ConditionalClearResult},
     vault_browse::{
-        BrowseCollection, BrowseDetail, BrowseError, BrowseItemKind, TitleSearchError,
-        UnsupportedItemKind,
+        BrowseCollection, BrowseDetail, BrowseError, BrowseItemKind, RecordKind, TitleSearchError,
     },
     vault_service::VaultService,
 };
@@ -108,13 +107,21 @@ fn fixture() -> (FixtureUnlock, Value) {
                     cipher["notes"] = json!(notes.to_string());
                     cipher["secureNote"] = json!({"type": 0});
                 }
-                "card" => {
-                    cipher["type"] = json!(3);
-                    cipher["card"] = json!({"number": "ignored synthetic detail"});
-                }
-                "identity" => {
-                    cipher["type"] = json!(4);
-                    cipher["identity"] = json!({"firstName": "ignored synthetic detail"});
+                name @ ("card" | "identity") => {
+                    cipher["type"] = json!(if name == "card" { 3 } else { 4 });
+                    let data: Value = serde_json::from_str(include_str!(
+                        "../../dev/vaultwarden/demo-details.json"
+                    ))
+                    .unwrap();
+                    cipher[name] = json!({});
+                    for (field, value) in data[name].as_object().unwrap() {
+                        let encrypted: EncString = value
+                            .as_str()
+                            .unwrap()
+                            .encrypt(&mut context, key)
+                            .expect("encrypt field");
+                        cipher[name][field] = json!(encrypted.to_string());
+                    }
                 }
                 _ => panic!("unsupported synthetic dataset kind"),
             }
@@ -146,18 +153,12 @@ fn fixture_collection_browses_searches_and_locks() {
         .publish_browse_summaries(&permit, |items| {
             assert_eq!(items.len(), 5);
             assert!(items[0].id == "synthetic-card", "unexpected first item ID");
-            assert_eq!(
-                items[0].kind,
-                BrowseItemKind::Unsupported(UnsupportedItemKind::Card)
-            );
+            assert_eq!(items[0].kind, BrowseItemKind::Record(RecordKind::Card));
             assert!(
                 items[1].id == "synthetic-identity",
                 "unexpected second item ID"
             );
-            assert_eq!(
-                items[1].kind,
-                BrowseItemKind::Unsupported(UnsupportedItemKind::Identity)
-            );
+            assert_eq!(items[1].kind, BrowseItemKind::Record(RecordKind::Identity));
         })
         .unwrap();
 
@@ -202,13 +203,26 @@ fn fixture_collection_browses_searches_and_locks() {
                         assert!(expected["title"] == title, "unexpected note title");
                         assert!(expected["notes"] == notes, "unexpected note body");
                     }
-                    BrowseDetail::Unsupported { id, title, kind } => {
+                    BrowseDetail::Unsupported { .. } => panic!("unexpected kind"),
+                    BrowseDetail::Record {
+                        id,
+                        title,
+                        kind,
+                        fields,
+                    } => {
+                        let data: Value = serde_json::from_str(include_str!(
+                            "../../dev/vaultwarden/demo-details.json"
+                        ))
+                        .unwrap();
+                        let source = &data[expected["kind"].as_str().unwrap()];
+                        assert_eq!(fields.len(), source.as_object().unwrap().len());
+                        assert!(fields.iter().all(|(name, value)| source[name] == *value));
                         assert!(expected["id"] == id, "unexpected detail ID");
                         assert!(expected["title"] == title, "unexpected item title");
                         assert!(matches!(
                             (expected["kind"].as_str(), kind),
-                            (Some("card"), UnsupportedItemKind::Card)
-                                | (Some("identity"), UnsupportedItemKind::Identity)
+                            (Some("card"), RecordKind::Card)
+                                | (Some("identity"), RecordKind::Identity)
                         ));
                     }
                 })
@@ -244,7 +258,21 @@ fn a_bad_field_or_user_key_prevents_collection_publication() {
     invalid_key["ciphers"][4]["key"] = wire["ciphers"][2]["notes"].clone();
     let mut unverified_note = wire.clone();
     unverified_note["ciphers"][3]["notes"] = wire["ciphers"][2]["notes"].clone();
+    let mut bad_card = wire.clone();
+    bad_card["ciphers"][1]["card"]["number"] = wire["ciphers"][4]["name"].clone();
+    let mut bad_identity = wire.clone();
+    bad_identity["ciphers"][4]["identity"]["email"] = wire["ciphers"][1]["name"].clone();
     for (wire, password, error) in [
+        (
+            bad_card,
+            PASSWORD,
+            CollectionError::Sdk(SdkError::Decryption),
+        ),
+        (
+            bad_identity,
+            PASSWORD,
+            CollectionError::Sdk(SdkError::Decryption),
+        ),
         (
             duplicate,
             PASSWORD,

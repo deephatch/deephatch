@@ -2,6 +2,7 @@
 
 import contextlib
 import io
+import json
 from pathlib import Path
 import tempfile
 import traceback
@@ -12,7 +13,26 @@ from dev.vaultwarden import synthetic_dataset
 
 
 class SyntheticVaultDatasetTests(unittest.TestCase):
-    def test_manifest_has_distinct_notes_duplicate_titles_and_unsupported_kinds(self):
+    def test_populated_demo_details_are_separate_from_live_data(self):
+        demo = synthetic_dataset.load_demo_details()
+        live = synthetic_dataset.load_dataset()
+        self.assertEqual(demo["card"]["number"], "0000000000000000")
+        self.assertEqual(demo["identity"]["email"], "alex@example.invalid")
+        for kind in demo:
+            self.assertEqual(set(live["synthetic-" + kind]), {"id", "kind", "title"})
+
+    def test_invalid_demo_values_are_rejected_with_fixed_diagnostics(self):
+        for name, value in [("email", "marker"), ("number", "é" * 257),
+                            ("number", "marker\n"), ("number", 0), ("number", "")]:
+            demo = synthetic_dataset.load_demo_details()
+            demo["card"][name] = value
+            with patch.object(synthetic_dataset, "_DEMO_DETAILS") as path:
+                path.read_text.return_value = json.dumps(demo)
+                with self.assertRaises(synthetic_dataset.DatasetError) as error:
+                    synthetic_dataset.load_demo_details()
+                self.assertEqual(str(error.exception), "Synthetic vault dataset is invalid.")
+
+    def test_manifest_has_distinct_notes_duplicate_titles_and_summary_only_records(self):
         dataset = synthetic_dataset.load_dataset()
         notes = [item for item in dataset.values() if item["kind"] == "secure_note"]
         duplicates = [item for item in notes if item["title"] == "Shared title"]

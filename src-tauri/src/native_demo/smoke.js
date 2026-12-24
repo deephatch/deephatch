@@ -32,6 +32,7 @@
     byId("lock").hidden && rows().length === 0 && byId("search").value === "" &&
     byId("item-id").textContent === "" && byId("detail-title").textContent === "" &&
     byId("note-body").hidden && byId("note-body").textContent === "" &&
+    byId("revealed-content").hidden && !byId("item-fields").childElementCount &&
     (!live || byId("password").value === "");
   const open = async () => {
     if (live) {
@@ -49,7 +50,7 @@
   try {
     const controls = [
       "gate", "workspace", "lock", "unlock", "items", "search", "item-id",
-      "detail-title", "note-body", "reveal",
+      "detail-title", "note-body", "reveal", "revealed-content", "item-fields",
     ];
     await waitFor(() => controls.every((id) => byId(id)));
 
@@ -75,8 +76,31 @@
     await open();
     assert(document.activeElement === byId("search"));
 
+    stage = "reveal";
+    const fields = byId("item-fields");
+    const reveal = byId("reveal");
+    for (const kind of ["card", "identity"]) {
+      const row = rows().find(item => item.querySelector(".item-title").textContent === "Sample " + kind);
+      row.click();
+      await waitFor(() => byId("item-id").textContent === row.dataset.item);
+      assert(!fields.childElementCount && reveal.textContent === "Reveal " + kind + " details");
+      reveal.click();
+      await waitFor(() => reveal.getAttribute("aria-expanded") === "true");
+      assert(byId("note-body").hidden && !byId("note-body").textContent);
+      if (live) {
+        assert(!fields.childElementCount &&
+          byId("note-status").textContent === "No " + kind + " details are available for this item.");
+      } else {
+        const values = [...fields.querySelectorAll("dd")].map(value => value.textContent);
+        assert(!fields.hidden && values.includes(kind === "card" ? "0000000000000000" : "alex@example.invalid"));
+      }
+      reveal.click();
+      assert(!fields.childElementCount && reveal.getAttribute("aria-expanded") === "false");
+    }
+
     stage = "search";
     const search = byId("search");
+    search.focus();
     search.value = "Shared";
     search.dispatchEvent(new InputEvent("input", { bubbles: true, data: "Shared" }));
     await waitFor(() => rows().length === 2);

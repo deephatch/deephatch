@@ -1,0 +1,22 @@
+{
+  "card": {
+    "cardholderName": "Alex Example",
+    "brand": "Visa",
+    "number": "0000000000000000",
+    "expMonth": "12",
+    "expYear": "2030",
+    "code": "123"
+  },
+  "identity": {
+    "firstName": "Alex",
+    "lastName": "Example",
+    "email": "alex@example.invalid",
+    "phone": "555-0100",
+    "company": "Example",
+    "address1": "123 Example Lane",
+    "city": "Sample",
+    "state": "CA",
+    "postalCode": "00000",
+    "country": "US"
+  }
+}

@@ -2,7 +2,7 @@ const kinds = Object.freeze({ secure_note: "Secure note", card: "Card", identity
 const wakeGapMs = 2500;
 const emptyState = () => ({
   phase: "locked", query: "", rows: [], search: "idle", selected: null,
-  detail: "idle", reveal: "hidden", note: "", notice: "",
+  detail: "idle", reveal: "hidden", note: "", fields: [], notice: "",
 });
 
 function validRows(rows) {
@@ -10,6 +10,12 @@ function validRows(rows) {
     row && typeof row.id === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(row.id) &&
     typeof row.title === "string" && row.title.length <= 4096 && Object.hasOwn(kinds, row.kind)
   ) && new Set(rows.map(row => row.id)).size === rows.length;
+}
+
+function validField(field) {
+  return field && typeof field.label === "string" && field.label.trim() && field.label.length <= 64 &&
+    typeof field.value === "string" && field.value.length > 0 && field.value.length <= 512 &&
+    new TextEncoder().encode(field.value).length <= 512 && !/\p{Cc}/u.test(field.label + field.value);
 }
 
 export function createDemoSession(bridge, view, now = Date.now) {
@@ -39,6 +45,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
     state.detail = "idle";
     state.reveal = "hidden";
     state.note = "";
+    state.fields = [];
   };
 
   async function lock(message = "", notifyNative = true) {
@@ -214,28 +221,31 @@ export function createDemoSession(bridge, view, now = Date.now) {
   }
 
   async function toggleReveal() {
-    if (!pulse() || state.phase !== "open" || state.detail !== "ready" ||
-        state.selected?.kind !== "secure_note") return;
+    if (!pulse() || state.phase !== "open" || state.detail !== "ready" || !state.selected) return;
     const request = ++revealVersion;
     if (state.reveal === "visible" || state.reveal === "loading") {
       state.note = "";
+      state.fields = [];
       state.reveal = "hidden";
       render();
       return;
     }
     const started = epoch;
-    const { id, title } = state.selected;
+    const { id, title, kind } = state.selected;
     state.reveal = "loading";
     render();
     try {
       const detail = await bridge.invoke("demo_reveal", { session, id });
       if (started !== epoch || request !== revealVersion || !pulse()) return;
-      if (detail?.id !== id || detail.title !== title || detail.kind !== "secure_note" ||
-          typeof detail.note !== "string" || detail.note.length > 32768 ||
-          !Array.isArray(detail.fields) || detail.fields.length !== 0) {
+      if (detail?.id !== id || detail.title !== title || detail.kind !== kind ||
+          !Array.isArray(detail.fields) || detail.fields.length > 32 ||
+          (kind === "secure_note"
+            ? typeof detail.note !== "string" || detail.note.length > 32768 || detail.fields.length !== 0
+            : detail.note !== "" || !detail.fields.every(validField))) {
         throw new Error("invalid native result");
       }
       state.note = detail.note;
+      state.fields = detail.fields;
       state.reveal = "visible";
     } catch {
       if (started !== epoch || request !== revealVersion || !pulse()) return;
@@ -383,7 +393,7 @@ function createView(doc, local, shortcut, idleSeconds) {
       results.textContent = {
         idle: "", loading: "Loading vault items…", error: "Couldn’t load vault items.",
         "too-long": "Search is too long. Shorten the query.",
-        ready: readyWithItems ? state.rows.length + " results" :
+        ready: readyWithItems ? (state.rows.length === 1 ? "1 result" : state.rows.length + " results") :
           state.query ? "No items match this search." : "The sample vault is empty.",
       }[state.search];
 
@@ -400,19 +410,34 @@ function createView(doc, local, shortcut, idleSeconds) {
       element("placeholder-description").hidden = state.detail !== "idle" || !state.rows.length;
       element("detail-status").textContent = state.detail === "error" ? "Couldn’t select that item. Try again." : "";
 
-      element("note-card").hidden = !note;
-      element("unsupported").hidden = !ready || note;
-      element("unsupported").textContent = ready && !note ?
-        kinds[state.selected.kind] + " details are unavailable in this sample vault." : "";
-      const revealed = note && state.reveal === "visible";
+      const subject = note ? "note" : ready ? kinds[state.selected.kind].toLowerCase() + " details" : "";
+      const revealed = ready && state.reveal === "visible";
+      element("note-card").hidden = !ready;
+      element("note-label").textContent = note ? "Secure note" : ready ? kinds[state.selected.kind] + " details" : "";
       const button = element("reveal");
       button.setAttribute("aria-expanded", String(revealed));
-      button.textContent = revealed ? "Hide note" : state.reveal === "loading" ? "Cancel reveal" : "Reveal note";
-      element("note-body").hidden = !revealed;
-      element("note-body").textContent = revealed ? state.note : "";
-      element("note-status").textContent = note ? {
-        hidden: "Note contents are hidden.", visible: "", loading: "Loading note…",
-        error: "Couldn’t reveal the note. Try again.",
+      button.textContent = state.reveal === "loading" ? "Cancel reveal" : (revealed ? "Hide " : "Reveal ") + subject;
+      element("revealed-content").hidden = !revealed;
+      element("note-body").hidden = !revealed || !note;
+      element("note-body").textContent = revealed && note ? state.note : "";
+      const fields = element("item-fields");
+      fields.replaceChildren();
+      fields.hidden = !revealed || note || !state.fields.length;
+      if (!fields.hidden) {
+        for (const { label, value } of state.fields) {
+          const term = doc.createElement("dt");
+          term.textContent = label;
+          const definition = doc.createElement("dd");
+          definition.dir = "auto";
+          definition.textContent = value;
+          fields.append(term, definition);
+        }
+      }
+      element("note-status").textContent = ready ? {
+        hidden: note ? "Note contents are hidden." : "Details are hidden.",
+        visible: !note && !state.fields.length ? "No " + subject + " are available for this item." : "",
+        loading: "Loading " + subject + "…",
+        error: "Couldn’t reveal the " + subject + ". Try again.",
       }[state.reveal] : "";
     },
   };
