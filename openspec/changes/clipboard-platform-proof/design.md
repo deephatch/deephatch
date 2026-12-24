@@ -1,0 +1,29 @@
+## Context
+
+Clipboard managers can retain a copy independently. Markers express intent only. Reading back text would expose other applications' data and would fail to distinguish identical replacements.
+
+## Goals / Non-Goals
+
+Exercise ownership, stale timers, exclusion and simulated lock or suspend cleanup. Do not install an application backend, subscribe to actual power events, inspect user clipboard contents or authorize distribution.
+
+## Decisions
+
+### Isolation
+
+Use explicit GitHub-hosted jobs in this repository, a step-specific opt-in and platform checks. These prevent accidental local execution. Environment variables can be forged and provide no security boundary against a malicious caller. Run Windows and GTK probes only through the dedicated workflow. The GTK job also requires a new Xvfb display. No payload reads, real secrets, caches or uploaded artifacts.
+
+### Windows
+
+Use a message-only window and eagerly allocated Unicode text plus the three [history and cloud hints](https://learn.microsoft.com/en-us/windows/win32/dataxchg/clipboard-formats#cloud-clipboard-and-clipboard-history). Refuse the initial write if an owner exists, format count is nonzero or enumeration fails. Subsequent writes require our previous state. Require a nonzero [sequence number](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getclipboardsequencenumber) stable across close. Delayed rendering and arbitrary sequence wrap are outside this short experiment.
+
+The Rust driver passes synthetic instants to the actual policy. Its worker holds [OpenClipboard](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-openclipboard) continuously across matching the sequence and owner, a second process attempting to open, rechecking identity and emptying. Another test holds an external open before cleanup. A final process republishes the exact fixture and markers. Verify the changed sequence and available formats survive cleanup. Leave that fixture to hosted VM disposal.
+
+### macOS and Linux
+
+Compile `swiftc dev/clipboard/named.swift -o /tmp/dh-named-proof` and run the resulting executable for the named-board observation. A random UUID scopes both processes. AppKit [changeCount](https://developer.apple.com/documentation/appkit/nspasteboard/changecount) detects replacement. The only clear starts a synthetic write, and the creator releases the private board at exit.
+
+GTK4 observes [is_local](https://docs.gtk.org/gdk4/method.Clipboard.is_local.html) and an advisory MIME type across writers. No separate check and clear is safe on this evidence. Virtual X11 does not prove a GNOME Wayland session or clipboard-manager behavior.
+
+## Risks / Trade-offs
+
+A pre-populated Windows runner, a missing GUI session or unexpected sequence transitions can fail the job. Preserve the failure for investigation and keep application copy disabled. A successful job is scoped to that runner and those eager formats. A production adapter still needs platform review, lifecycle integration and a safe token lifetime.
