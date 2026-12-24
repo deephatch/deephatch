@@ -8,7 +8,7 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from hosted import check_runner, require
+from hosted import check_runner, require, verify_closed_write, windows_text_formats
 
 check_runner("Windows")
 require(sys.platform == "win32")
@@ -50,7 +50,7 @@ formats = [
     (register("ExcludeClipboardContentFromMonitorProcessing"), bytes(4)),
     (register("CanIncludeInClipboardHistory"), bytes(4)),
     (register("CanUploadToCloudClipboard"), bytes(4)),
-    (13, "Synthetic DeepHatch fixture\0".encode("utf-16-le")),  # CF_UNICODETEXT
+    *windows_text_formats(),
 ]
 require(all(fmt for fmt, _ in formats))
 
@@ -93,8 +93,7 @@ def write(expected, source):
         require(all(present(fmt) for fmt, _ in formats))
     finally:
         require(close())
-    require(sequence() == current)
-    return current
+    return verify_closed_write(current, sequence(), window, owner())
 
 
 def child(*args):

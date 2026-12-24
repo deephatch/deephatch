@@ -15,6 +15,21 @@ PROBES = ROOT / "dev" / "clipboard"
 
 
 class ClipboardProofTests(unittest.TestCase):
+    def test_eager_windows_text_formats_match(self):
+        fixture = runpy.run_path(str(PROBES / "hosted.py"))["windows_text_formats"]
+        formats = dict(fixture())
+        self.assertEqual(set(formats), {1, 7, 13, 16})
+        for fmt, encoding in ((1, "cp1252"), (7, "cp437"), (13, "utf-16-le")):
+            self.assertEqual(formats[fmt].decode(encoding), "Synthetic DeepHatch fixture\0")
+        self.assertEqual(formats[16], (0x0409).to_bytes(4, "little"))
+
+    def test_windows_write_rejects_any_close_transition(self):
+        verify = runpy.run_path(str(PROBES / "hosted.py"))["verify_closed_write"]
+        self.assertEqual(verify(12, 12, 42, 42), 12)
+        for args in ((12, 13, 42, 42), (12, 12, 42, 43), (0, 0, 42, 42), (12, 12, 42, None)):
+            with self.subTest(args=args), self.assertRaises(RuntimeError):
+                verify(*args)
+
     def test_hosted_gate_requires_every_condition(self):
         gate = runpy.run_path(str(PROBES / "hosted.py"))["check_runner"]
         for platform in ("Windows", "Linux"):
