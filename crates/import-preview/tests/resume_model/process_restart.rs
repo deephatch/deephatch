@@ -4,7 +4,7 @@ use super::*;
 use std::{
     env,
     fs::{self, File, OpenOptions},
-    io::{Read, Write},
+    io::{Read, Seek, SeekFrom, Write},
     path::PathBuf,
     process::{self, Command},
     sync::atomic::{AtomicUsize, Ordering},
@@ -98,7 +98,9 @@ fn recover() -> Option<i32> {
             retain(&journal);
             assert_eq!(journal.begin_attachment(TARGET), Some(Parent(0)));
             retain(&journal);
-            let log = OpenOptions::new().append(true).open(SERVER).unwrap();
+            // This fixture has one writer. Request write access for Windows sync_all.
+            let mut log = OpenOptions::new().write(true).open(SERVER).unwrap();
+            log.seek(SeekFrom::End(0)).unwrap();
             write_marker(log, SAVED);
             process::exit(STORED);
         }
@@ -165,13 +167,13 @@ impl Sandbox {
             .canonicalize()
             .unwrap()
             .join(format!("dh-restart-{}-{nonce}-{sequence}", process::id()));
-        let mut builder = fs::DirBuilder::new();
         #[cfg(unix)]
         {
             use std::os::unix::fs::DirBuilderExt;
-            builder.mode(0o700);
+            fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
         }
-        builder.create(&dir).unwrap();
+        #[cfg(not(unix))]
+        fs::create_dir(&dir).unwrap();
         Self(dir)
     }
 
