@@ -8,6 +8,8 @@ on:
       - 'src/clipboard_expiry.rs'
       - 'tests/clipboard_expiry.rs'
       - 'tests/test_clipboard_proof.py'
+      - 'tests/run_gnome_smoke.py'
+      - 'tests/test_gnome_smoke.py'
   workflow_dispatch:
 
 permissions:
@@ -37,7 +39,7 @@ jobs:
   gtk:
     if: github.repository == 'deephatch/deephatch'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
@@ -50,3 +52,24 @@ jobs:
           DEEPHATCH_CLIPBOARD_PROOF: hosted-synthetic
           GDK_BACKEND: x11
         run: xvfb-run -a /usr/bin/python3 -I -B dev/clipboard/gtk_probe.py
+
+      - name: Install GNOME Shell on the disposable Linux runner
+        run: sudo apt-get install -y --no-install-recommends gnome-shell libgl1-mesa-dri libglib2.0-bin x11-utils dbus-daemon
+      - name: Repeat GTK ownership proof in a fresh GNOME Shell session
+        timeout-minutes: 3
+        env:
+          DEEPHATCH_RUNNER_TYPE: ${{ runner.environment }}
+          DEEPHATCH_CLIPBOARD_PROOF: hosted-synthetic
+          GDK_BACKEND: x11
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          LC_ALL: C.UTF-8
+          XDG_CURRENT_DESKTOP: GNOME
+          XDG_SESSION_TYPE: x11
+          GSETTINGS_BACKEND: memory
+        run: |
+          session=$(mktemp -d)
+          trap 'rm -rf -- "$session"' EXIT
+          export HOME="$session" XDG_RUNTIME_DIR="$session/runtime"
+          unset XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME WAYLAND_DISPLAY SESSION_MANAGER
+          mkdir -m 700 "$XDG_RUNTIME_DIR"
+          xvfb-run -a dbus-run-session -- /usr/bin/python3 -B tests/run_gnome_smoke.py --clipboard

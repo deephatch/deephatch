@@ -1,5 +1,6 @@
 """Fail closed unless the same GNOME Shell manages the WebView smoke."""
 
+import os
 import unittest
 from unittest.mock import Mock, patch
 
@@ -53,3 +54,46 @@ class GnomeSmokeTests(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "isolated"):
                 smoke.main()
             start.assert_not_called()
+
+    @patch.object(smoke, "shell_version", side_effect=["46", "46", "46", None])
+    @patch.object(smoke.run_desktop_smoke, "main")
+    @patch.object(smoke.subprocess, "run")
+    @patch("builtins.print")
+    def test_clipboard_requires_same_shell_and_successful_gtk_probe(self, output, run, preview, version):
+        shell = Mock(pid=10)
+        shell.poll.return_value = None
+        smoke.verify(shell, clipboard=True)
+        run.assert_called_once_with(
+            [smoke.sys.executable, "-I", "-B", str(smoke.CLIPBOARD / "gtk_probe.py")],
+            check=True, timeout=30,
+        )
+        with self.assertRaisesRegex(SystemExit, "lost"):
+            smoke.verify(shell, clipboard=True)
+        version.side_effect = ["46"]
+        run.side_effect = smoke.subprocess.CalledProcessError(1, "gtk_probe.py")
+        with self.assertRaises(smoke.subprocess.CalledProcessError):
+            smoke.verify(shell, clipboard=True)
+        preview.assert_not_called()
+
+    def test_clipboard_guard_precedes_shell_start(self):
+        env = {
+            "GITHUB_ACTIONS": "true", "DISPLAY": ":99", "XDG_RUNTIME_DIR": "/tmp/test/runtime",
+            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/test/bus",
+            "GITHUB_REPOSITORY": "deephatch/deephatch", "DEEPHATCH_RUNNER_TYPE": "github-hosted",
+            "RUNNER_OS": "Linux", "DEEPHATCH_CLIPBOARD_PROOF": "hosted-synthetic",
+            "HOME": "/tmp/test", "GDK_BACKEND": "x11", "XDG_SESSION_TYPE": "x11",
+            "XDG_CURRENT_DESKTOP": "GNOME", "GSETTINGS_BACKEND": "memory",
+            "XAUTHORITY": "/tmp/xvfb-run.test/Xauthority",
+        }
+        with patch.dict(os.environ, env, clear=True), patch.object(smoke.subprocess, "Popen") as start:
+            for key, value in env.items():
+                with self.subTest(key=key):
+                    del os.environ[key]
+                    with self.assertRaises((RuntimeError, SystemExit)):
+                        smoke.main(["--clipboard"])
+                    os.environ[key] = value
+            start.assert_not_called()
+            with patch.object(smoke, "verify") as verify:
+                smoke.main(["--clipboard"])
+                start.assert_called_once_with(["gnome-shell"])
+                verify.assert_called_once_with(start.return_value.__enter__.return_value, clipboard=True)

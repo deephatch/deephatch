@@ -34,3 +34,10 @@ def windows_text_formats():
 def verify_closed_write(current, after, window, owner):
     require(current and current == after and window and window == owner)
     return current
+
+
+def check_virtual_x11():
+    check_runner("Linux")
+    require(os.environ.get("GDK_BACKEND") == "x11")
+    require(os.environ.get("DISPLAY", "").startswith(":"))
+    require("/xvfb-run." in os.environ.get("XAUTHORITY", ""))

@@ -12,6 +12,8 @@ The separate `src-tauri/native-live/Cargo.toml` manifest opts into the synthetic
 
 The local window clears the password field on submit and revokes authorization on lock. The Tauri IPC message can retain password bytes until the bounded worker finishes. Revocation prevents a late result from opening the vault, but it cannot interrupt a synchronous request already in progress or guarantee that every copy in WebKit or native memory was erased. Physical sleep and wake still need a separate test. Use disposable data only.
 
+The [desktop metadata inventory](docs/sdk-inventory.json) records all nine profile and target combinations with lock hashes, declared licenses, sources and resolved features. [Reproduction and interpretation](openspec/changes/record-sdk-inventory/design.md) explain why Cargo metadata also reports an inactive optional chrono path on the default desktop. Check the active dependency tree separately before interpreting any scanner result.
+
 The updated live client Cargo metadata lists 23 Bitwarden packages with a `GPL-3.0-only OR LicenseRef-Bitwarden-SDK` license expression. The optional macOS adapter adds `global-hotkey` 0.11.0 (Apache-2.0 OR MIT) and `nsworkspace` 0.2.0 (MIT). These declarations are inventory evidence only. Notices, source delivery obligations and distribution review remain open.
 
 ### Open qualification items

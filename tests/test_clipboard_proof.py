@@ -71,8 +71,11 @@ class ClipboardProofTests(unittest.TestCase):
         self.assertNotIn("pull_request", workflow)
         self.assertNotIn("secrets.", workflow)
         self.assertEqual(workflow.count("persist-credentials: false"), 2)
-        self.assertEqual(workflow.count("DEEPHATCH_RUNNER_TYPE: ${{ runner.environment }}"), 2)
-        self.assertIn("xvfb-run -a", workflow)
+        self.assertEqual(workflow.count("DEEPHATCH_RUNNER_TYPE: ${{ runner.environment }}"), 3)
+        self.assertIn("xvfb-run -a /usr/bin/python3 -I -B dev/clipboard/gtk_probe.py", workflow)
+        self.assertIn("xvfb-run -a dbus-run-session -- /usr/bin/python3 -B tests/run_gnome_smoke.py --clipboard", workflow)
+        self.assertIn('export HOME="$session" XDG_RUNTIME_DIR="$session/runtime"', workflow)
+        self.assertIn("GSETTINGS_BACKEND: memory", workflow)
         actions = re.findall(r"uses: (\S+)", workflow)
         self.assertEqual(len(actions), 3)
         for action in actions:

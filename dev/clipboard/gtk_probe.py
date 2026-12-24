@@ -1,18 +1,15 @@
 """GTK4 on a hosted virtual X11 display. Observe replacement, never clear."""
 
-import os
 from pathlib import Path
 import subprocess
 import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from hosted import check_runner, require
+from hosted import check_virtual_x11, require
 
-check_runner("Linux")
-require(sys.platform == "linux" and os.environ.get("GDK_BACKEND") == "x11")
-require(os.environ["DISPLAY"].startswith(":"))
-require("/xvfb-run." in os.environ["XAUTHORITY"])
+check_virtual_x11()
+require(sys.platform == "linux")
 
 import gi
 gi.require_version("Gdk", "4.0")
@@ -30,7 +27,14 @@ provider = Gdk.ContentProvider.new_union([
 ])
 require(board.set_content(provider))
 display.sync()
-require(board.is_local() and board.get_formats().contain_mime_type(hint))
+
+
+def has_fixture_formats():
+    formats = board.get_formats()
+    return all(formats.contain_mime_type(mime) for mime in (hint, text))
+
+
+require(board.is_local() and has_fixture_formats())
 
 if sys.argv[1:] == ["replacement"]:
     # Serve format requests from the observer until it closes the pipe.
@@ -52,7 +56,7 @@ else:
     ) as other:
         require(other.stdout.readline().strip() == "owned")
         deadline = time.monotonic() + 8
-        while board.is_local() or not board.get_formats().contain_mime_type(hint):
+        while board.is_local() or not has_fixture_formats():
             require(other.poll() is None and time.monotonic() < deadline)
             GLib.MainContext.default().iteration(False)
             time.sleep(0.01)

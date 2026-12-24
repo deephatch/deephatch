@@ -22,7 +22,9 @@ The Rust driver passes synthetic instants to the actual policy. Its worker holds
 
 Compile `swiftc dev/clipboard/named.swift -o /tmp/dh-named-proof` and run the resulting executable for the named-board observation. A random UUID scopes both processes. AppKit [changeCount](https://developer.apple.com/documentation/appkit/nspasteboard/changecount) detects replacement. The only clear starts a synthetic write, and the creator releases the private board at exit.
 
-GTK4 observes [is_local](https://docs.gtk.org/gdk4/method.Clipboard.is_local.html) and an advisory MIME type across writers. No separate check and clear is safe on this evidence. Virtual X11 does not prove a GNOME Wayland session or clipboard-manager behavior.
+GTK4 observes [is_local](https://docs.gtk.org/gdk4/method.Clipboard.is_local.html) and an advisory MIME type across writers. Run the same two-process fixture on a fresh Xvfb display under GNOME Shell after the plain X11 test. The shared desktop harness uses a temporary home, private runtime directory and session bus, and in-memory settings. Require the expected D-Bus PID, Shell version and X11 window manager before and after the bounded probe. Both writers must own their local selection and advertise text and the password-manager hint. The first process must then see remote ownership with both formats while the replacement process remains alive.
+
+No separate check and clear is safe on this evidence. Virtual X11 does not prove a GNOME Wayland session or clipboard-manager behavior.
 
 ## Risks / Trade-offs
 

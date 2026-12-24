@@ -1,11 +1,16 @@
-"""Exercise the existing locked preview inside an isolated GNOME Shell on Xvfb."""
+"""Exercise the locked preview or hosted synthetic clipboard probe inside an isolated GNOME Shell on Xvfb."""
 
 import os
+from pathlib import Path
 import re
+import runpy
+import sys
 import subprocess
 import time
 
 import run_desktop_smoke
+
+CLIPBOARD = Path(__file__).resolve().parents[1] / "dev" / "clipboard"
 
 
 def query(*args):
@@ -33,7 +38,7 @@ def shell_version(pid):
     return version or None
 
 
-def verify(shell):
+def verify(shell, *, clipboard=False):
     deadline = time.monotonic() + 45
     while shell.poll() is None:
         version = shell_version(shell.pid)
@@ -45,20 +50,40 @@ def verify(shell):
     else:
         raise SystemExit("GNOME Shell exited before startup completed.")
     print(f"GNOME Shell ready on X11, version {version}", flush=True)
-    run_desktop_smoke.main(["--offline"])
+    if clipboard:
+        subprocess.run(
+            [sys.executable, "-I", "-B", str(CLIPBOARD / "gtk_probe.py")],
+            check=True, timeout=30,
+        )
+    else:
+        run_desktop_smoke.main(["--offline"])
     if shell.poll() is not None or shell_version(shell.pid) != version:
-        raise SystemExit("GNOME Shell was lost during the WebView smoke.")
-    print("Locked WebKitGTK preview passed under GNOME Shell on Xvfb.")
+        raise SystemExit("GNOME Shell was lost during the probe.")
+    probe = "Synthetic GTK clipboard" if clipboard else "Locked WebKitGTK preview"
+    print(f"{probe} passed under GNOME Shell on Xvfb.")
 
 
-def main():
+def main(args=()):
+    clipboard = list(args) == ["--clipboard"]
+    if args and not clipboard:
+        raise SystemExit("Unknown GNOME probe.")
+    if clipboard:
+        guard = runpy.run_path(str(CLIPBOARD / "hosted.py"))
+        guard["check_virtual_x11"]()
+        home = os.environ.get("HOME")
+        if not (home and os.environ.get("XDG_RUNTIME_DIR") == home + "/runtime"
+                and os.environ.get("XDG_CURRENT_DESKTOP") == "GNOME"
+                and os.environ.get("XDG_SESSION_TYPE") == "x11"
+                and os.environ.get("GSETTINGS_BACKEND") == "memory"
+                and "WAYLAND_DISPLAY" not in os.environ):
+            raise SystemExit("Requires a private GNOME profile.")
     if os.environ.get("GITHUB_ACTIONS") != "true" or not all(
         os.environ.get(key) for key in ("DISPLAY", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR")
     ):
         raise SystemExit("Requires the isolated hosted X11 and D-Bus workflow.")
     with subprocess.Popen(["gnome-shell"]) as shell:
         try:
-            verify(shell)
+            verify(shell, clipboard=clipboard)
         finally:
             if shell.poll() is None:
                 shell.terminate()
@@ -69,4 +94,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    main(sys.argv[1:])

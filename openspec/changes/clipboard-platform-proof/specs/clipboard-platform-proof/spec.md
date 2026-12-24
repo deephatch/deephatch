@@ -47,3 +47,18 @@ AppKit and GTK probes SHALL detect identical external replacement and verify adv
 - **WHEN** the second process writes the same fixture on the isolated board
 - **THEN** AppKit observes a changed counter or GTK observes loss of local ownership, as appropriate
 - **AND** neither performs expiry cleanup based on that observation
+
+### Requirement: Verify the GNOME Shell environment
+
+The hosted Linux job SHALL retain the plain GTK check and repeat it with a fresh isolated GNOME Shell on X11. Both checks SHALL require the text and advisory formats while observing loss of local ownership.
+
+#### Scenario: GNOME Shell observation
+
+- **WHEN** the hosted proof runs under GNOME Shell on a disposable display with a private home, runtime directory and D-Bus session
+- **THEN** the harness requires a successful GTK probe between checks of the same Shell process, version and X11 window manager
+- **AND** the result establishes neither Wayland behavior nor ownership-conditioned clearing
+
+#### Scenario: Missing isolation or failed probe
+
+- **WHEN** hosted isolation conditions are missing, the probe fails or the expected shell disappears
+- **THEN** the harness fails without claiming GNOME clipboard evidence
