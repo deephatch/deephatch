@@ -1,4 +1,4 @@
-//! Shared Bitwarden SDK adapter for the standalone fixture test targets.
+//! Shared Bitwarden SDK adapter for synthetic fixture probes and the opt-in client.
 
 use std::num::NonZeroU32;
 

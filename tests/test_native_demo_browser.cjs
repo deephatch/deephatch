@@ -112,3 +112,82 @@ test("packaged renderer supports keyboard selection and clears the DOM on lock",
     await browser.close();
   }
 });
+
+test("local login clears input on blur, failure, pending lock and successful unlock", { skip: !playwright }, async () => {
+  const { chromium } = require(playwright);
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ offline: true, viewport: { width: 450, height: 540 } });
+    page.setDefaultTimeout(4000);
+    const errors = [];
+    page.on("pageerror", () => errors.push("page error"));
+    page.on("console", event => { if (event.text().includes("fake-test")) errors.push("log"); });
+    await page.route("**/*", route => {
+      const url = new URL(route.request().url());
+      const asset = files[url.pathname];
+      if (url.origin !== "https://native-demo.test" || !asset) return route.abort();
+      return route.fulfill({ contentType: asset[1], body: readFileSync(path.join(assets, asset[0])) });
+    });
+    await page.addInitScript(() => {
+      window.__DEEPHATCH_LOCAL__ = true;
+      window.attempts = 0;
+      window.__TAURI__ = {
+        event: { listen: async (_, callback) => { window.revoke = callback; } },
+        core: { async invoke(command, fields) {
+          if (command === "demo_unlock") {
+            window.attempts++;
+            window.bytes = fields;
+            if (!(fields instanceof Uint8Array) || new TextDecoder().decode(fields) !== "fake-test") {
+              throw new Error("fake-test internal error");
+            }
+            if (window.attempts === 2) {
+              await new Promise(resolve => { window.resume = resolve; });
+            }
+            return { session: "synthetic" };
+          }
+          if (command === "demo_search") return [];
+        } },
+      };
+    });
+    await page.goto("https://native-demo.test/");
+    const password = page.getByLabel("Sample password", { exact: true });
+    const status = page.locator("#gate-status");
+    await page.waitForFunction(() => document.activeElement?.id === "password");
+    assert.equal(await password.getAttribute("type"), "password");
+    assert.equal(await password.getAttribute("autocomplete"), "off");
+    await password.fill("old");
+    await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+    assert.equal(await password.inputValue(), "");
+    await password.fill("old");
+    await page.evaluate(() => window.revoke());
+    assert.equal(await password.inputValue(), "");
+    await password.press("Enter");
+    assert.equal(await page.evaluate(() => window.attempts), 0);
+    await password.fill("incorrect");
+    await password.press("Enter");
+    await page.waitForFunction(() => document.querySelector("#gate-status").textContent.includes("Couldn’t unlock"));
+    assert.doesNotMatch(await status.textContent(), /fake-test|internal/);
+    assert.equal(await password.inputValue(), "");
+    assert.equal(await page.evaluate(() => window.bytes.every(byte => byte === 0)), true);
+    await password.fill("fake-test");
+    await password.press("Enter");
+    await page.waitForFunction(() => typeof window.resume === "function");
+    assert.equal(await password.inputValue(), "");
+    await page.keyboard.press("Escape");
+    assert.equal(await page.evaluate(() => window.bytes.every(byte => byte === 0)), true);
+    await page.evaluate(() => window.resume());
+    await password.waitFor();
+    assert.equal(await page.locator("#workspace").isHidden(), true);
+    await password.fill("fake-test");
+    await page.locator("#unlock").click();
+    await page.locator("#search").waitFor();
+    assert.equal(await password.inputValue(), "");
+    await page.keyboard.press("Escape");
+    await password.waitFor();
+    assert.equal(await password.inputValue(), "");
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 450);
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+});

@@ -1,11 +1,15 @@
 // Fixed scenario evaluated only by the opt-in native-demo-smoke feature.
 (async () => {
+  const live = window.__DEEPHATCH_LOCAL__ === true;
+  // This is a request marker, never the fixture password. Only the separate
+  // smoke executable can use it to read the test password natively.
+  const marker = "local-smoke-request";
   const report = (value) => { document.title = `DeepHatch native demo smoke: ${value}`; };
   const byId = (id) => document.getElementById(id);
   const rows = () => [...byId("items").querySelectorAll("button[data-item]")];
   const assert = (test) => { if (!test) throw new Error("smoke assertion"); };
   const waitFor = async (test) => {
-    const deadline = Date.now() + 4200;
+    const deadline = Date.now() + (live ? 16000 : 4200);
     while (!test()) {
       if (Date.now() >= deadline) throw new Error("smoke wait");
       await new Promise((resolve) => setTimeout(resolve, 25));
@@ -27,9 +31,20 @@
   const locked = () => !byId("gate").hidden && byId("workspace").hidden &&
     byId("lock").hidden && rows().length === 0 && byId("search").value === "" &&
     byId("item-id").textContent === "" && byId("detail-title").textContent === "" &&
-    byId("note-body").hidden && byId("note-body").textContent === "";
-  const north = "synthetic-note-north";
-  const south = "synthetic-note-south";
+    byId("note-body").hidden && byId("note-body").textContent === "" &&
+    (!live || byId("password").value === "");
+  const open = async () => {
+    if (live) {
+      const password = byId("password");
+      assert(password.type === "password" && !password.value);
+      password.value = marker;
+      key(password, "Enter");
+      assert(!password.value);
+    } else {
+      byId("unlock").click();
+    }
+    await waitFor(() => !byId("workspace").hidden && rows().length === 5);
+  };
   let stage = "required DOM";
   try {
     const controls = [
@@ -57,8 +72,7 @@
     stage = "document focus";
     await waitFor(() => document.hasFocus());
     stage = "unlock";
-    byId("unlock").click();
-    await waitFor(() => !byId("workspace").hidden && rows().length === 5);
+    await open();
     assert(document.activeElement === byId("search"));
 
     stage = "search";
@@ -66,22 +80,32 @@
     search.value = "Shared";
     search.dispatchEvent(new InputEvent("input", { bubbles: true, data: "Shared" }));
     await waitFor(() => rows().length === 2);
-    assert(rows().map((row) => row.dataset.item).join(",") === `${north},${south}`);
+    const [first, second] = rows().map((row) => row.dataset.item);
+    assert(first && second && first !== second);
+    if (!live) assert(first === "synthetic-note-north" && second === "synthetic-note-south");
     assert(rows().every((row) => row.querySelector(".item-title").textContent === "Shared title"));
     key(search, "ArrowDown");
-    assert(document.activeElement.dataset.item === north);
+    assert(document.activeElement.dataset.item === first);
     document.activeElement.click();
-    await waitFor(() => byId("item-id").textContent === north);
-    key(document.activeElement, "End");
-    assert(document.activeElement.dataset.item === south);
+    await waitFor(() => byId("item-id").textContent === first);
+    const firstButton = document.activeElement;
+    byId("reveal").click();
+    await waitFor(() => !byId("note-body").hidden);
+    const firstNote = byId("note-body").textContent;
+    firstButton.focus();
+    key(firstButton, "End");
+    assert(document.activeElement.dataset.item === second);
     document.activeElement.click();
-    await waitFor(() => byId("item-id").textContent === south);
+    await waitFor(() => byId("item-id").textContent === second);
     assert(byId("note-body").hidden && byId("note-body").textContent === "");
 
     stage = "reveal";
     byId("reveal").click();
     await waitFor(() => !byId("note-body").hidden);
-    assert(byId("note-body").textContent === "Synthetic detail for the south note.");
+    const secondNote = byId("note-body").textContent;
+    const expected = ["Synthetic detail for the north note.", "Synthetic detail for the south note."];
+    assert(firstNote !== secondNote && expected.includes(firstNote) && expected.includes(secondNote));
+    if (!live) assert(firstNote === expected[0]);
 
     stage = "lock";
     key(document.activeElement, "Escape");
@@ -90,8 +114,8 @@
     stage = "stale access";
     // Exercise an actual, formerly authorized identifier through the same
     // bridge without adding token access to the renderer or smoke IPC.
-    const { session } = await core.invoke("demo_unlock");
-    const stale = { session, id: north };
+    const { session } = await core.invoke("demo_unlock", live ? new TextEncoder().encode(marker) : undefined);
+    const stale = { session, id: first };
     await core.invoke("demo_search", { session, query: "Shared" });
     await core.invoke("demo_select", stale);
     const beforeLock = lockEvents;
@@ -109,8 +133,7 @@
     await expectDenied();
 
     stage = "unlock";
-    byId("unlock").click();
-    await waitFor(() => !byId("workspace").hidden && rows().length === 5);
+    await open();
     stage = "stale access";
     await expectDenied();
 

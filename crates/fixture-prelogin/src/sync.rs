@@ -4,7 +4,8 @@
 //! `GET /api/sync?excludeDomains=true` whose body matched the pinned shape for
 //! exactly one personal, active, encrypted Secure Note. No decryption, SDK,
 //! vault access, or live sign-in is involved, and no token or raw JSON is
-//! returned.
+//! returned. The separate live-multi feature reuses the same bounded exchange
+//! with its own origin and projects all encrypted items before returning.
 use std::{collections::BTreeSet, time::Instant};
 
 use serde::de::{IgnoredAny, MapAccess, SeqAccess, Visitor};
@@ -39,9 +40,11 @@ const MAX_ITEM_KEY_BYTES: usize = 4096;
 /// The one authorized sync URL, derived from the pinned token URL so the
 /// origin can never diverge from the attempt's token origin.
 pub(crate) fn sync_fixture_url() -> std::borrow::Cow<'static, str> {
-    const TOKEN_URL: &str = deephatch_prelogin::fixture_login::PASSWORD_TOKEN_URL;
-    TOKEN_URL
-        .split_once("/identity/")
+    sync_url_from_token(deephatch_prelogin::fixture_login::PASSWORD_TOKEN_URL)
+}
+
+pub(super) fn sync_url_from_token(url: &'static str) -> std::borrow::Cow<'static, str> {
+    url.split_once("/identity/")
         .map_or(std::borrow::Cow::Borrowed(""), |(origin, _)| {
             format!("{origin}{SYNC_FIXTURE_PATH}").into()
         })
@@ -132,6 +135,23 @@ impl FixtureSyncRead {
     }
 }
 
+/// One blocking exchange, pinned to the disposable multi-item TLS origin.
+/// The standing one-note API cannot select this origin or access this decoder.
+#[cfg(feature = "vaultwarden-live-multi-sync-fixture")]
+pub fn fetch_multi_collection(
+    ca_pem: &[u8],
+    derive: impl FnOnce(KdfParameters, &str) -> Result<Zeroizing<[u8; 32]>, ()>,
+) -> Result<
+    (
+        deephatch_prelogin::fixture_login::FixtureUnlock,
+        Vec<FixtureSyncItem>,
+    ),
+    SyncTransportError,
+> {
+    FixturePasswordAttempt::begin_at(crate::token::FixtureOrigin::Multi, ca_pem)?
+        .exchange_projection(Instant::now, derive, decode_offline_fixture_collection)
+}
+
 impl FixturePasswordAttempt {
     /// Consume the attempt with one token exchange, then use the resulting
     /// bearer exactly once for one bounded read-only sync GET at the same
@@ -148,9 +168,23 @@ impl FixturePasswordAttempt {
 
     fn exchange_and_sync_with_clock(
         self,
-        mut now: impl FnMut() -> Instant,
+        now: impl FnMut() -> Instant,
         derive: impl FnOnce(KdfParameters, &str) -> Result<Zeroizing<[u8; 32]>, ()>,
     ) -> Result<FixtureSyncRead, SyncTransportError> {
+        let (unlock, selected) = self.exchange_projection(now, derive, decode_sync)?;
+        Ok(FixtureSyncRead::new(
+            unlock,
+            selected.note,
+            selected.item_key,
+        ))
+    }
+
+    fn exchange_projection<T>(
+        self,
+        mut now: impl FnMut() -> Instant,
+        derive: impl FnOnce(KdfParameters, &str) -> Result<Zeroizing<[u8; 32]>, ()>,
+        decode: impl FnOnce(&[u8]) -> Result<T, SyncResponseError>,
+    ) -> Result<(deephatch_prelogin::fixture_login::FixtureUnlock, T), SyncTransportError> {
         // The attempt is consumed: this one-shot flow is its only use.
         let (prelogin, origin, trust, expires_at) = self.sync_parts();
         let (unlock, bearer) = crate::token::exchange_parts(
@@ -184,12 +218,8 @@ impl FixturePasswordAttempt {
             },
             &mut body,
         )?;
-        let selected = decode_sync(&body).map_err(SyncTransportError::Rejected)?;
-        Ok(FixtureSyncRead::new(
-            unlock,
-            selected.note,
-            selected.item_key,
-        ))
+        let projected = decode(&body).map_err(SyncTransportError::Rejected)?;
+        Ok((unlock, projected))
     }
 }
 

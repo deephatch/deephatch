@@ -74,6 +74,34 @@ pub fn decode_fixture_login(
     {
         return Err(Error::FixtureScopeMismatch);
     }
+    decode_login_body(prelogin, bytes)
+}
+
+#[cfg(feature = "vaultwarden-live-multi-login-fixture")]
+pub const MULTI_TOKEN_URL: &str = "https://127.0.0.1:18281/identity/connect/token";
+
+/// Only a prelogin bound to the synthetic multi-item origin can unlock here.
+#[cfg(feature = "vaultwarden-live-multi-login-fixture")]
+pub fn decode_multi_login(
+    request_url: &str,
+    account: &str,
+    prelogin: &PasswordPrelogin,
+    bytes: &[u8],
+) -> Result<FixtureUnlock, LoginResponseError> {
+    if request_url != MULTI_TOKEN_URL
+        || account != ROUNDTRIP_ACCOUNT
+        || prelogin.salt_source() != SaltSource::VaultwardenMultiAccount
+    {
+        return Err(LoginResponseError::FixtureScopeMismatch);
+    }
+    decode_login_body(prelogin, bytes)
+}
+
+fn decode_login_body(
+    prelogin: &PasswordPrelogin,
+    bytes: &[u8],
+) -> Result<FixtureUnlock, LoginResponseError> {
+    use LoginResponseError as Error;
     if bytes.len() > MAX_LOGIN_RESPONSE_BYTES {
         return Err(Error::ResponseTooLarge);
     }

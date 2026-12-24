@@ -12,6 +12,7 @@ custom-protocol = ["tauri/custom-protocol"]
 shell-smoke = []
 native-demo = ["dep:getrandom", "dep:serde", "dep:serde_json"]
 native-demo-smoke = ["native-demo"]
+native-local-host = ["native-demo"]
 
 [dependencies]
 deephatch-core = { path = ".." }

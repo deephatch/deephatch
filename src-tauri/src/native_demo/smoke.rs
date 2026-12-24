@@ -33,7 +33,12 @@ pub(super) fn arm_deadline(app: &AppHandle) -> io::Result<()> {
     std::thread::Builder::new()
         .name("native-demo-smoke-deadline".into())
         .spawn(move || {
-            std::thread::sleep(Duration::from_secs(18));
+            let deadline = if cfg!(feature = "native-local-host") {
+                60
+            } else {
+                18
+            };
+            std::thread::sleep(Duration::from_secs(deadline));
             finish(&app, false, "timeout");
         })?;
     Ok(())

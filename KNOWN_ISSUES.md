@@ -6,6 +6,12 @@
 
 Continue the SDK-backed adapter, locked build verification, and explicitly opted-in developer tests with a pinned SDK and synthetic data. The first integration target is the dedicated loopback Vaultwarden fixture, not a real account. Keep the SDK and fixture path out of the default locked preview. No real credentials, real vault data or exports, production endpoints, public distribution, or release/compatibility/security claims under this exception. It does not authorize a cryptographic or TLS downgrade, an advisory ignore, unrelated new findings, or work on `dhc`.
 
+### Local multi-item development graph
+
+The separate `src-tauri/native-live/Cargo.toml` manifest opts into the synthetic client with `native-live`. The default desktop manifest and lockfile stay separate. The December 24 check used cargo-deny 0.22.3 with unmaintained dependencies included, RustSec database `bc59f0e1a3b483937cc168f612e1fee83e0216ec`, and SDK `b4467706d9e45c555f8183bc0040cdda5fc5034e`. For Apple Silicon macOS, x86-64 Linux GNU and x86-64 Windows MSVC, the default graph passed the advisory check. The opt-in graph failed on both findings below, with an additional yanked-package warning for the same p521 version. No advisories were ignored. Graph checks alone do not establish runtime coverage or distribution approval.
+
+The local window clears the password field on submit and revokes authorization on lock. The Tauri IPC message can retain password bytes until the bounded worker finishes. Revocation prevents a late result from opening the vault, but it cannot interrupt a synchronous request already in progress or guarantee that every copy in WebKit or native memory was erased. Physical sleep and wake still need a separate test. Use disposable data only.
+
 ### Open qualification items
 
 | Item | Current evidence and limitation | Evidence required to close |

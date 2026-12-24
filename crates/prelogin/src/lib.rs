@@ -35,6 +35,8 @@ pub enum SaltSource {
     Server,
     #[cfg(feature = "vaultwarden-loopback-fixture")]
     VaultwardenLoopbackAccount,
+    #[cfg(feature = "vaultwarden-live-multi-login-fixture")]
+    VaultwardenMultiAccount,
 }
 
 /// The exact salt and validated parameters, owned by the native caller.

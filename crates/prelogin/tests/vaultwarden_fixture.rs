@@ -133,3 +133,43 @@ fn null_salt_does_not_relax_kdf_alias_or_wire_validation() {
         Some(PreloginError::ResponseTooLarge)
     );
 }
+
+#[cfg(feature = "vaultwarden-live-multi-login-fixture")]
+#[test]
+fn multi_item_and_standing_origins_cannot_exchange_provenance() {
+    use deephatch_prelogin::{
+        fixture_login::{
+            LoginResponseError, MULTI_TOKEN_URL, PASSWORD_TOKEN_URL, decode_fixture_login,
+            decode_multi_login,
+        },
+        vaultwarden_loopback_fixture::{MULTI_PRELOGIN_URL, decode_multi_prelogin},
+    };
+    let multi = decode_multi_prelogin(MULTI_PRELOGIN_URL, ROUNDTRIP_ACCOUNT, NULL_SALT).unwrap();
+    let standing =
+        decode_fixture_prelogin(PASSWORD_PRELOGIN_URL, ROUNDTRIP_ACCOUNT, NULL_SALT).unwrap();
+    assert_eq!(multi.salt_source(), SaltSource::VaultwardenMultiAccount);
+    assert_eq!(multi.salt(), ROUNDTRIP_ACCOUNT);
+    for (url, account) in [
+        (PASSWORD_PRELOGIN_URL, ROUNDTRIP_ACCOUNT),
+        (MULTI_PRELOGIN_URL, "wrong@deephatch.test"),
+    ] {
+        assert_eq!(
+            decode_multi_prelogin(url, account, NULL_SALT).err(),
+            Some(PreloginError::FixtureScopeMismatch)
+        );
+    }
+    assert_eq!(
+        decode_fixture_login(PASSWORD_TOKEN_URL, ROUNDTRIP_ACCOUNT, &multi, b"{}").err(),
+        Some(LoginResponseError::FixtureScopeMismatch)
+    );
+    for (url, attempt) in [(MULTI_TOKEN_URL, &standing), (PASSWORD_TOKEN_URL, &multi)] {
+        assert_eq!(
+            decode_multi_login(url, ROUNDTRIP_ACCOUNT, attempt, b"{}").err(),
+            Some(LoginResponseError::FixtureScopeMismatch)
+        );
+    }
+    assert_eq!(
+        decode_multi_login(MULTI_TOKEN_URL, ROUNDTRIP_ACCOUNT, &multi, b"{}").err(),
+        Some(LoginResponseError::InvalidResponse)
+    );
+}

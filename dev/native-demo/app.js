@@ -15,6 +15,12 @@ function validRows(rows) {
 export function createDemoSession(bridge, view, now = Date.now) {
   let state = emptyState();
   let session = null;
+  let pendingPassword;
+  function clearPassword() {
+    view.clearPassword?.();
+    pendingPassword?.fill(0);
+    pendingPassword = undefined;
+  }
   let epoch = 0;
   let searchVersion = 0;
   let selectionVersion = 0;
@@ -36,6 +42,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
   };
 
   async function lock(message = "", notifyNative = true) {
+    clearPassword();
     if (state.phase === "locked") return;
     const sendLock = notifyNative && connected;
     if (sendLock) locking = true;
@@ -63,7 +70,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
     const current = now();
     const elapsed = current - lastActivity;
     lastActivity = current;
-    if (state.phase !== "locked" && (elapsed < 0 || elapsed >= wakeGapMs)) {
+    if (elapsed < 0 || elapsed >= wakeGapMs) {
       void lock("The vault locked after the window paused.");
       return false;
     }
@@ -96,12 +103,23 @@ export function createDemoSession(bridge, view, now = Date.now) {
 
   async function unlock() {
     if (!pulse() || !connected || locking || state.phase !== "locked") return;
+    if (view.takePassword) {
+      pendingPassword = view.takePassword();
+      if (!pendingPassword.length || pendingPassword.length > 1024) {
+        clearPassword();
+        state.notice = "Enter the sample password for this local vault.";
+        render();
+        view.focus("unlock");
+        return;
+      }
+    }
     const started = ++epoch;
     state = { ...emptyState(), phase: "opening" };
     render();
     view.focus("lock");
     try {
-      const result = await bridge.invoke("demo_unlock");
+      const result = await bridge.invoke("demo_unlock", pendingPassword);
+      if (started === epoch) clearPassword();
       const token = result?.session;
       const validToken = typeof token === "string" && token.length > 0 && token.length <= 128;
       if (started !== epoch || !pulse()) {
@@ -120,7 +138,11 @@ export function createDemoSession(bridge, view, now = Date.now) {
       void search("");
       view.focus("search");
     } catch {
-      if (started === epoch && pulse()) await lock("Couldn’t unlock the sample vault.");
+      if (started === epoch && pulse()) {
+        await lock(view.takePassword
+          ? "Couldn’t unlock. Check the sample password and make sure local Vaultwarden is running."
+          : "Couldn’t unlock the sample vault.");
+      }
     }
   }
 
@@ -216,12 +238,33 @@ export function createDemoSession(bridge, view, now = Date.now) {
   };
 }
 
-function createView(doc) {
+function createView(doc, local) {
   const element = id => doc.getElementById(id);
   const gate = element("gate");
   const workspace = element("workspace");
   const query = element("search");
   const list = element("items");
+  const password = local ? doc.createElement("input") : null;
+  if (password) {
+    doc.title = "DeepHatch · Local Vaultwarden";
+    doc.querySelector(".workspace-name").textContent = "Local Vaultwarden · Read only";
+    doc.querySelector(".gate-content > p").textContent =
+      "Use only the generated sample password. Leaving this window locks the vault.";
+    const label = doc.createElement("label");
+    label.htmlFor = "password";
+    label.textContent = "Sample password";
+    const account = doc.createElement("p");
+    account.className = "local-account";
+    account.textContent = "roundtrip@deephatch.test · 127.0.0.1:18281";
+    password.id = "password";
+    password.type = "password";
+    password.autocomplete = "off";
+    password.spellcheck = false;
+    password.setAttribute("autocapitalize", "off");
+    password.setAttribute("aria-describedby", "gate-status");
+    element("unlock").before(account, label, password);
+    gate.classList.add("local-vault");
+  }
   let lastRows;
 
   function drawRows(rows) {
@@ -263,9 +306,17 @@ function createView(doc) {
   }
 
   return {
+    clearPassword() {
+      if (password) password.value = "";
+    },
+    takePassword: password && (() => {
+      const bytes = new TextEncoder().encode(password.value);
+      password.value = "";
+      return bytes;
+    }),
     focus(id) {
       if (doc.hidden || !doc.hasFocus()) return;
-      element(id).focus();
+      (id === "unlock" && password ? password : element(id)).focus();
     },
     focusItem,
     render(state, { connected, connecting, locking }) {
@@ -275,8 +326,11 @@ function createView(doc) {
       workspace.hidden = !open;
       element("lock").hidden = !(open || opening);
       element("unlock").disabled = !connected || locking || opening;
-      element("unlock").textContent = opening ? "Opening…" : "Unlock sample vault";
-      element("gate-title").textContent = opening ? "Opening the sample vault" : "Sample vault locked";
+      if (password) password.disabled = !connected || locking || opening || open;
+      element("unlock").textContent = opening ? "Opening…" : local ? "Unlock vault" : "Unlock sample vault";
+      element("gate-title").textContent = local
+        ? opening ? "Syncing local vault…" : "Unlock local vault"
+        : opening ? "Opening the sample vault" : "Sample vault locked";
       element("gate-status").textContent = state.notice ||
         (connecting ? "Preparing native window…" : locking ? "Locking…" : "");
 
@@ -331,7 +385,7 @@ function createView(doc) {
 function mount(win) {
   const doc = win.document;
   const ipc = win.__TAURI__;
-  const view = createView(doc);
+  const view = createView(doc, win.__DEEPHATCH_LOCAL__ === true);
   const demo = createDemoSession({
     invoke: (command, fields) => ipc.core.invoke(command, fields),
     listen: (event, callback) => ipc.event.listen(event, callback),
@@ -356,7 +410,12 @@ function mount(win) {
 
   win.addEventListener("keydown", event => {
     if (!demo.pulse()) { event.preventDefault(); return; }
-    if (event.key === "Escape" && !button("lock").hidden) {
+    if (!event.isComposing && event.target === button("password") && event.key === "Enter") {
+      event.preventDefault();
+      if (!event.repeat) void demo.unlock();
+      return;
+    }
+    if (event.key === "Escape" && (!button("lock").hidden || button("password"))) {
       event.preventDefault();
       void demo.lock();
       return;

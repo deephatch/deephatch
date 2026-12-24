@@ -1,0 +1,31 @@
+[package]
+name = "deephatch-synthetic-client"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.89.0"
+license = "GPL-3.0-only"
+publish = false
+
+[dependencies]
+bitwarden-core = { git = "https://github.com/bitwarden/sdk-internal", rev = "b4467706d9e45c555f8183bc0040cdda5fc5034e", default-features = false, features = ["internal"], optional = true }
+bitwarden-crypto = { git = "https://github.com/bitwarden/sdk-internal", rev = "b4467706d9e45c555f8183bc0040cdda5fc5034e", default-features = false, optional = true }
+deephatch-core = { path = "../..", optional = true }
+deephatch-fixture-prelogin = { path = "../fixture-prelogin", features = ["vaultwarden-live-multi-sync-fixture"], optional = true }
+deephatch-prelogin = { path = "../prelogin", features = ["vaultwarden-live-multi-login-fixture"], optional = true }
+zeroize = { version = "=1.9.2", default-features = false, features = ["alloc"], optional = true }
+
+[features]
+live-synthetic-collection = [
+    "dep:bitwarden-core",
+    "dep:bitwarden-crypto",
+    "dep:deephatch-core",
+    "dep:deephatch-fixture-prelogin",
+    "dep:deephatch-prelogin",
+    "dep:zeroize",
+]
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[dev-dependencies]
+serde_json = "=1.0.157"

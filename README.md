@@ -4,7 +4,7 @@ DeepHatch is a planned keyboard-first desktop password manager for Windows, macO
 
 ## Current status
 
-**Development only.** The default desktop preview opens a locked window with no credential input, vault commands, or Bitwarden SDK linkage. There is no installable release. Desktop sign-in, authenticated vault browsing and editing, import, and OS lock or clipboard integration are pending. SSH agent, OS passkey-provider integration, and local `dhc` IPC are also disabled.
+**Development only.** The default desktop preview opens a locked window with no credential input, vault commands, or Bitwarden SDK linkage. There is no installable release. A separate [Mac development client](#try-the-local-vaultwarden-client-on-macos) targets one disposable Vaultwarden account. General account sign-in, editing, import, and OS lock or clipboard integration are pending. SSH agent, OS passkey-provider integration, and local `dhc` IPC are also disabled.
 
 The [opt-in developer probe](#run-the-live-synthetic-sdk-proof-on-macos) demonstrated sign-in, read-only sync and decryption of one Secure Note, and local access revocation against the dedicated synthetic Vaultwarden fixture on macOS ARM64. That evidence applies to the pinned fixture and test path. Production Vaultwarden and Bitwarden Cloud compatibility remain unverified. The native session gate, [prelogin validation](docs/kdf-policy.md), clipboard policy, and offline 1PUX inventory have isolated tests.
 
@@ -105,6 +105,35 @@ python3 -B dev/package_native_demo.py \
 ```
 
 If you use a custom Cargo target directory, use its built executable for `--binary`. The helper requires an unused `.app` destination under the checkout's target directory. Open the resulting bundle in Finder.
+
+## Try the local Vaultwarden client on macOS
+
+Use **DeepHatch Local Vault** only with the five-item synthetic fixture from [#22](https://github.com/deephatch/deephatch/issues/22). This separate debug build links the pinned Bitwarden SDK under the [development exception](KNOWN_ISSUES.md). It has no server picker and no write commands. Never enter a personal password. To explore without configuring a server, [use the sample vault](#run-the-native-sample-vault-on-macos).
+
+1. Check that the isolated multi-item fixture is running on `https://127.0.0.1:18281` with registration disabled. The one-note fixture on port 18280 cannot substitute for it. The client reads only the dedicated CA from `~/.local/state/deephatch/vaultwarden-multi/tls/ca.crt`.
+2. Run the command below on the development Mac. Enter the disposable account password in the window. The normal build requires password entry on each unlock.
+3. Search for **Shared** and select each of the two results with the arrow keys and **Enter**. Choose **Reveal note** to compare the bodies. Clear the search to see the Unicode note and the two unsupported types.
+4. Press **Escape** or switch away from the window. Unlock again to fetch a fresh copy. If sign-in fails, check the fixture and its dedicated CA before retrying. There is no offline fallback.
+
+```sh
+cargo run --locked --manifest-path src-tauri/native-live/Cargo.toml --features native-live
+```
+
+Use Rust 1.100.1 and the same Tauri prerequisites as the sample. To run the independent read-only verification from a prepared development Mac, use the following command. It checks rejection of a wrong password before authenticating, comparing each manifest entry by detail and testing stale access after lock. It requires the private fixture files and does not provision an account.
+
+```sh
+DEEPHATCH_RUN_LIVE_MULTI=1 cargo test --locked --manifest-path crates/synthetic-client/Cargo.toml --features live-synthetic-collection --test live_multi -- --ignored --exact live_multi_roundtrip
+```
+
+For the separate developer smoke test use `native-live-smoke` in place of `native-live`. The smoke harness reads the disposable password file in Rust. The ordinary app cannot use this shortcut. Keep this build out of app bundles. Keep private state outside the repository, and never paste credentials into issue reports or command arguments.
+
+After building the ordinary executable with `native-live`, wrap it locally with the helper below. It refuses a smoke executable and an existing destination.
+
+```sh
+python3 -B dev/package_native_demo.py --live \
+  --binary src-tauri/native-live/target/debug/deephatch-native-live \
+  --destination 'target/DeepHatch Local Vault.app'
+```
 
 ## Local Vaultwarden fixture
 

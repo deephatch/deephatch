@@ -19,6 +19,7 @@ serde_json = { version = "=1.0.157", optional = true }
 rcgen = { version = "=0.14.12", default-features = false, features = ["aws_lc_rs", "pem"] }
 
 [features]
+vaultwarden-live-multi-sync-fixture = ["vaultwarden-offline-multi-sync-fixture", "deephatch-prelogin/vaultwarden-live-multi-login-fixture"]
 # Opt-in synthetic password-token exchange for the designated loopback
 # fixture only. Adds no SDK and stays out of the default graph.
 vaultwarden-loopback-token-fixture = [

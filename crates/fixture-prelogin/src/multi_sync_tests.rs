@@ -189,3 +189,70 @@ fn enforces_encrypted_field_caps_below_the_document_cap() {
         );
     }
 }
+
+#[cfg(feature = "vaultwarden-live-multi-sync-fixture")]
+#[test]
+fn disposable_origin_has_three_fixed_routes_and_one_authorized_get() {
+    let origin = crate::token::FixtureOrigin::Multi;
+    let token = crate::FixtureEndpoint::MultiToken;
+    let prelogin = crate::FixtureEndpoint::MultiPrelogin;
+    assert_eq!(
+        prelogin.url(),
+        "https://127.0.0.1:18281/identity/accounts/prelogin/password"
+    );
+    assert_eq!(
+        token.url(),
+        "https://127.0.0.1:18281/identity/connect/token"
+    );
+    assert_eq!(
+        origin.sync().url(),
+        "https://127.0.0.1:18281/api/sync?excludeDomains=true"
+    );
+    assert!(!prelogin.is_sync());
+    assert!(!token.is_sync());
+    assert!(origin.sync().is_sync());
+    assert!(
+        crate::sync::fetch_multi_collection(b"", |_, _| panic!("no derivation without TLS"))
+            .is_err()
+    );
+}
+
+#[cfg(feature = "vaultwarden-live-multi-sync-fixture")]
+#[test]
+fn bounded_exchange_projects_all_items_or_rejects_the_entire_snapshot() {
+    use crate::sync::{SYNC_FIXTURE_PATH, SyncTransportError};
+    use crate::testing::{
+        PRELOGIN, Reply, certificate, ok_json, prelogin_reply, script, token_body, token_reply,
+    };
+    use crate::token::FixturePasswordAttempt;
+    for (second, pass) in [("other", true), ("one", false)] {
+        let cert = certificate("127.0.0.1");
+        let raw = String::from_utf8(body(&[cipher("one"), cipher(second)])).unwrap();
+        let result = script(
+            &cert,
+            &[
+                prelogin_reply(&ok_json(PRELOGIN)),
+                token_reply(&ok_json(&token_body(ROUNDTRIP_ACCOUNT, 615000))),
+                Reply::get(SYNC_FIXTURE_PATH, super::BEARER, "", &ok_json(&raw)),
+            ],
+            |origin| {
+                FixturePasswordAttempt::begin_at(origin, cert.cert.pem().as_bytes())?
+                    .exchange_projection(
+                        std::time::Instant::now,
+                        super::derive_ok,
+                        decode_offline_fixture_collection,
+                    )
+            },
+        );
+        if pass {
+            let (_, items) = result.unwrap();
+            assert_eq!(items.len(), 2);
+            assert_eq!(items[1].id(), "other");
+        } else {
+            assert_eq!(
+                result.err(),
+                Some(SyncTransportError::Rejected(Error::DuplicateItemId))
+            );
+        }
+    }
+}

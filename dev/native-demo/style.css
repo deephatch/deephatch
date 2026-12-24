@@ -159,6 +159,28 @@ h1, h2, p { margin: 0; }
 .gate-content > p { line-height: 1.55; color: var(--muted); margin: 10px 0 21px; }
 .gate-content .gate-status { margin: 12px 0 0; min-height: 2.9em; font-size: 12px; }
 
+.local-vault .gate-content { width: min(100%, 346px); }
+.local-vault .gate-mark { margin-bottom: 18px; }
+.local-vault .gate-content .local-account {
+  margin: 0 0 20px;
+  font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #335949;
+  overflow-wrap: anywhere;
+}
+.local-vault label { justify-self: start; font-size: 13px; font-weight: 600; }
+#password {
+  min-width: 0;
+  width: 100%;
+  padding: 11px 12px;
+  margin: 7px 0 16px;
+  border: 1px solid #97aea2;
+  border-radius: 7px;
+  background: #fffefa;
+  color: var(--ink);
+}
+#password:focus { outline: 2px solid var(--focus); outline-offset: 2px; }
+.local-vault #unlock { width: 100%; }
+
 .workspace {
   display: grid;
   grid-template-columns: minmax(245px, 33%) minmax(0, 1fr);

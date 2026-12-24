@@ -1,16 +1,14 @@
 //! Offline proof only. This test target has no fixture transport entry point.
 
-use bitwarden_crypto::{EncString, KeyStore};
-use deephatch_core::vault_browse::{
-    BrowseCollection, BrowseInputError, BrowseItem, UnsupportedItemKind,
-};
-use deephatch_fixture_prelogin::sync::{
-    FixtureSyncItemKind, SyncResponseError, decode_offline_fixture_collection,
-};
+use deephatch_core::vault_browse::{BrowseCollection, BrowseInputError};
+use deephatch_fixture_prelogin::sync::{SyncResponseError, decode_offline_fixture_collection};
 use deephatch_prelogin::fixture_login::FixtureUnlock;
 
+#[path = "../synthetic-client/src/collection.rs"]
+mod collection;
+#[path = "../synthetic-client/src/sdk.rs"]
 mod sdk;
-use sdk::{FixtureKeyIds, SdkError, decrypt_field, sdk_item_key, sdk_unlock};
+use sdk::SdkError;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum CollectionError {
@@ -24,40 +22,11 @@ fn open_offline_fixture_collection(
     password: &str,
     body: &[u8],
 ) -> Result<BrowseCollection, CollectionError> {
-    use FixtureSyncItemKind as Kind;
     let projected = decode_offline_fixture_collection(body).map_err(CollectionError::Wire)?;
-    let sdk = sdk_unlock(unlock).map_err(CollectionError::Sdk)?;
-    let store: KeyStore<FixtureKeyIds> = KeyStore::default();
-    let mut context = store.context();
-    let user_key = sdk
-        .unwrap_to_context(password, &mut context)
-        .map_err(|_| CollectionError::Sdk(SdkError::Unlock))?;
-    let items = projected
-        .into_iter()
-        .map(|item| {
-            let key = sdk_item_key(&mut context, user_key, item.item_key())?;
-            let mut decrypt = |value| {
-                let encrypted = EncString::parse_strict(value).map_err(|_| SdkError::Envelope)?;
-                decrypt_field(&mut context, key, &encrypted)
-            };
-            let title = decrypt(item.encrypted_title())?;
-            let id = item.id().to_owned();
-            let kind = match item.kind() {
-                Kind::SecureNote => {
-                    let encrypted_note = item.encrypted_note().ok_or(SdkError::Envelope)?;
-                    let notes = decrypt(encrypted_note)?;
-                    return Ok(BrowseItem::SecureNote { id, title, notes });
-                }
-                Kind::Login => UnsupportedItemKind::Login,
-                Kind::Card => UnsupportedItemKind::Card,
-                Kind::Identity => UnsupportedItemKind::Identity,
-                Kind::SshKey => UnsupportedItemKind::SshKey,
-            };
-            Ok(BrowseItem::Unsupported { id, title, kind })
-        })
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(CollectionError::Sdk)?;
-    BrowseCollection::try_new(items).map_err(CollectionError::Native)
+    collection::open_collection(unlock, password, projected).map_err(|err| match err {
+        collection::OpenError::Sdk(err) => CollectionError::Sdk(err),
+        collection::OpenError::Native(err) => CollectionError::Native(err),
+    })
 }
 
 #[path = "offline_collection_tests.rs"]

@@ -52,6 +52,8 @@ pub enum TokenTransportError {
 #[derive(Clone, Copy)]
 pub(crate) enum FixtureOrigin {
     Standing,
+    #[cfg(feature = "vaultwarden-live-multi-sync-fixture")]
+    Multi,
     #[cfg(test)]
     TestPort(u16),
 }
@@ -60,6 +62,8 @@ impl FixtureOrigin {
     fn prelogin(self) -> FixtureEndpoint {
         match self {
             Self::Standing => FixtureEndpoint::Standing,
+            #[cfg(feature = "vaultwarden-live-multi-sync-fixture")]
+            Self::Multi => FixtureEndpoint::MultiPrelogin,
             #[cfg(test)]
             Self::TestPort(port) => FixtureEndpoint::TestPort(port),
         }
@@ -68,6 +72,8 @@ impl FixtureOrigin {
     fn token(self) -> FixtureEndpoint {
         match self {
             Self::Standing => FixtureEndpoint::Token,
+            #[cfg(feature = "vaultwarden-live-multi-sync-fixture")]
+            Self::Multi => FixtureEndpoint::MultiToken,
             #[cfg(test)]
             Self::TestPort(port) => FixtureEndpoint::TokenPort(port),
         }
@@ -77,6 +83,8 @@ impl FixtureOrigin {
     pub(crate) fn sync(self) -> FixtureEndpoint {
         match self {
             Self::Standing => FixtureEndpoint::Sync,
+            #[cfg(feature = "vaultwarden-live-multi-sync-fixture")]
+            Self::Multi => FixtureEndpoint::MultiSync,
             #[cfg(test)]
             Self::TestPort(port) => FixtureEndpoint::SyncPort(port),
         }
@@ -125,7 +133,12 @@ impl FixturePasswordAttempt {
         let trust = parse_single_ca(fixture_ca_pem).map_err(TokenTransportError::Prelogin)?;
         let prelogin = fetch_prelogin(origin.prelogin(), &trust, REQUEST_TIMEOUT)
             .map_err(TokenTransportError::Prelogin)?;
-        if prelogin.salt_source() != SaltSource::VaultwardenLoopbackAccount {
+        let expected = match origin {
+            #[cfg(feature = "vaultwarden-live-multi-sync-fixture")]
+            FixtureOrigin::Multi => SaltSource::VaultwardenMultiAccount,
+            _ => SaltSource::VaultwardenLoopbackAccount,
+        };
+        if prelogin.salt_source() != expected {
             return Err(TokenTransportError::WrongProvenance);
         }
         let expires_at = Instant::now()
@@ -239,8 +252,15 @@ pub(crate) fn exchange_parts<T>(
             TokenTransportError::UnexpectedStatus
         });
     }
-    let unlock = decode_fixture_login(PASSWORD_TOKEN_URL, ROUNDTRIP_ACCOUNT, prelogin, &bytes)
-        .map_err(TokenTransportError::Rejected)?;
+    let unlock = match origin {
+        #[cfg(feature = "vaultwarden-live-multi-sync-fixture")]
+        FixtureOrigin::Multi => {
+            use deephatch_prelogin::fixture_login::{MULTI_TOKEN_URL, decode_multi_login};
+            decode_multi_login(MULTI_TOKEN_URL, ROUNDTRIP_ACCOUNT, prelogin, &bytes)
+        }
+        _ => decode_fixture_login(PASSWORD_TOKEN_URL, ROUNDTRIP_ACCOUNT, prelogin, &bytes),
+    }
+    .map_err(TokenTransportError::Rejected)?;
     Ok((unlock, select(&bytes)))
 }
 

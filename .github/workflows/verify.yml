@@ -51,6 +51,8 @@ jobs:
         run: cargo +1.89.0 test --manifest-path crates/prelogin/Cargo.toml --locked --offline --features vaultwarden-loopback-fixture
       - name: Test offline synthetic password login fixtures and result contract
         run: cargo +1.89.0 test --manifest-path crates/prelogin/Cargo.toml --locked --offline --features vaultwarden-loopback-login-fixture
+      - name: Test multi-item prelogin and origin isolation
+        run: cargo +1.89.0 test --manifest-path crates/prelogin/Cargo.toml --locked --offline --all-features
       - name: Fetch locked fixture transport dependencies
         run: cargo +1.89.0 fetch --manifest-path crates/fixture-prelogin/Cargo.toml --locked
       - name: Check fixture transport formatting
@@ -75,6 +77,12 @@ jobs:
           ALL_PROXY: http://127.0.0.1:1
           NO_PROXY: ''
         run: cargo +1.89.0 test --manifest-path crates/fixture-prelogin/Cargo.toml --locked --offline --features vaultwarden-loopback-sync-fixture
+      - name: Test multi-item projection against disposable loopback TLS
+        env:
+          HTTPS_PROXY: http://127.0.0.1:1
+          ALL_PROXY: http://127.0.0.1:1
+          NO_PROXY: ''
+        run: cargo +1.89.0 test --manifest-path crates/fixture-prelogin/Cargo.toml --locked --offline --all-features
       - name: Fetch locked 1PUX inventory dependencies
         run: cargo +1.89.0 fetch --manifest-path crates/import-preview/Cargo.toml --locked
       - name: Check 1PUX inventory formatting

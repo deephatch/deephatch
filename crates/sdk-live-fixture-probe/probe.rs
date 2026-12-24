@@ -17,6 +17,7 @@ use deephatch_fixture_prelogin::{
 };
 use zeroize::Zeroizing;
 
+#[path = "../synthetic-client/src/sdk.rs"]
 mod sdk;
 use sdk::{FixtureKeyIds, SdkError, sdk_item_key, sdk_kdf, sdk_unlock};
 

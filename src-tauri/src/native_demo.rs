@@ -30,6 +30,11 @@ use crate::{MAIN_WINDOW_LABEL, allows_shell_document, command_boundary::is_main_
 #[cfg(feature = "native-demo-smoke")]
 mod smoke;
 
+#[cfg(feature = "native-local-host")]
+mod local;
+#[cfg(feature = "native-local-host")]
+pub use local::run_local;
+
 const DATASET: &str = include_str!("../../dev/vaultwarden/synthetic-dataset.json");
 const DENIED: &str = "Native demo command denied";
 const LOCK_EVENT: &str = "demo-locked";
@@ -102,12 +107,16 @@ struct DemoOwner {
     vault: VaultService<(), BrowseCollection, ()>,
     session: Option<DemoSession>,
     document_ready: bool,
+    #[cfg(feature = "native-local-host")]
+    authenticating: bool,
 }
 
 #[derive(Default)]
 struct DemoState {
     owner: Mutex<DemoOwner>,
     generation: AtomicU64,
+    #[cfg(feature = "native-local-host")]
+    backend: Option<local::Backend>,
 }
 
 impl DemoState {
@@ -151,6 +160,10 @@ impl DemoOwner {
         let fixture = serde_json::from_str::<Vec<FixtureItem>>(DATASET).ok()?;
         let collection =
             BrowseCollection::try_new(fixture.into_iter().map(BrowseItem::from).collect()).ok()?;
+        self.publish_collection(collection)
+    }
+
+    fn publish_collection(&mut self, collection: BrowseCollection) -> Option<Value> {
         let mut nonce = [0_u8; 16];
         getrandom::fill(&mut nonce).ok()?;
         let token: String = nonce.iter().map(|byte| format!("{byte:02x}")).collect();
@@ -360,6 +373,11 @@ fn handle_invoke(invoke: Invoke) -> bool {
             }
             let focused = caller.window().is_focused().unwrap_or(false);
             let state = caller.state::<DemoState>();
+            #[cfg(feature = "native-local-host")]
+            if let (Some(backend), Command::Unlock) = (state.backend, command) {
+                local::begin(invoke, backend, generation, focused);
+                return;
+            }
             let Some(mut owner) = state.owner_for(generation, command) else {
                 invoke.resolver.reject(DENIED);
                 return;
@@ -400,8 +418,15 @@ fn revoke(app: &tauri::AppHandle, document_ended: bool) {
 }
 
 pub fn run() -> tauri::Result<()> {
+    launch(
+        DemoState::default(),
+        tauri::generate_context!("native-demo/tauri.conf.json"),
+    )
+}
+
+fn launch(state: DemoState, context: tauri::Context<tauri::Wry>) -> tauri::Result<()> {
     let builder = tauri::Builder::default()
-        .manage(DemoState::default())
+        .manage(state)
         .invoke_handler(handle_invoke);
     #[cfg(feature = "native-demo-smoke")]
     let builder = builder.manage(smoke::SmokeState::default());
@@ -430,6 +455,12 @@ pub fn run() -> tauri::Result<()> {
                     }
                     PageLoadEvent::Finished => revoke(window.app_handle(), true),
                 });
+            #[cfg(feature = "native-local-host")]
+            let window = if app.state::<DemoState>().backend.is_some() {
+                window.initialization_script("window.__DEEPHATCH_LOCAL__ = true;")
+            } else {
+                window
+            };
             #[cfg(feature = "native-demo-smoke")]
             let window = window.on_document_title_changed(smoke::document_title_changed);
             let _window = window.build()?;
@@ -437,7 +468,7 @@ pub fn run() -> tauri::Result<()> {
             smoke::focus(&_window);
             Ok(())
         })
-        .build(tauri::generate_context!("native-demo/tauri.conf.json"))?
+        .build(context)?
         .run(|app, event| match event {
             RunEvent::WindowEvent { label, event, .. } if label == MAIN_WINDOW_LABEL => match event
             {

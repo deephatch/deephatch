@@ -1,4 +1,4 @@
-//! Native prelogin transport for the single synthetic Vaultwarden fixture.
+//! Native prelogin transport for pinned synthetic Vaultwarden fixtures.
 //! Not linked into the desktop preview. Not a sign-in or general network API.
 
 use std::{io::Read, sync::Arc, time::Duration};
@@ -87,6 +87,8 @@ fn fetch_prelogin(
     trust: &Certificate<'static>,
     timeout: Duration,
 ) -> Result<PasswordPrelogin, TransportError> {
+    #[cfg(feature = "vaultwarden-live-multi-sync-fixture")]
+    let multi = matches!(endpoint, FixtureEndpoint::MultiPrelogin);
     let mut bytes = Vec::with_capacity(MAX_PRELOGIN_BYTES + 1);
     bounded_exchange(
         ExchangePlan {
@@ -100,6 +102,14 @@ fn fetch_prelogin(
         },
         &mut bytes,
     )?;
+    #[cfg(feature = "vaultwarden-live-multi-sync-fixture")]
+    if multi {
+        use deephatch_prelogin::vaultwarden_loopback_fixture::{
+            MULTI_PRELOGIN_URL, decode_multi_prelogin,
+        };
+        return decode_multi_prelogin(MULTI_PRELOGIN_URL, ROUNDTRIP_ACCOUNT, &bytes)
+            .map_err(TransportError::Rejected);
+    }
     decode_fixture_prelogin(PASSWORD_PRELOGIN_URL, ROUNDTRIP_ACCOUNT, &bytes)
         .map_err(TransportError::Rejected)
 }
@@ -124,11 +134,16 @@ fn parse_single_ca(fixture_ca_pem: &[u8]) -> Result<Certificate<'static>, Transp
     Ok(cert)
 }
 
-// The shipped library has no alternate endpoint. Only the test build can
-// select a disposable port on the prelogin path, and only the opt-in token
-// feature can exchange at the fixed token origin or a disposable test port.
+// Only tests can supply arbitrary ports. The two synthetic fixtures have
+// separate, fixed routes, including for the null-salt compatibility path.
 enum FixtureEndpoint {
     Standing,
+    #[cfg(feature = "vaultwarden-live-multi-sync-fixture")]
+    MultiPrelogin,
+    #[cfg(feature = "vaultwarden-live-multi-sync-fixture")]
+    MultiToken,
+    #[cfg(feature = "vaultwarden-live-multi-sync-fixture")]
+    MultiSync,
     #[cfg(feature = "vaultwarden-loopback-token-fixture")]
     Token,
     #[cfg(feature = "vaultwarden-loopback-sync-fixture")]
@@ -147,6 +162,10 @@ impl FixtureEndpoint {
             (StatusCode::OK, _) => Some(success_cap),
             #[cfg(feature = "vaultwarden-loopback-token-fixture")]
             (StatusCode::BAD_REQUEST, Self::Token) => Some(token::MAX_REJECTION_RESPONSE_BYTES),
+            #[cfg(feature = "vaultwarden-live-multi-sync-fixture")]
+            (StatusCode::BAD_REQUEST, Self::MultiToken) => {
+                Some(token::MAX_REJECTION_RESPONSE_BYTES)
+            }
             #[cfg(all(test, feature = "vaultwarden-loopback-token-fixture"))]
             (StatusCode::BAD_REQUEST, Self::TokenPort(_)) => {
                 Some(token::MAX_REJECTION_RESPONSE_BYTES)
@@ -159,6 +178,8 @@ impl FixtureEndpoint {
     fn is_sync(&self) -> bool {
         match self {
             Self::Sync => true,
+            #[cfg(feature = "vaultwarden-live-multi-sync-fixture")]
+            Self::MultiSync => true,
             #[cfg(test)]
             Self::SyncPort(_) => true,
             _ => false,
@@ -168,6 +189,16 @@ impl FixtureEndpoint {
     fn url(&self) -> std::borrow::Cow<'static, str> {
         match self {
             Self::Standing => PASSWORD_PRELOGIN_URL.into(),
+            #[cfg(feature = "vaultwarden-live-multi-sync-fixture")]
+            Self::MultiPrelogin => {
+                deephatch_prelogin::vaultwarden_loopback_fixture::MULTI_PRELOGIN_URL.into()
+            }
+            #[cfg(feature = "vaultwarden-live-multi-sync-fixture")]
+            Self::MultiToken => deephatch_prelogin::fixture_login::MULTI_TOKEN_URL.into(),
+            #[cfg(feature = "vaultwarden-live-multi-sync-fixture")]
+            Self::MultiSync => {
+                crate::sync::sync_url_from_token(deephatch_prelogin::fixture_login::MULTI_TOKEN_URL)
+            }
             #[cfg(feature = "vaultwarden-loopback-token-fixture")]
             Self::Token => PASSWORD_TOKEN_URL.into(),
             #[cfg(feature = "vaultwarden-loopback-sync-fixture")]

@@ -6,6 +6,8 @@ pub mod command_boundary;
 mod native_demo;
 #[cfg(feature = "native-demo")]
 pub use native_demo::run;
+#[cfg(feature = "native-local-host")]
+pub use native_demo::run_local;
 
 #[cfg(not(feature = "native-demo"))]
 use deephatch_core::{vault_browse::BrowseCollection, vault_service::VaultService};
