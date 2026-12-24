@@ -107,6 +107,19 @@
     assert(firstNote !== secondNote && expected.includes(firstNote) && expected.includes(secondNote));
     if (!live) assert(firstNote === expected[0]);
 
+    if (live) {
+      stage = "lock";
+      await waitFor(() => locked() && byId("gate-status").textContent === "Vault locked after inactivity.");
+      await open();
+      search.value = "Shared";
+      search.dispatchEvent(new InputEvent("input", { bubbles: true, data: "Shared" }));
+      await waitFor(() => rows().length === 2);
+      rows()[0].click();
+      await waitFor(() => !byId("note-card").hidden);
+      byId("reveal").click();
+      await waitFor(() => !byId("note-body").hidden);
+    }
+
     if (window.__DEEPHATCH_QUICK__) {
       byId("quick-access").click();
       await waitFor(() => document.activeElement === search && rows().length === 5);

@@ -152,13 +152,15 @@ For a clean development environment, follow the [multi-item setup and ownership 
 cargo run --locked --manifest-path src-tauri/native-live/Cargo.toml --features native-live
 ```
 
+The local development client locks after **5 minutes** without a successful search, selection or reveal. Reading a note or leaving it visible does not reset the timer. Sign-in expires after 30 seconds. A late result cannot reopen the vault, and another sign-in must wait for that worker to finish. On Mac the client also checks application activation and window focus. These checks cannot guarantee immediate detection of Lock Screen. Lock explicitly before stepping away. See [session limits and verification](openspec/changes/local-session-guard/design.md).
+
 Use Rust 1.100.1 and the same Tauri prerequisites as the sample. To run the independent read-only verification from a prepared development Mac, use the following command. It checks rejection of a wrong password before authenticating, comparing each manifest entry by detail and testing stale access after lock. It requires the private fixture files and does not provision an account.
 
 ```sh
 DEEPHATCH_RUN_LIVE_MULTI=1 cargo test --locked --manifest-path crates/synthetic-client/Cargo.toml --features live-synthetic-collection --test live_multi -- --ignored --exact live_multi_roundtrip
 ```
 
-For the separate developer smoke test use `native-live-smoke` in place of `native-live`. The smoke harness reads the disposable password file in Rust. The ordinary app cannot use this shortcut. Keep this build out of app bundles. Keep private state outside the repository, and never paste credentials into issue reports or command arguments.
+For the separate developer smoke test use `native-live-smoke` in place of `native-live`. The smoke harness reads the disposable password file in Rust and uses a four-second idle deadline to exercise automatic lock and fresh sign-in. The ordinary app cannot use this shortcut. Keep this build out of app bundles. Keep private state outside the repository, and never paste credentials into issue reports or command arguments.
 
 After building the ordinary executable with `native-live`, wrap it locally with the helper below. It refuses a smoke executable and an existing destination.
 
