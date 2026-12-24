@@ -36,3 +36,16 @@ class HostedWebviewTests(unittest.TestCase):
             r"continue-on-error|--no-sandbox|disable.*sandbox|\|\|\s*true|native-live",
             re.IGNORECASE,
         ))
+
+    def test_gnome_probe_has_private_home_bus_and_display(self):
+        _, tail = WORKFLOW.split("sudo apt-get install -y --no-install-recommends gnome-shell", 1)
+        step = tail.split("      - name: Run the locked WebView2", 1)[0]
+        for expected in (
+            "if: runner.os == 'Linux'", "timeout-minutes: 4", "RUSTUP_TOOLCHAIN: '1.100.1'",
+            "XDG_SESSION_TYPE: x11", "GSETTINGS_BACKEND: memory", "session=$(mktemp -d)",
+            'export HOME="$session" XDG_RUNTIME_DIR="$session/runtime"',
+            'mkdir -m 700 "$XDG_RUNTIME_DIR"',
+            "xvfb-run -a dbus-run-session -- python -B tests/run_gnome_smoke.py",
+        ):
+            self.assertIn(expected, step)
+        self.assertNotIn("sudo", step)

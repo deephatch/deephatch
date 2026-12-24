@@ -106,7 +106,7 @@ To test the smoke probe logic without launching a window, run `node --test tests
 python3 tests/run_desktop_smoke.py
 ```
 
-The runner requests a locked Cargo build with `shell-smoke` and launches only the executable Cargo reports for that build. It honors custom target directories without guessing the path. Use `--offline` after Cargo's dependencies are cached. The smoke probe allows up to five seconds for frontend initialization and requires native IPC and external navigation denials. The Desktop preview workflow runs this check on Windows with WebView2 and on Ubuntu with WebKitGTK under Xvfb and a private D-Bus session. The Linux check covers a virtual X11 display. A full GNOME session and physical operating system events need separate verification. macOS runtime checks run locally.
+The runner requests a locked Cargo build with `shell-smoke` and launches only the executable Cargo reports for that build. It honors custom target directories without guessing the path. Use `--offline` after Cargo's dependencies are cached. The smoke probe allows up to five seconds for frontend initialization and requires native IPC and external navigation denials. The Desktop preview workflow runs this check on Windows with WebView2 and on Ubuntu with WebKitGTK under Xvfb and a private D-Bus session. Ubuntu also runs the same locked preview under GNOME Shell on a fresh virtual display with a private home and session bus. The [GNOME smoke](openspec/changes/gnome-shell-smoke/design.md) checks the window manager and Shell process before and after the WebView assertions. A physical desktop login, Wayland and OS session events need separate verification. macOS runtime checks run locally.
 
 ## Run the native sample vault on macOS
 
