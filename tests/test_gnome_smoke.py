@@ -108,19 +108,46 @@ class GnomeSmokeTests(unittest.TestCase):
         self.assertTrue(all(call.args[0] == "gdbus" for call in query.call_args_list))
 
     @patch.object(smoke, "shell_version", side_effect=["46", "47"])
-    @patch.object(smoke.subprocess, "run")
+    @patch.object(smoke, "wayland_probe")
     @patch("builtins.print")
     def test_wayland_fails_on_shell_change_after_probe(self, output, run, version):
         shell = Mock(pid=10)
         shell.poll.return_value = None
-        with patch.object(smoke, "private_keyboard") as keyboard:
-            with self.assertRaisesRegex(SystemExit, "lost"):
-                smoke.verify(shell, clipboard=True, wayland=True)
-            keyboard.assert_called_once_with(shell)
-        self.assertEqual(run.call_args.kwargs["env"]["WAYLAND_DISPLAY"], "wayland-deephatch")
-        self.assertEqual(run.call_args.kwargs["env"]["DEEPHATCH_SHELL_PID"], "10")
-        self.assertTrue(run.call_args.kwargs["check"])
+        with self.assertRaisesRegex(SystemExit, "lost"):
+            smoke.verify(shell, clipboard=True, wayland=True)
+        run.assert_called_once_with(shell, [
+            smoke.sys.executable, "-I", "-B", str(smoke.CLIPBOARD / "gtk_probe.py"),
+        ], "46")
         self.assertEqual(version.call_count, 2)
+
+    @patch.object(smoke, "private_keyboard")
+    @patch.object(smoke.subprocess, "Popen")
+    @patch.object(smoke.select, "select", return_value=([1], [], []))
+    @patch.object(smoke, "shell_version")
+    @patch("builtins.print")
+    def test_focus_cycle_requires_request_and_live_compositor(self, output, version, ready, start, keyboard):
+        shell = Mock(pid=10)
+        shell.poll.return_value = None
+        probe = start.return_value.__enter__.return_value
+        probe.poll.return_value = None
+        cycle = keyboard.return_value.__enter__.return_value
+        probe.stdout.read.return_value = b""
+        with self.assertRaisesRegex(SystemExit, "request"):
+            smoke.wayland_probe(shell, ["probe"], "46")
+        probe.stdout.read.return_value = b"F"
+        version.return_value = None
+        with self.assertRaisesRegex(SystemExit, "Lost"):
+            smoke.wayland_probe(shell, ["probe"], "46")
+        cycle.assert_not_called()
+        version.return_value = "46"
+        probe.wait.return_value = 0
+        smoke.wayland_probe(shell, ["probe"], "46")
+        cycle.assert_called_once_with()
+        self.assertEqual(start.call_args.kwargs["env"]["WAYLAND_DISPLAY"], "wayland-deephatch")
+        self.assertEqual(start.call_args.kwargs["env"]["DEEPHATCH_SHELL_PID"], "10")
+        probe.wait.return_value = 1
+        with self.assertRaisesRegex(SystemExit, "verification failed"):
+            smoke.wayland_probe(shell, ["probe"], "46")
 
     def test_wayland_rejects_inherited_displays_and_missing_isolation(self):
         env = {
@@ -180,3 +207,26 @@ class GnomeSmokeTests(unittest.TestCase):
             with smoke.keyboard_session(10, call):
                 self.fail("Unexpected keyboard")
         self.assertEqual(call.call_count, 2)
+
+    @patch.object(smoke.time, "sleep")
+    def test_one_fixed_focus_cycle_targets_same_unique_keyboard_session(self, sleep):
+        call = Mock(side_effect=[(":1.4",), (10,), ("/session",), (), (), (), (10,), (), (), (), (), ()])
+        with smoke.keyboard_session(10, call) as cycle:
+            cycle()
+        calls = [entry.args for entry in call.call_args_list]
+        self.assertEqual(calls[6][-1], (":1.4",))
+        self.assertEqual([args[-1] for args in calls[7:11]],
+                         [(56, True), (1, True), (1, False), (56, False)])
+        for args in calls[7:11]:
+            self.assertEqual(args[:2], (":1.4", "/session"))
+            self.assertEqual(args[3], "NotifyKeyboardKeycode")
+        self.assertEqual(calls[-1][3], "Stop")
+
+    @patch.object(smoke.time, "sleep")
+    def test_no_focus_cycle_after_keyboard_owner_change(self, sleep):
+        call = Mock(side_effect=[(":1.4",), (10,), ("/session",), (), (), (), (11,), ()])
+        with self.assertRaisesRegex(SystemExit, "owner"):
+            with smoke.keyboard_session(10, call) as cycle:
+                cycle()
+        self.assertEqual(call.call_count, 8)
+        self.assertEqual(call.call_args.args[3], "Stop")

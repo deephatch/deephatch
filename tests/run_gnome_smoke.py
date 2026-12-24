@@ -1,10 +1,11 @@
 """Exercise the locked preview or hosted synthetic clipboard probe inside an isolated GNOME Shell on Xvfb or headless Wayland."""
 
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import re
 import runpy
+import select
 import sys
 import subprocess
 import time
@@ -66,7 +67,16 @@ def keyboard_session(pid, call):
         for pressed in (True, False):
             call(*session, "NotifyKeyboardKeycode", "(ub)", (1, pressed))
         time.sleep(0.5)
-        yield
+
+        def cycle_windows():
+            current, = call(*dbus, "GetConnectionUnixProcessID", "(s)", (owner,))
+            if current != pid:
+                raise SystemExit("Changed virtual keyboard service owner.")
+            # GNOME cycle-windows, Alt+Escape. Never accept arbitrary input.
+            for code, pressed in ((56, True), (1, True), (1, False), (56, False)):
+                call(*session, "NotifyKeyboardKeycode", "(ub)", (code, pressed))
+
+        yield cycle_windows
     finally:
         call(*session, "Stop")
 
@@ -87,6 +97,29 @@ def private_keyboard(shell):
     return keyboard_session(shell.pid, call)
 
 
+def wayland_probe(shell, command, version):
+    env = dict(os.environ, WAYLAND_DISPLAY="wayland-deephatch",
+               DEEPHATCH_SHELL_PID=str(shell.pid))
+    with private_keyboard(shell) as cycle, subprocess.Popen(
+        command, stdout=subprocess.PIPE, env=env,
+    ) as probe:
+        try:
+            # The first client asks for one focus cycle only after receiving
+            # cancellation of its source while the second client is active.
+            if not select.select([probe.stdout], [], [], 25)[0] or probe.stdout.read(1) != b"F":
+                raise SystemExit("Missing verified Wayland focus transition request.")
+            if (probe.poll() is not None or shell.poll() is not None
+                    or shell_version(shell.pid, wayland=True) != version):
+                raise SystemExit("Lost private compositor or probe before focus transition.")
+            cycle()
+            if probe.wait(timeout=15) != 0:
+                raise SystemExit("Wayland replacement verification failed.")
+            print("GTK Wayland focus return and replacement offer verified.")
+        finally:
+            if probe.poll() is None:
+                probe.kill()
+
+
 def verify(shell, *, clipboard=False, wayland=False):
     backend = "headless Wayland" if wayland else "X11"
     deadline = time.monotonic() + 45
@@ -101,15 +134,11 @@ def verify(shell, *, clipboard=False, wayland=False):
         raise SystemExit("GNOME Shell exited before startup completed.")
     print(f"GNOME Shell ready on {backend}, version {version}", flush=True)
     if clipboard:
-        options = {}
+        command = [sys.executable, "-I", "-B", str(CLIPBOARD / "gtk_probe.py")]
         if wayland:
-            options["env"] = dict(os.environ, WAYLAND_DISPLAY="wayland-deephatch",
-                                  DEEPHATCH_SHELL_PID=str(shell.pid))
-        with private_keyboard(shell) if wayland else nullcontext():
-            subprocess.run(
-                [sys.executable, "-I", "-B", str(CLIPBOARD / "gtk_probe.py")],
-                check=True, timeout=30, **options,
-            )
+            wayland_probe(shell, command, version)
+        else:
+            subprocess.run(command, check=True, timeout=30)
     else:
         run_desktop_smoke.main(["--offline"])
     if shell.poll() is not None or shell_version(shell.pid, wayland=wayland) != version:

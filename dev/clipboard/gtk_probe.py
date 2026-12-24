@@ -71,9 +71,8 @@ require(board.is_local() and has_fixture_formats())
 
 if replacement:
     if wayland:
-        # Keep the owner process serving while returning focus to the observer.
-        window.set_visible(False)
-        display.sync()
+        # Keep this surface mapped and its owner alive through focus transfer.
+        require(window.is_active())
     # Serve format requests from the observer until it closes the pipe.
     loop = GLib.MainLoop()
 
@@ -82,15 +81,29 @@ if replacement:
         return False
 
     GLib.io_add_watch(sys.stdin, GLib.PRIORITY_DEFAULT, GLib.IO_HUP | GLib.IO_IN, stop)
-    GLib.timeout_add_seconds(15, stop)
+    GLib.timeout_add_seconds(30 if wayland else 15, stop)
     print("owned", flush=True)
     loop.run()
+    if wayland:
+        wait_until(lambda: not window.is_active(), "replacement focus departure")
+        require(board.is_local() and has_fixture_formats())
 else:
     with subprocess.Popen(
         [sys.executable, "-I", "-B", __file__, "replacement"],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
     ) as other:
         require(other.stdout.readline().strip() == "owned")
+
+        if wayland:
+            # Drain pending focus loss and source cancellation before another
+            # selection offer can arrive. Both windows remain mapped.
+            wait_until(lambda: not window.is_active(), "initial focus departure")
+            wait_until(lambda: not board.is_local(), "initial source cancellation")
+            require(other.poll() is None)
+            sys.stdout.buffer.write(b"F")
+            sys.stdout.buffer.flush()
+            wait_until(window.is_active, "initial focus return")
+
         def observed():
             require(other.poll() is None)
             return (not wayland or window.is_active()) and not board.is_local() and has_fixture_formats()
