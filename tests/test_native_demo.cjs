@@ -1236,3 +1236,33 @@ test("receipt disappears on edits, removals and lock during review", async () =>
     assert.equal(f.state().receipt, undefined);
   }
 });
+
+test("local empty records reveal successfully while failures and stale requests stay masked", async () => {
+  for (const kind of ["card", "identity"]) {
+    const row = { id: kind, title: "Local " + kind, kind };
+    const pending = deferred();
+    const empty = { ...row, note: "", fields: [] };
+    const replies = [null, empty, pending.promise];
+    const f = await fixture({
+      demo_search: () => [row], demo_reveal: () => replies.shift(),
+    }, false, { takePassword: () => new Uint8Array([1]) });
+    await f.started;
+    await f.client.unlock();
+    await settled();
+    await f.client.select(kind);
+    await f.client.toggleReveal();
+    assert.equal(f.state().reveal, "error");
+    await f.client.toggleReveal();
+    assert.equal(f.state().reveal, "visible");
+    assert.deepEqual(f.state().fields, []);
+    await f.client.toggleReveal();
+    assert.equal(f.state().reveal, "hidden");
+    const late = f.client.toggleReveal();
+    f.revoke("timeout");
+    pending.resolve(empty);
+    await late;
+    assert.equal(f.state().phase, "locked");
+    assert.equal(f.state().reveal, "hidden");
+    assert.deepEqual(f.state().fields, []);
+  }
+});
