@@ -24,8 +24,16 @@ pub struct ImportRow {
     pub omissions: Vec<&'static str>,
 }
 
+/// Static sample copy only. Never populate these fields from a vault or export.
+#[derive(Serialize)]
+pub struct GuideExample {
+    pub label: &'static str,
+    pub value: &'static str,
+}
+
 #[derive(Serialize)]
 pub struct GuideCategory {
+    pub examples: Vec<GuideExample>,
     pub label: &'static str,
     pub display: &'static str,
     pub creation: &'static str,
@@ -595,15 +603,45 @@ mod tests {
     #[test]
     fn guide_requires_current_session_and_preserves_preview() {
         let (mut owner, session) = opened();
+        owner.import_backend.as_mut().unwrap().guide = || ImportGuide {
+            categories: vec![GuideCategory {
+                label: "Custom category",
+                display: "Example",
+                creation: "Unavailable",
+                preservation: "Keep the source",
+                backend: "Manual review",
+                action: "Check the fields",
+                examples: vec![GuideExample {
+                    label: "Template",
+                    value: "Fictional loan",
+                }],
+            }],
+            checks: vec![],
+        };
+        let before = owner.search(&session, "").unwrap();
         let confirm = preview(&mut owner, &session, "bitwarden");
         let command = "demo_import_guide";
         let request = json!({"session":session});
         assert!(run(&mut owner, command, json!({"session":"stale"})).is_none());
         assert!(run(&mut owner, command, json!({"session":session,"path":"x"})).is_none());
-        assert_eq!(
-            run(&mut owner, command, request.clone()),
-            Some(json!({"categories":[],"checks":[]}))
+        for key in ["examples", "category", "value", "ordinal", "source"] {
+            let mut injected = request.clone();
+            injected[key] = json!("forbidden");
+            assert!(run(&mut owner, command, injected).is_none());
+        }
+        assert!(
+            Command::parse(command)
+                .unwrap()
+                .run(&mut owner, &InvokeBody::Json(request.clone()), false)
+                .is_none()
         );
+        let guide = run(&mut owner, command, request.clone()).unwrap();
+        assert_eq!(
+            guide["categories"][0]["examples"],
+            json!([{"label":"Template","value":"Fictional loan"}])
+        );
+        assert_eq!(owner.search(&session, "").unwrap(), before);
+        assert_eq!(owner.search(&session, "Fictional loan").unwrap(), json!([]));
         assert!(run(&mut owner, NOTE, confirm).is_some());
         owner.lock();
         assert!(run(&mut owner, command, request).is_none());

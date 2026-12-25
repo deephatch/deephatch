@@ -31,7 +31,15 @@ pub enum Category {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ExampleField {
+    pub label: &'static str,
+    pub value: &'static str,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Coverage {
+    /// Fixed guide illustrations only. Never populated from a source item.
+    pub examples: &'static [ExampleField],
     pub category: Category,
     pub label: &'static str,
     /// Verified source code for inventory only. Never use this as a UI label.
@@ -75,9 +83,9 @@ const fn row(
         Category::SecureNote | Category::CreditCard | Category::Identity => {
             "Offline sample with explicit reveal"
         }
-        Category::CryptoWallet | Category::Custom => "Guide only · no verified source code",
+        Category::CryptoWallet | Category::Custom => "Guide example only · unverified category ID",
         Category::Unknown => "Unclassified count only",
-        _ => "Inventory only",
+        _ => "Guide example only · no transfer",
     };
     let creation = if category.sample_creatable() {
         "Session only"
@@ -94,6 +102,7 @@ const fn row(
         _ => "Keep the source · no transfer",
     };
     Coverage {
+        examples: examples(category),
         category,
         label,
         source_id,
@@ -106,6 +115,144 @@ const fn row(
 }
 
 use Category::*;
+
+macro_rules! fields {
+    ($($label:literal => $value:literal),+ $(,)?) => {
+        &[$(ExampleField { label: $label, value: $value }),+]
+    };
+}
+
+// Illustrative labels, not an assertion about export schemas or item contents.
+const fn examples(category: Category) -> &'static [ExampleField] {
+    match category {
+        Login => fields!(
+            "Website" => "gallery.example.invalid",
+            "Username" => "demo-visitor",
+            "Password" => "Not included",
+        ),
+        SecureNote => fields!(
+            "Title" => "Sample garden plan",
+            "Section" => "Spring planting",
+            "Note" => "Start basil on the windowsill",
+        ),
+        CreditCard => fields!(
+            "Cardholder" => "Robin Example",
+            "Issuer" => "Demo Credit Union",
+            "Card number" => "Not included",
+            "Security code" => "Not included",
+        ),
+        Identity => fields!(
+            "Name" => "Robin Example",
+            "Organization" => "Example Studio",
+            "Email" => "robin@example.invalid",
+        ),
+        Password => fields!(
+            "Label" => "Demo reading room",
+            "Purpose" => "Guest access",
+            "Password" => "Not included",
+        ),
+        Document => fields!(
+            "Title" => "Sample exhibit guide",
+            "Format" => "Illustrated booklet",
+            "File" => "Not included",
+        ),
+        ApiCredential => fields!(
+            "Service" => "Demo catalog",
+            "Host" => "catalog.example.invalid",
+            "Scope" => "Read exhibits",
+            "Token" => "Not included",
+        ),
+        BankAccount => fields!(
+            "Institution" => "Demo Credit Union",
+            "Account type" => "Savings",
+            "Account number" => "Not included",
+            "Routing number" => "Not included",
+        ),
+        CryptoWallet => fields!(
+            "Wallet" => "Sample sandbox wallet",
+            "Network" => "Demo network",
+            "Recovery phrase" => "Not included",
+            "Private key" => "Not included",
+        ),
+        Database => fields!(
+            "Database" => "Sample collections",
+            "Host" => "data.example.invalid",
+            "Role" => "Read only",
+            "Password" => "Not included",
+        ),
+        DriverLicense => fields!(
+            "Holder" => "Robin Example",
+            "Region" => "Example Province",
+            "Class" => "Passenger",
+            "License number" => "Not included",
+        ),
+        EmailAccount => fields!(
+            "Address" => "robin@example.invalid",
+            "Incoming server" => "inbox.example.invalid",
+            "Outgoing server" => "outbox.example.invalid",
+        ),
+        MedicalRecord => fields!(
+            "Provider" => "Example Clinic",
+            "Record type" => "Sample visit summary",
+            "Clinical details" => "Not included",
+        ),
+        Membership => fields!(
+            "Organization" => "Demo Museum",
+            "Level" => "Family",
+            "Member ID" => "Not included",
+        ),
+        OutdoorLicense => fields!(
+            "Permit type" => "Day hike",
+            "Region" => "Example Ridge",
+            "Season" => "Summer",
+            "Permit number" => "Not included",
+        ),
+        Passport => fields!(
+            "Holder" => "Robin Example",
+            "Issuing country" => "Example Republic",
+            "Passport number" => "Not included",
+        ),
+        RewardProgram => fields!(
+            "Program" => "Demo Rail Rewards",
+            "Tier" => "Silver",
+            "Member ID" => "Not included",
+        ),
+        SshKey => fields!(
+            "Purpose" => "Demo repository access",
+            "Host" => "code.example.invalid",
+            "Fingerprint" => "Not included",
+            "Private key" => "Not included",
+        ),
+        Server => fields!(
+            "Name" => "Demo exhibit server",
+            "Host" => "exhibits.example.invalid",
+            "Environment" => "Sandbox",
+        ),
+        SocialSecurityNumber => fields!(
+            "Name" => "Robin Example",
+            "Issuing agency" => "Sample Benefits Office",
+            "Identifier" => "Not included",
+        ),
+        SoftwareLicense => fields!(
+            "Product" => "Sample Sketchbook",
+            "Edition" => "Studio",
+            "License type" => "Personal",
+            "License key" => "Not included",
+        ),
+        WirelessRouter => fields!(
+            "Network" => "Demo Workshop",
+            "Location" => "Sample studio",
+            "Network password" => "Not included",
+            "Admin password" => "Not included",
+        ),
+        Custom => fields!(
+            "Template" => "Sample equipment loan",
+            "Equipment" => "Sketching easel",
+            "Return location" => "Demo studio",
+        ),
+        Unknown => &[],
+    }
+}
 
 /// 22 published categories plus separate guidance for custom and unknown types.
 /// No row authorizes import of an actual export or creation on a server.

@@ -482,6 +482,16 @@ h1, h2, p { margin: 0; }
 #guide-panel { line-height: 1.5; overflow-wrap: anywhere; }
 #guide-panel p, #guide-detail dd { margin: 3px 0 12px; font-size: 14px; }
 #guide-panel :is(h3, h4, dt) { font-weight: 650; margin: 0; }
+#guide-example { background: #edf6ed; padding: 14px; margin-bottom: 16px; border-radius: 12px; }
+.example-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+#example-heading { color: #184b37; font-size: 16px; }
+#example-fields { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 8px 14px; margin: 12px 0 0; font-size: 14px; }
+#example-fields dd { margin: 0; }
+#guide-example:has([aria-expanded="false"]) dd { color: var(--muted); font-style: italic; }
+@media (max-width: 410px) {
+  #example-fields { grid-template-columns: 1fr; gap: 0; }
+  #example-fields dd:not(:last-child) { margin-bottom: 8px; }
+}
 #guide-detail { border-block: 1px solid var(--line); padding-block: 12px 0; }
 #guide-detail dt { color: var(--muted); font-size: 14px; }
 #guide-reading:focus-visible, #guide-category:focus-visible, #import-source:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }

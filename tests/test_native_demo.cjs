@@ -660,8 +660,11 @@ test("a superseded expiry callback cannot clear a new display, and rollback purg
 test("guide rejects extra identifiers, blocks hidden preview actions and drops late replies", async () => {
   const late = deferred();
   let response = {
-    categories: Array.from({length: 24}, (_, i) => ({ label: "Example " + i, action: "Check",
-      display: "None", creation: "None", preservation: "None", backend: "None" })),
+    categories: Array.from({length: 24}, (_, i) => ({
+      label: i === 23 ? "Unknown category" : i === 22 ? "Custom category" : "Example " + i,
+      examples: i === 23 ? [] : ["Website", "Username", "Password"].map(label => ({ label, value: "Not included" })),
+      action: "Check", display: "None", creation: "None", preservation: "None", backend: "None",
+    })),
     checks: Array.from({length: 6}, (_, i) => ({ label: "Check " + i, action: "Verify" })),
   };
   response.categories[0].source_id = "forbidden";
@@ -679,6 +682,26 @@ test("guide rejects extra identifiers, blocks hidden preview actions and drops l
   assert.equal(f.state().importPlan.source, "bitwarden");
   delete response.categories[0].source_id;
   const valid = response;
+  await f.client.showGuide();
+  assert.equal(f.state().importPlan.guide.phase, "ready");
+  f.client.backToPreview();
+  for (const mutate of [
+    categories => { categories[23].examples = categories[0].examples; },
+    categories => { categories[22].examples = []; },
+    categories => { categories[1].examples[0].secret = "forbidden"; },
+    categories => { categories[1].examples[0].value = "bad\nvalue"; },
+    categories => { categories[1].examples[0].value = "untrusted.com"; },
+    categories => { categories[1].examples[0].value = "A".repeat(41); },
+    categories => { categories[1].examples[0].label = "B".repeat(25); },
+    categories => { categories[1].examples[0].label = "Username"; },
+  ]) {
+    response = structuredClone(valid);
+    mutate(response.categories);
+    await f.client.showGuide();
+    assert.equal(f.state().importPlan.guide.phase, "error");
+    assert.equal(f.state().importPlan.guide.data, undefined);
+    f.client.backToPreview();
+  }
   response = late.promise;
   const pending = f.client.showGuide();
   await settled();

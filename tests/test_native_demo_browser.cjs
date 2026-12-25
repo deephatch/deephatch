@@ -785,6 +785,11 @@ test("opt-in sample preview imports only selected items, once per source and ord
             return {
               categories: [...Array.from({ length: 22 }, (_, i) => "Category " + (i + 1)), "Custom category", "Unknown category"]
                 .map(label => ({ label, display: "Sample", creation: "Planned", preservation: "Manual review",
+                  examples: label === "Unknown category" ? [] : [
+                    { label: "Website", value: "gallery.example.invalid" },
+                    { label: "Account", value: "Fictional example user" },
+                    { label: "Password", value: "Not included" },
+                  ],
                   backend: "Check destination support", action: "Review " + label })),
               checks: ["One-time passwords", "Passkeys", "Attachments", "Recovery codes", "SSH keys", "Password history"]
                 .map(label => ({ label, action: "Check this before removing the original." })),
@@ -898,11 +903,38 @@ test("opt-in sample preview imports only selected items, once per source and ord
       assert.equal(await panel.getByRole("link").count(), 0);
       assert.equal(await panel.locator("#guide-panel").evaluate(el => el.scrollWidth <= el.clientWidth), true);
       assert.equal(await confirm.isVisible(), false);
+      const example = page.locator("#example-fields");
+      const revealExample = button("Reveal example");
+      assert.deepEqual(await example.locator("dt").allTextContents(), ["Website", "Account", "Password"]);
+      assert.deepEqual(await example.locator("dd").allTextContents(), ["Hidden", "Hidden", "Hidden"]);
+      assert.doesNotMatch(await page.locator("body").textContent(), /gallery.example.invalid|Fictional example user/);
+      await page.keyboard.press("Tab");
+      assert.equal(await revealExample.evaluate(el => el === document.activeElement), true);
+      assert.equal(await revealExample.getAttribute("aria-expanded"), "false");
+      await page.keyboard.press("Enter");
+      assert.equal(await button("Hide example").getAttribute("aria-expanded"), "true");
+      assert.deepEqual(await example.locator("dd").allTextContents(),
+        ["gallery.example.invalid", "Fictional example user", "Not included"]);
+      assert.equal(await panel.locator("#guide-panel").evaluate(el => el.scrollWidth <= el.clientWidth), true);
+      assert.equal(await example.locator("a, input").count(), 0);
+      await page.keyboard.press("Space");
+      assert.equal(await revealExample.evaluate(el => el === document.activeElement), true);
+      assert.doesNotMatch(await example.textContent(), /gallery.example.invalid|Fictional example user/);
+      await page.keyboard.press("Enter");
+      await page.keyboard.press("Shift+Tab");
+      assert.equal(await picker.evaluate(el => el === document.activeElement), true);
+      await picker.selectOption("Category 2");
+      assert.deepEqual(await example.locator("dd").allTextContents(), ["Hidden", "Hidden", "Hidden"]);
       await page.keyboard.press("u");
       assert.equal(await picker.inputValue(), "Unknown category");
+      assert.equal(await example.textContent(), "");
+      assert.equal(await revealExample.isVisible(), false);
       assert.match(await panel.locator("#guide-detail").textContent(), /Review Unknown category/);
       await picker.selectOption("Custom category");
       assert.match(await panel.locator("#guide-detail").textContent(), /Review Custom category/);
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Enter");
+      assert.match(await example.textContent(), /gallery.example.invalid/);
       await page.keyboard.press("Tab");
       assert.equal(await panel.getByRole("region", {name:"Category details and migration checks"}).evaluate(el => el === document.activeElement), true);
       await page.keyboard.press("End");
@@ -916,6 +948,7 @@ test("opt-in sample preview imports only selected items, once per source and ord
       assert.equal(await guide.evaluate(el => el === document.activeElement), true);
       assert.equal(await source.inputValue(), key);
       assert.equal(await page.locator("#guide-category option").count(), 0);
+      assert.equal(await example.textContent(), "");
       await page.keyboard.press("Tab");
       assert.equal(await choices.first().evaluate(el => el === document.activeElement), true);
       await page.keyboard.press("Space");
@@ -982,10 +1015,13 @@ test("opt-in sample preview imports only selected items, once per source and ord
     await status.waitFor();
     await button("Migration guide").click();
     await page.locator("#guide-category").waitFor();
+    await button("Reveal example").click();
+    assert.match(await page.locator("#example-fields").textContent(), /gallery.example.invalid/);
     await page.keyboard.press("Escape");
     await open.waitFor();
     assert.equal(await page.locator("#guide-category option").count(), 0);
     assert.equal(await page.locator("#guide-checks").textContent(), "");
+    assert.equal(await page.locator("#example-fields").textContent(), "");
     assert.equal(await page.locator("#guide-detail").textContent(), "");
     assert.equal(await page.locator("#import-rows li").count(), 0);
     assert.equal(await status.textContent(), "");

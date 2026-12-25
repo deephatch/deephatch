@@ -35,15 +35,30 @@ const guideFields = {
 };
 
 function validGuide(data) {
-  function validRows(rows, length, keys) {
+  function exampleText(text, limit) {
+    return typeof text === "string" && text.length <= limit && text.trim() === text &&
+      /^[A-Za-z .@-]+$/.test(text) && (!/[.@]/.test(text) || /[.@]example\.invalid$/.test(text));
+  }
+  function validExamples(row) {
+    const fields = row.examples;
+    if (!Array.isArray(fields)) return false;
+    if (row.label === "Unknown category") return fields.length === 0;
+    return fields.length >= 3 && fields.length <= 4 &&
+      fields.every(field => field && Object.keys(field).length === 2 &&
+        exampleText(field.label, 24) && exampleText(field.value, 40)) &&
+      new Set(fields.map(field => field.label)).size === fields.length;
+  }
+  function validRows(rows, length, keys, categories = false) {
     return Array.isArray(rows) && rows.length === length &&
-      rows.every(row => row && Object.keys(row).length === keys.length &&
+      rows.every(row => row && Object.keys(row).length === keys.length + (categories ? 1 : 0) &&
         keys.every(key => Object.hasOwn(row, key) && typeof row[key] === "string" &&
-          row[key].trim() && row[key].length <= 512 && !/\p{Cc}/u.test(row[key]))) &&
+          row[key].trim() && row[key].length <= 512 && !/\p{Cc}/u.test(row[key])) &&
+        (!categories || validExamples(row))) &&
       new Set(rows.map(row => row.label)).size === length;
   }
   return data && Object.keys(data).length === 2 &&
-    validRows(data.categories, 24, ["label", ...Object.keys(guideFields)]) &&
+    validRows(data.categories, 24, ["label", ...Object.keys(guideFields)], true) &&
+    data.categories[22].label === "Custom category" && data.categories[23].label === "Unknown category" &&
     validRows(data.checks, 6, ["label", "action"]);
 }
 
@@ -718,7 +733,28 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
   }
   const picker = element("guide-category");
   let guideData;
+  const exampleToggle = element("example-toggle");
+  function renderExample(reveal) {
+    const fields = guideData?.categories[picker.selectedIndex]?.examples;
+    const list = element("example-fields");
+    list.replaceChildren();
+    element("guide-example").hidden = !fields?.length;
+    const visible = reveal && Boolean(fields?.length);
+    exampleToggle.setAttribute("aria-expanded", String(visible));
+    exampleToggle.textContent = visible ? "Hide example" : "Reveal example";
+    for (const field of fields ?? []) {
+      const label = doc.createElement("dt");
+      const value = doc.createElement("dd");
+      label.textContent = field.label;
+      value.textContent = visible ? field.value : "Hidden";
+      list.append(label, value);
+    }
+  }
+  exampleToggle.addEventListener("click", () => {
+    renderExample(exampleToggle.getAttribute("aria-expanded") !== "true");
+  });
   function renderCategory() {
+    renderExample(false);
     const details = element("guide-detail");
     details.replaceChildren();
     const category = guideData?.categories[picker.selectedIndex];
