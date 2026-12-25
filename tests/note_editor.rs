@@ -210,3 +210,19 @@ fn explicit_unknown_and_conflict_follow_different_lock_paths() {
     assert!(!unknown.begin(selection(&q), note("01", "old")));
     assert!(conflict.begin(selection(&q), note("02", "fresh")));
 }
+
+#[test]
+fn reject_controls_except_line_feed_and_horizontal_tab() {
+    let mut g = SessionGate::new();
+    let p = unlock(&mut g);
+    let s = selection(&p);
+    for body in ["a\rb", "a\u{1b}", "a\u{7f}", "a\u{85}b"] {
+        let mut e = Editor::default();
+        assert!(!e.begin(s, note("01", body)));
+        assert!(e.begin(s, note("01", "old")));
+        assert!(!e.change(s, body));
+    }
+    let mut e = Editor::default();
+    assert!(e.begin(s, note("01", "a\tb")));
+    assert!(e.change(s, "a\nb"));
+}
