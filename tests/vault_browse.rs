@@ -815,3 +815,21 @@ fn added_batch_rejects_empty_overflow_invalid_or_colliding_rows_as_a_unit() {
     }
     assert!(current.with_added_items(vec![first, second], 3).is_some());
 }
+
+#[test]
+fn matching_titles_are_whole_trimmed_and_ascii_case_only() {
+    let vault = BrowseCollection::try_new(vec![
+        note("a", "  Café  Garden  ", "Body"),
+        BrowseItem::Unsupported {
+            id: "b".into(),
+            title: "Library".into(),
+            kind: UnsupportedItemKind::Card,
+        },
+    ])
+    .unwrap();
+    assert!(vault.has_matching_title(" CAFé  garden "));
+    assert!(vault.has_matching_title("library"));
+    for different in ["CAFÉ  garden", "Café Garden", "Café", "Lib", "Body", "b"] {
+        assert!(!vault.has_matching_title(different));
+    }
+}

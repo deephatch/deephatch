@@ -164,3 +164,38 @@ fn only_the_new_login_reconstructs_all_four_fields() {
         assert!(password == format!("{site}-demo-only"));
     }
 }
+
+#[test]
+fn title_check_only_sees_eligible_titles_and_returns_flags_without_values() {
+    use deephatch_import_preview::sample::preview_with_matches;
+    for (source, prefix, site) in [
+        (Source::OnePassword, "1Password", "gallery"),
+        (Source::Bitwarden, "Bitwarden", "garden"),
+    ] {
+        let rows = preview_with_matches(source, |title| {
+            assert!(
+                [
+                    format!("{prefix} sample card"),
+                    format!("{prefix} sample identity"),
+                    format!("{prefix} sample note"),
+                    format!("Sample {site} login")
+                ]
+                .iter()
+                .any(|expected| expected == title)
+            );
+            title.ends_with("card") || title.ends_with("login")
+        })
+        .unwrap();
+        assert_eq!(
+            rows.iter()
+                .filter_map(|(row, flag)| flag.then_some(row.ordinal))
+                .collect::<Vec<_>>(),
+            [5, 7]
+        );
+        assert!(!format!("{rows:?}").contains(site));
+        assert_eq!(
+            rows.into_iter().map(|(row, _)| row).collect::<Vec<_>>(),
+            preview(source).unwrap()
+        );
+    }
+}

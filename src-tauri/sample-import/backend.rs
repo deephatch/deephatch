@@ -43,11 +43,12 @@ fn fixture(source: ImportSource) -> Source {
     }
 }
 
-fn preview(source: ImportSource) -> Option<Vec<ImportRow>> {
-    let rows = sample::preview(fixture(source)).ok()?;
+fn preview(source: ImportSource, matches: &dyn Fn(&str) -> bool) -> Option<Vec<ImportRow>> {
+    let rows = sample::preview_with_matches(fixture(source), matches).ok()?;
     Some(
         rows.into_iter()
-            .map(|row| ImportRow {
+            .map(|(row, collision)| ImportRow {
+                collision,
                 ordinal: row.ordinal,
                 kind: match row.kind {
                     Kind::SecureNote => "secure_note",
@@ -191,10 +192,11 @@ mod tests {
                 ],
             ),
         ] {
-            let rows = preview(source).unwrap();
+            let rows = preview(source, &|s| s.ends_with("card")).unwrap();
             assert_eq!(rows.len(), expected.len());
             for (index, (row, codes)) in rows.into_iter().zip(expected).enumerate() {
                 assert_eq!(row.ordinal, index + 1);
+                assert_eq!(row.collision, row.ordinal == 5);
                 assert_eq!((row.kind, row.mapping, row.omissions), codes);
             }
         }

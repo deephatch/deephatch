@@ -336,7 +336,7 @@ function importPlan({ source = "one_password" } = {}) {
   for (const kind of ["card", "identity", "login"]) rows.push({ kind, mapping: kind, omissions: [] });
   return {
     preview: "a".repeat(32),
-    rows: rows.map((row, i) => ({ ...row, ordinal: i + 1, imported: false })),
+    rows: rows.map((row, i) => ({ ...row, ordinal: i + 1, imported: false, collision: false })),
   };
 }
 
@@ -355,6 +355,10 @@ test("ordinary sample cannot preview and malformed decisions cannot enable impor
     plan => { plan.preview = ""; },
     plan => { plan.imported = true; },
     plan => { plan.rows[5].imported = "true"; },
+    plan => { delete plan.rows[0].collision; },
+    plan => { plan.rows[4].collision = "true"; },
+    plan => { plan.rows[1].collision = true; },
+    plan => { plan.rows[4].collision = plan.rows[4].imported = true; },
     plan => { plan.rows[3].imported = true; },
     plan => { plan.rows[4].kind = "identity"; },
     plan => { plan.rows[5].mapping = "review"; },
@@ -731,11 +735,43 @@ test("only the selected source and an available ordinal can be confirmed", async
     }
     assert.deepEqual(sent, []);
     await f.client.confirmImport([6]);
-    assert.deepEqual(sent, [{ session: "synthetic-session", source, preview: plan.preview, ordinals: [6] }]);
+    assert.deepEqual(sent, [{ session: "synthetic-session", source, preview: plan.preview, ordinals: [6], keepBoth: [] }]);
     assert.equal(f.state().importPlan.phase, "unconfirmed");
     await f.client.confirmImport([6]);
     assert.equal(sent.length, 1);
   }
+});
+
+test("only exact per-row title consent can authorize a batch, including after a stale reply", async () => {
+  const plan = importPlan();
+  plan.rows[4].collision = plan.rows[6].collision = true;
+  const sent = [];
+  const pending = deferred();
+  const f = await fixture({
+    demo_import_preview: () => plan,
+    demo_import_note: args => { sent.push({ ...args }); return pending.promise; },
+  }, true);
+  await f.started;
+  await f.client.unlock();
+  await f.client.previewImport("one_password");
+  for (const consent of [undefined, [], null, 5, [5], [7], [5, 5], [5, 6], [5, 7, 6], ["5", 7]]) {
+    await f.client.confirmImport([5, 6, 7], consent);
+  }
+  await f.client.confirmImport([6], [5]);
+  assert.deepEqual(sent, []);
+  const old = f.client.confirmImport([5, 6, 7], [5, 7]);
+  await settled();
+  assert.deepEqual(sent, [{ session: "synthetic-session", source: "one_password", preview: plan.preview,
+    ordinals: [5, 6, 7], keepBoth: [5, 7] }]);
+  f.revoke();
+  await f.client.unlock();
+  await f.client.previewImport("one_password");
+  pending.resolve(["a", "b", "c"].map(letter => "session-record-" + letter.repeat(32)));
+  await old;
+  await f.client.confirmImport([5, 6, 7]);
+  assert.equal(sent.length, 1);
+  assert.equal(f.state().importPlan.phase, "ready");
+  assert.equal(f.state().selected, null);
 });
 
 test("batch confirmation rejects partial, duplicate, malformed and reordered ID replies", async () => {
