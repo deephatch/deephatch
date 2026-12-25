@@ -169,11 +169,17 @@ impl BrowseCollection {
 
     /// Validate a fresh snapshot and invalidate all existing selection handles.
     pub fn with_added_item(&self, item: BrowseItem, max_items: usize) -> Option<Self> {
-        if self.items.len() >= max_items {
+        self.with_added_items(vec![item], max_items)
+    }
+
+    /// Validate a nonempty batch as one replacement snapshot. A duplicate ID,
+    /// invalid record or capacity failure rejects the entire replacement.
+    pub fn with_added_items(&self, additions: Vec<BrowseItem>, max_items: usize) -> Option<Self> {
+        if additions.is_empty() || self.items.len().checked_add(additions.len())? > max_items {
             return None;
         }
         let mut items = self.items.clone();
-        items.push(item);
+        items.extend(additions);
         Self::try_new(items).ok()
     }
 

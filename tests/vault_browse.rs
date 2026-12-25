@@ -790,3 +790,28 @@ fn selection_changes_require_the_exact_snapshot_id_and_kind() {
         })
         .unwrap();
 }
+
+#[test]
+fn added_batch_rejects_empty_overflow_invalid_or_colliding_rows_as_a_unit() {
+    let current = BrowseCollection::try_new(vec![note("old", "Original", "Body")]).unwrap();
+    let first = note("first", "Added", "Body");
+    let second = note("second", "Added", "Body");
+    assert!(current.with_added_items(vec![], 3).is_none());
+    assert!(
+        current
+            .with_added_items(vec![first.clone(), second.clone()], 2)
+            .is_none()
+    );
+    for invalid in [
+        note("old", "Duplicate", "Body"),
+        first.clone(),
+        note("", "Invalid", "Body"),
+    ] {
+        assert!(
+            current
+                .with_added_items(vec![first.clone(), invalid], 3)
+                .is_none()
+        );
+    }
+    assert!(current.with_added_items(vec![first, second], 3).is_some());
+}

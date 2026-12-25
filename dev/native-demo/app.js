@@ -427,21 +427,23 @@ export function createDemoSession(bridge, view, now = Date.now) {
     view.focus("sample-import");
   }
 
-  async function confirmImport(ordinal) {
+  async function confirmImport(ordinals) {
     const plan = state.importPlan;
     if (!pulse() || !previewToken || plan?.guide || plan?.phase !== "ready") return;
-    const row = plan.rows.find(row => row.ordinal === ordinal);
-    if (!selectable(row)) return;
+    if (!Array.isArray(ordinals) || !ordinals.length || ordinals.length > 4 ||
+        new Set(ordinals).size !== ordinals.length) return;
+    const selected = Array.from(ordinals, ordinal => plan.rows.find(row => row.ordinal === ordinal));
+    if (!selected.every(selectable)) return;
     const started = epoch;
-    const args = { session, source: plan.source, preview: previewToken, ordinal };
+    const args = { session, source: plan.source, preview: previewToken, ordinals: [...ordinals] };
     pendingImport = args;
     previewToken = undefined;
     plan.phase = "adding";
     render();
     const current = () => state.importPlan === plan;
-    let id;
+    let ids;
     try {
-      id = await navigate("demo_import_note", args, current);
+      ids = await navigate("demo_import_note", args, current);
     } catch {
       // Check the source again before offering another confirmation.
     } finally {
@@ -449,15 +451,18 @@ export function createDemoSession(bridge, view, now = Date.now) {
       if (pendingImport === args) pendingImport = undefined;
     }
     if (!current() || !pulse()) return;
-    const expectedId = row.kind === "secure_note" ? /^session-note-[0-9a-f]{32}$/ : /^session-record-[0-9a-f]{32}$/;
-    if (typeof id !== "string" || !expectedId.test(id)) {
+    if (!Array.isArray(ids) || ids.length !== selected.length || new Set(ids).size !== ids.length ||
+        !selected.every((row, index) => {
+          const pattern = row.kind === "secure_note" ? /^session-note-[0-9a-f]{32}$/ : /^session-record-[0-9a-f]{32}$/;
+          return typeof ids[index] === "string" && pattern.test(ids[index]);
+        })) {
       plan.phase = "unconfirmed";
       render();
       view.focus("import-close");
       return;
     }
     state.importPlan = null;
-    await showCreated(started, id);
+    await showCreated(started, ids[0]);
   }
 
   function beginNote() {
@@ -872,6 +877,12 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
     source.value = plan?.source ?? "one_password";
     source.disabled = element("import-close").disabled = plan?.phase === "adding";
     element("import-confirm").disabled = true;
+    element("import-limit").hidden = true;
+    element("import-confirm").removeAttribute("aria-describedby");
+    const canSelect = !plan?.guide && plan?.phase === "ready";
+    element("import-all").hidden = !canSelect;
+    element("import-all").textContent = "Select all eligible";
+    element("import-count").textContent = canSelect ? "0 selected" : "";
     const status = element("import-status");
     status.textContent = "";
     if (!plan) {
@@ -890,10 +901,10 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
           available++;
           const label = doc.createElement("label");
           const choice = doc.createElement("input");
-          choice.type = "radio";
+          choice.type = "checkbox";
           choice.name = "sample-item";
           choice.value = String(row.ordinal);
-          choice.disabled = Boolean(plan.guide) || plan.phase !== "ready";
+          choice.disabled = !canSelect;
           label.append(choice, name);
           action.textContent = "Eligible";
           item.className = "eligible";
@@ -921,7 +932,7 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
         (plan.rows.length - available - added) + " omitted";
     }
     const message = {
-      loading: "Checking the sample…", adding: "Adding the selected item…",
+      loading: "Checking the sample…", adding: "Adding selection…",
       imported: "All 4 eligible items added in this session. Choose another sample or close.",
       error: "Couldn’t preview this sample. Choose another source or close.",
       unconfirmed: "Couldn’t confirm the import. Check the list before trying again.",
@@ -1290,13 +1301,29 @@ function mount(win) {
   button("open-guide").addEventListener("click", () => { void demo.showGuide(); });
   button("guide-back").addEventListener("click", demo.backToPreview);
   button("import-close").addEventListener("click", demo.closeImport);
-  const selectedImport = () => button("import-rows").querySelector("input:checked:enabled");
-  button("import-rows").addEventListener("change", () => {
-    button("import-confirm").disabled = !selectedImport();
+  const choices = () => [...button("import-rows").querySelectorAll("input:enabled")];
+  function updateSelection() {
+    const inputs = choices();
+    if (!inputs.length) return;
+    const selected = inputs.filter(input => input.checked);
+    button("import-all").textContent = selected.length === inputs.length ? "Clear selection" : "Select all eligible";
+    button("import-count").textContent = selected.length + " selected";
+    const confirm = button("import-confirm");
+    confirm.disabled = !selected.length;
+    const warning = selected.find(input => input.hasAttribute("aria-describedby"));
+    button("import-limit").hidden = !warning;
+    confirm.setAttribute("aria-describedby", "import-count" + (warning ? " " + warning.getAttribute("aria-describedby") : ""));
+  }
+  button("import-all").addEventListener("click", () => {
+    const inputs = choices();
+    const check = inputs.some(input => !input.checked);
+    for (const input of inputs) input.checked = check;
+    updateSelection();
   });
+  button("import-rows").addEventListener("change", updateSelection);
   button("import-confirm").addEventListener("click", () => {
-    const choice = selectedImport();
-    if (choice) void demo.confirmImport(Number(choice.value));
+    const selected = choices().filter(input => input.checked);
+    void demo.confirmImport(selected.map(input => Number(input.value)));
   });
   button("edit-item").addEventListener("click", () => { void demo.beginEdit(); });
   button("remove-item").addEventListener("click", () => demo.requestRemoval(true));

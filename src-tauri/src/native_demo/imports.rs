@@ -165,7 +165,9 @@ struct Confirm<'a> {
     session: &'a str,
     source: ImportSource,
     preview: &'a str,
-    ordinal: usize,
+    // Inspect the borrowed JSON array after consuming the matching nonce.
+    #[serde(rename = "ordinals")]
+    _ordinals: serde::de::IgnoredAny,
 }
 
 impl DemoOwner {
@@ -220,7 +222,7 @@ impl DemoOwner {
                     session,
                     source,
                     preview,
-                    ordinal,
+                    ..
                 } = Confirm::deserialize(body).ok()?;
                 let active = self.session.as_mut().filter(|s| s.token == session)?;
                 self.vault.with_session(&active.permit, |_, _| ())?;
@@ -229,77 +231,118 @@ impl DemoOwner {
                     return None;
                 }
                 // One matching confirmation consumes the nonce even on failure.
-                let pending = active.imports.pending.take()?;
-                let expected = pending.available.get(&ordinal)?;
-                let item = (backend.item)(source, ordinal)?;
-                let id = match (expected, item) {
-                    (
-                        Eligible::Login,
-                        ImportItem::Login {
-                            title,
-                            website,
-                            username,
-                            password,
-                        },
-                    ) => self.insert_record(
-                        session,
-                        &title,
-                        records::Draft::SampleLogin {
-                            website: &website,
-                            username: &username,
-                            password: &password,
-                        },
-                    )?,
-                    (Eligible::SecureNote, ImportItem::SecureNote { title, notes }) => {
-                        self.insert_note(session, &title, &notes)?
-                    }
-                    (
-                        Eligible::Card,
-                        ImportItem::Card {
-                            title,
-                            holder,
-                            digits,
-                            month,
-                            year,
-                        },
-                    ) => self.insert_record(
-                        session,
-                        &title,
-                        records::Draft::Card {
-                            holder: &holder,
-                            digits: &digits,
-                            month: &month,
-                            year: &year,
-                        },
-                    )?,
-                    (
-                        Eligible::Identity,
-                        ImportItem::Identity {
-                            title,
-                            first,
-                            last,
-                            alias,
-                        },
-                    ) => self.insert_record(
-                        session,
-                        &title,
-                        records::Draft::Identity {
-                            first: &first,
-                            last: &last,
-                            alias: &alias,
-                        },
-                    )?,
-                    _ => return None,
-                };
-                self.session
-                    .as_mut()?
+                let mut pending = active.imports.pending.take()?;
+                let ordinals = body.get("ordinals")?.as_array()?;
+                if !(1..=4).contains(&ordinals.len()) {
+                    return None;
+                }
+                let mut selection = Vec::with_capacity(ordinals.len());
+                for value in ordinals {
+                    let ordinal = usize::try_from(value.as_u64()?).ok()?;
+                    // Removal rejects duplicates before calling any provider.
+                    selection.push((ordinal, pending.available.remove(&ordinal)?));
+                }
+                let mut records = Vec::with_capacity(selection.len());
+                let mut ids = Vec::with_capacity(selection.len());
+                for &(ordinal, expected) in &selection {
+                    let (id, record) = prepare(expected, (backend.item)(source, ordinal)?)?;
+                    records.push(record);
+                    ids.push(id);
+                }
+                let next = self.vault.with_session(&active.permit, |_, index| {
+                    index?.with_added_items(records, 25)
+                })??;
+                if !self.vault.complete_sync(&active.permit, next) {
+                    return None;
+                }
+                active.editable.extend(ids.iter().cloned());
+                active
                     .imports
                     .imported
-                    .insert((source, ordinal));
-                Some(id)
+                    .extend(selection.into_iter().map(|(ordinal, _)| (source, ordinal)));
+                active.invalidate_after_change();
+                Some(Value::Array(ids.into_iter().map(Value::String).collect()))
             }
         }
     }
+}
+
+fn prepare(expected: Eligible, item: ImportItem) -> Option<(String, BrowseItem)> {
+    let mut nonce = [0_u8; 16];
+    getrandom::fill(&mut nonce).ok()?;
+    let prefix = if matches!(expected, Eligible::SecureNote) {
+        "session-note"
+    } else {
+        "session-record"
+    };
+    let id = format!("{prefix}-{:032x}", u128::from_be_bytes(nonce));
+    let record = match (expected, item) {
+        (
+            Eligible::Login,
+            ImportItem::Login {
+                title,
+                website,
+                username,
+                password,
+            },
+        ) => records::validated_record(
+            id.clone(),
+            &title,
+            records::Draft::SampleLogin {
+                website: &website,
+                username: &username,
+                password: &password,
+            },
+        )?,
+        (Eligible::SecureNote, ImportItem::SecureNote { title, notes }) => {
+            if !notes::valid_note(&title, &notes) {
+                return None;
+            }
+            BrowseItem::SecureNote {
+                id: id.clone(),
+                title: title.trim().to_owned(),
+                notes,
+            }
+        }
+        (
+            Eligible::Card,
+            ImportItem::Card {
+                title,
+                holder,
+                digits,
+                month,
+                year,
+            },
+        ) => records::validated_record(
+            id.clone(),
+            &title,
+            records::Draft::Card {
+                holder: &holder,
+                digits: &digits,
+                month: &month,
+                year: &year,
+            },
+        )?,
+        (
+            Eligible::Identity,
+            ImportItem::Identity {
+                title,
+                first,
+                last,
+                alias,
+            },
+        ) => records::validated_record(
+            id.clone(),
+            &title,
+            records::Draft::Identity {
+                first: &first,
+                last: &last,
+                alias: &alias,
+            },
+        )?,
+        _ => return None,
+    };
+    Some((id, record))
 }
 
 #[cfg(test)]
@@ -333,7 +376,7 @@ mod tests {
         assert_eq!(report["preview"].as_str().unwrap().len(), 32);
         assert!(!report.to_string().contains("Private example"));
         assert!(!report.to_string().contains("Sample note"));
-        json!({"session":session,"source":source,"preview":report["preview"],"ordinal":ordinal})
+        json!({"session":session,"source":source,"preview":report["preview"],"ordinals":[ordinal]})
     }
 
     fn mixed() -> ImportBackend {
@@ -401,6 +444,174 @@ mod tests {
     }
 
     #[test]
+    fn all_subsets_commit_in_request_order_and_reject_replay() {
+        for (source, note) in [("one_password", 1), ("bitwarden", 2)] {
+            for mask in 1..16 {
+                let (mut owner, session) = opened();
+                let mut args = preview(&mut owner, &session, source);
+                let chosen: Vec<_> = [
+                    (7, "sample_login"),
+                    (note, "secure_note"),
+                    (6, "identity"),
+                    (5, "card"),
+                ]
+                .into_iter()
+                .enumerate()
+                .filter_map(|(i, row)| (mask & (1 << i) != 0).then_some(row))
+                .collect();
+                args["ordinals"] = json!(chosen.iter().map(|(n, _)| n).collect::<Vec<_>>());
+                let result = run(&mut owner, NOTE, args.clone()).unwrap();
+                assert!(run(&mut owner, NOTE, args).is_none());
+                let ids = result.as_array().unwrap();
+                assert_eq!(ids.len(), chosen.len());
+                let rows = owner.search(&session, "").unwrap();
+                assert_eq!(rows.as_array().unwrap().len(), 6 + chosen.len());
+                for (id, (_, kind)) in ids.iter().zip(&chosen) {
+                    let id = id.as_str().unwrap();
+                    owner.select(&session, id).unwrap();
+                    assert_eq!(owner.reveal(&session, id).unwrap()["kind"], *kind);
+                    assert!(
+                        run(
+                            &mut owner,
+                            "demo_begin_edit",
+                            json!({"session":session,"id":id})
+                        )
+                        .is_some()
+                    );
+                }
+                let report = run(
+                    &mut owner,
+                    PREVIEW,
+                    json!({"session":session,"source":source}),
+                )
+                .unwrap();
+                for row in report["rows"].as_array().unwrap() {
+                    assert_eq!(
+                        row["imported"],
+                        chosen.iter().any(|(n, _)| row["ordinal"] == *n)
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn invalid_or_repeated_rows_and_provider_failures_never_publish_a_prefix() {
+        let (mut owner, session) = opened();
+        let before = owner.search(&session, "").unwrap();
+        for bad in [
+            json!([]),
+            json!(5),
+            json!([5, 5]),
+            json!([5, 2]),
+            json!([5, 8]),
+            json!([5, "1"]),
+            json!([1, 5, 6, 7, 1]),
+        ] {
+            let mut args = preview(&mut owner, &session, "one_password");
+            args["ordinals"] = bad;
+            assert!(run(&mut owner, NOTE, args.clone()).is_none());
+            args["ordinals"] = json!([5]);
+            assert!(run(&mut owner, NOTE, args).is_none());
+        }
+        for bad in [None, Some("wrong"), Some("invalid")] {
+            let mut args = preview(&mut owner, &session, "one_password");
+            args["ordinals"] = json!([1, 5]);
+            owner.import_backend.as_mut().unwrap().item = match bad {
+                None => |source, n| {
+                    if n == 5 {
+                        None
+                    } else {
+                        (mixed().item)(source, n)
+                    }
+                },
+                Some("wrong") => |source, _| (mixed().item)(source, 1),
+                _ => |source, n| {
+                    let mut item = (mixed().item)(source, n)?;
+                    if let ImportItem::Card { month, .. } = &mut item {
+                        month.clear();
+                    }
+                    Some(item)
+                },
+            };
+            assert!(run(&mut owner, NOTE, args).is_none());
+            let active = owner.session.as_ref().unwrap();
+            assert!(active.editable.is_empty() && active.imports.imported.is_empty());
+            assert_eq!(owner.search(&session, "").unwrap(), before);
+        }
+        owner.import_backend = Some(mixed());
+        let mut first = preview(&mut owner, &session, "one_password");
+        first["ordinals"] = json!([5]);
+        assert!(run(&mut owner, NOTE, first).is_some());
+        let mut retry = preview(&mut owner, &session, "one_password");
+        retry["ordinals"] = json!([6, 5]);
+        assert!(run(&mut owner, NOTE, retry).is_none());
+        assert_eq!(owner.session.as_ref().unwrap().imports.imported.len(), 1);
+        assert_eq!(
+            owner
+                .search(&session, "")
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .len(),
+            7
+        );
+    }
+
+    #[test]
+    fn overflow_preserves_revision_and_exact_fit_invalidates_it() {
+        let (mut owner, session) = opened();
+        for _ in 0..16 {
+            owner.insert_note(&session, "Extra", "Body").unwrap();
+        }
+        let id = owner.insert_note(&session, "Original", "Body").unwrap();
+        owner.search(&session, "Original").unwrap();
+        owner.select(&session, id.as_str().unwrap()).unwrap();
+        let edit = json!({"session":session,"id":id});
+        let draft = run(&mut owner, "demo_begin_edit", edit.clone()).unwrap();
+        let mut args = preview(&mut owner, &session, "bitwarden");
+        args["ordinals"] = json!([2, 5, 7]);
+        assert!(run(&mut owner, NOTE, args).is_none());
+        let active = owner.session.as_ref().unwrap();
+        assert_eq!(active.editable.len(), 17);
+        assert!(active.imports.imported.is_empty());
+        assert_eq!(
+            owner.reveal(&session, id.as_str().unwrap()).unwrap()["note"],
+            "Body"
+        );
+        let cancel = json!({"session":session,"id":id,"revision":draft["revision"]});
+        assert_eq!(
+            run(&mut owner, "demo_cancel_edit", cancel),
+            Some(Value::Null)
+        );
+        let draft = run(&mut owner, "demo_begin_edit", edit).unwrap();
+        let mut args = preview(&mut owner, &session, "bitwarden");
+        args["ordinals"] = json!([2, 7]);
+        assert_eq!(
+            run(&mut owner, NOTE, args)
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        assert!(owner.reveal(&session, id.as_str().unwrap()).is_none());
+        assert!(owner.session.as_ref().unwrap().edit.is_none());
+        assert_eq!(
+            owner
+                .search(&session, "")
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .len(),
+            25
+        );
+        owner.select(&session, id.as_str().unwrap()).unwrap();
+        let remove = json!({"session":session,"id":id,"revision":draft["revision"],"confirm":true});
+        assert!(run(&mut owner, "demo_delete_item", remove).is_none());
+    }
+
+    #[test]
     fn typed_selection_is_single_use_per_source_and_ordinal() {
         let (mut owner, session) = opened();
         for source in ["one_password", "bitwarden"] {
@@ -418,12 +629,12 @@ mod tests {
                     assert_eq!(row.as_object().unwrap().len(), 5);
                     assert_eq!(row["imported"], added.contains(&row["ordinal"]));
                 }
-                let request = json!({"session":session,"source":source,"ordinal":ordinal,"preview":report["preview"]});
-                let id = run(&mut owner, NOTE, request.clone()).unwrap();
+                let request = json!({"session":session,"source":source,"ordinals":[ordinal],"preview":report["preview"]});
+                let id = run(&mut owner, NOTE, request.clone()).unwrap()[0].clone();
                 let id = id.as_str().unwrap();
                 assert!(!id.is_empty());
                 let mut replay = request;
-                replay["ordinal"] = json!(note);
+                replay["ordinals"] = json!([note]);
                 assert!(run(&mut owner, NOTE, replay).is_none());
                 added.push(json!(ordinal));
                 owner.search(&session, "").unwrap();
@@ -459,7 +670,7 @@ mod tests {
                 }
                 if ordinal != note {
                     let mut duplicate = preview(&mut owner, &session, source);
-                    duplicate["ordinal"] = json!(ordinal);
+                    duplicate["ordinals"] = json!([ordinal]);
                     assert!(run(&mut owner, NOTE, duplicate).is_none());
                 }
             }
@@ -493,8 +704,8 @@ mod tests {
         owner.otp_backend = Some(|| panic!("imported Login reached the OTP provider"));
         for source in ["one_password", "bitwarden"] {
             let mut args = preview(&mut owner, &session, source);
-            args["ordinal"] = json!(7);
-            let id = run(&mut owner, NOTE, args).unwrap();
+            args["ordinals"] = json!([7]);
+            let id = run(&mut owner, NOTE, args).unwrap()[0].clone();
             for query in ["demo-site", "alias.demo", "synthetic-only"] {
                 assert_eq!(owner.search(&session, query).unwrap(), json!([]));
             }
@@ -541,7 +752,7 @@ mod tests {
             }
         }
         let mut request = preview(&mut owner, &session, "one_password");
-        request["ordinal"] = json!(7);
+        request["ordinals"] = json!([7]);
         owner.import_backend.as_mut().unwrap().item = |_, _| {
             Some(ImportItem::Login {
                 title: "Invalid".into(),
@@ -555,7 +766,7 @@ mod tests {
         assert!(run(&mut owner, NOTE, request).is_none());
         assert_eq!(owner.search(&session, "Invalid").unwrap(), json!([]));
         let mut retry = preview(&mut owner, &session, "one_password");
-        retry["ordinal"] = json!(7);
+        retry["ordinals"] = json!([7]);
         assert!(run(&mut owner, NOTE, retry).is_some());
     }
 
@@ -565,18 +776,18 @@ mod tests {
         owner.import_backend = Some(mixed());
         for ordinal in [0, 2, 3, 4, 8, usize::MAX] {
             let mut request = preview(&mut owner, &session, "one_password");
-            request["ordinal"] = json!(ordinal);
+            request["ordinals"] = json!([ordinal]);
             assert!(run(&mut owner, NOTE, request.clone()).is_none());
-            request["ordinal"] = json!(1);
+            request["ordinals"] = json!([1]);
             assert!(run(&mut owner, NOTE, request).is_none());
         }
         for ordinal in [json!(true), json!("1"), Value::Null, json!(-1), json!(1.5)] {
             let mut request = preview(&mut owner, &session, "bitwarden");
-            request["ordinal"] = ordinal;
+            request["ordinals"] = json!([ordinal]);
             assert!(run(&mut owner, NOTE, request).is_none());
         }
         let mut request = preview(&mut owner, &session, "bitwarden");
-        request["ordinal"] = json!(5);
+        request["ordinals"] = json!([5]);
         owner.import_backend.as_mut().unwrap().item = |_, _| {
             Some(ImportItem::SecureNote {
                 title: "Wrong".into(),
@@ -587,7 +798,7 @@ mod tests {
         owner.import_backend = Some(mixed());
         assert!(run(&mut owner, NOTE, request).is_none());
         let mut retry = preview(&mut owner, &session, "bitwarden");
-        retry["ordinal"] = json!(5);
+        retry["ordinals"] = json!([5]);
         assert!(run(&mut owner, NOTE, retry).is_some());
         assert_eq!(
             owner
@@ -619,7 +830,8 @@ mod tests {
             checks: vec![],
         };
         let before = owner.search(&session, "").unwrap();
-        let confirm = preview(&mut owner, &session, "bitwarden");
+        let mut confirm = preview(&mut owner, &session, "bitwarden");
+        confirm["ordinals"] = json!([2, 5, 7]);
         let command = "demo_import_guide";
         let request = json!({"session":session});
         assert!(run(&mut owner, command, json!({"session":"stale"})).is_none());
@@ -663,7 +875,7 @@ mod tests {
             bad[key] = json!(value);
             assert!(run(&mut owner, NOTE, bad).is_none());
         }
-        let id = run(&mut owner, NOTE, second.clone()).unwrap();
+        let id = run(&mut owner, NOTE, second.clone()).unwrap()[0].clone();
         let id = id.as_str().unwrap();
         assert!(id.starts_with("session-note-"));
         assert!(run(&mut owner, NOTE, second).is_none());
@@ -679,7 +891,7 @@ mod tests {
             run(
                 &mut owner,
                 NOTE,
-                json!({"session":session,"source":"bitwarden","preview":"","ordinal":1})
+                json!({"session":session,"source":"bitwarden","preview":"","ordinals":[1]})
             )
             .is_none()
         );
@@ -721,7 +933,7 @@ mod tests {
     fn editing_and_removing_a_copy_revoke_previews_and_keep_the_row_consumed() {
         let (mut owner, session) = opened();
         let first = preview(&mut owner, &session, "bitwarden");
-        let id = run(&mut owner, NOTE, first).unwrap();
+        let id = run(&mut owner, NOTE, first).unwrap()[0].clone();
         for deleting in [false, true] {
             owner.search(&session, "").unwrap();
             owner.select(&session, id.as_str().unwrap()).unwrap();
@@ -807,7 +1019,8 @@ mod tests {
         );
         owner.insert_note(&session, "Example", "Synthetic").unwrap();
         assert!(run(&mut owner, NOTE, confirm).is_none());
-        let pending = preview(&mut owner, &session, "bitwarden");
+        let mut pending = preview(&mut owner, &session, "bitwarden");
+        pending["ordinals"] = json!([2, 5, 6, 7]);
         owner.lock();
         assert!(run(&mut owner, NOTE, pending.clone()).is_none());
         owner.unlock().unwrap();
