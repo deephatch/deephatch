@@ -248,7 +248,7 @@ The [private file checks](openspec/changes/verify-private-fixture-files/design.m
 
 1. Check that the isolated multi-item fixture is running on `https://127.0.0.1:18281` with registration disabled. The one-note fixture on port 18280 cannot substitute for it. The client reads only the dedicated CA from `~/.local/state/deephatch/vaultwarden-multi/tls/ca.crt`.
 2. Run the command below on the development Mac. Enter the disposable account password in the window. The normal build requires password entry on each unlock.
-3. Search for **Shared** and select each of the two results with the arrow keys and **Enter**. Choose **Reveal note** to compare the bodies. Clear the search to see the Unicode note, card and identity. Reveal the card or identity details to verify the empty state. These local records have no projected fields. The app never substitutes the offline demo values.
+3. Search for **Shared** and select each of the two results with the arrow keys and **Enter**. Choose **Reveal note** to compare the bodies. Clear the search to see the Unicode note, card and identity. Choose **Reveal card details** or **Reveal identity details**. The local fixture returns no supported fields for these records. Open [DeepHatch Native Demo](#run-the-native-sample-vault-on-macos) separately for filled examples. Local Vault never fills missing details from the demo. If the app says it couldn’t reveal the details, try the reveal again.
 4. Press **Escape** or switch away from the window. Unlock again to fetch a fresh copy. If sign-in fails, check the fixture and its dedicated CA before retrying. There is no offline fallback.
 
 ```sh
