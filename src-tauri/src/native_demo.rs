@@ -43,6 +43,8 @@ pub use local::run_local;
 
 #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
 mod edits;
+#[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
+mod generator;
 #[cfg(all(
     feature = "sample-import-host",
     not(any(feature = "native-local-host", feature = "native-search-smoke"))
@@ -424,6 +426,8 @@ enum Command {
     ))]
     Totp,
     #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
+    GeneratePassword,
+    #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
     CreateRecord,
     #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
     Edit(edits::Action),
@@ -484,6 +488,8 @@ impl Command {
             ))]
             "demo_totp" => Self::Totp,
             #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
+            "demo_generate_password" => Self::GeneratePassword,
+            #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
             "demo_create_record" => Self::CreateRecord,
             #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
             "demo_begin_edit" => Self::Edit(edits::Action::Begin),
@@ -525,6 +531,8 @@ impl Command {
                 not(any(feature = "native-local-host", feature = "native-search-smoke"))
             ))]
             Self::Totp => owner.totp(body),
+            #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
+            Self::GeneratePassword => owner.generate_password(body),
             #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
             Self::CreateRecord => owner.create_record(body),
             #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
@@ -749,6 +757,33 @@ mod tests {
     const NORTH: &str = "synthetic-note-north";
     const SOUTH: &str = "synthetic-note-south";
 
+    #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
+    #[test]
+    fn generator_requires_a_focused_document_and_live_sample_session() {
+        let mut owner = DemoOwner::default();
+        let session = owner.unlock().unwrap()["session"].clone();
+        let args =
+            json!({"session":session,"mode":"password","length":24,"digits":true,"symbols":true});
+        let run = |owner: &mut DemoOwner, focused| {
+            Command::parse("demo_generate_password")?.run(
+                owner,
+                &InvokeBody::Json(args.clone()),
+                focused,
+            )
+        };
+        assert!(run(&mut owner, true).is_none());
+        owner.document_ready = true;
+        assert!(run(&mut owner, false).is_none());
+        let before = owner.search(session.as_str().unwrap(), "").unwrap();
+        let value = run(&mut owner, true).unwrap();
+        assert!(value.as_str().is_some_and(|s| s.len() == 24));
+        assert_eq!(owner.search(session.as_str().unwrap(), "").unwrap(), before);
+        owner.lock();
+        assert!(run(&mut owner, true).is_none());
+        owner.unlock().unwrap();
+        assert!(run(&mut owner, true).is_none());
+    }
+
     #[cfg(not(feature = "sample-otp-host"))]
     #[test]
     fn otp_requires_the_separate_feature() {
@@ -761,6 +796,7 @@ mod tests {
         assert!(Command::parse("demo_totp").is_none());
         assert!(Command::parse("demo_create_note").is_none());
         assert!(Command::parse("demo_create_record").is_none());
+        assert!(Command::parse("demo_generate_password").is_none());
         for name in [
             "demo_begin_edit",
             "demo_cancel_edit",

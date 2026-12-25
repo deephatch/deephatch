@@ -753,3 +753,82 @@ test("replacing a source invalidates delayed decisions before confirmation", asy
   assert.equal(f.state().importPlan.phase, "ready");
   assert.equal(f.commands.some(c => c.command === "demo_import_note"), false);
 });
+
+test("password suggestions stay out of view state and require explicit use in an offline Login", async () => {
+  const settings = { mode: "password", length: 24, digits: true, symbols: true };
+  const good = "Ab2!".padEnd(24, "x");
+  const used = [];
+  const sent = [];
+  let active = false;
+  let phase;
+  let reply;
+  const f = await fixture({
+    demo_generate_password(fields) { sent.push({ ...fields }); return reply; },
+  }, false, {
+    allowNotes: true, generatorActive: () => active, generatorStatus: value => { phase = value; },
+    replaceDraftPassword: value => used.push(value),
+  });
+  await f.started;
+  await f.client.unlock();
+  await settled();
+  await f.client.generate(settings);
+  f.client.beginNote();
+  await f.client.generate(settings);
+  active = true;
+  for (const options of [{ ...settings, length: 15 }, { ...settings, length: 65 }, { ...settings, digits: 1 },
+    { mode: "passphrase", words: 9 }, { mode: "passphrase", words: 13 }]) await f.client.generate(options);
+  assert.deepEqual(sent, []);
+  for (reply of [null, {}, "a".repeat(24), good + "x", good.replace("!", "<"), good.replace("2", "B"),
+    Promise.resolve("bad")]) {
+    await f.client.generate(settings);
+    assert.equal(phase, "error");
+    f.client.useGenerated();
+    assert.deepEqual(used, []);
+  }
+  reply = good;
+  await f.client.generate({ ...settings, title: "private" });
+  assert.deepEqual(sent.at(-1), { session: "synthetic-session", ...settings });
+  assert.equal(phase, "ready");
+  assert.equal(JSON.stringify(f.state()).includes(good), false);
+  assert.deepEqual(used, []);
+  f.client.useGenerated();
+  f.client.useGenerated();
+  assert.deepEqual(used, [good]);
+  const phrase = { mode: "passphrase", words: 12 };
+  await f.client.generate(phrase);
+  assert.equal(phase, "error");
+  reply = Array(12).fill("tree").join("-");
+  await f.client.generate(phrase);
+  assert.deepEqual(sent.at(-1), { session: "synthetic-session", ...phrase });
+  f.client.useGenerated();
+  assert.deepEqual(used, [good, reply]);
+});
+
+test("late generator replies cannot cross regeneration, discard, cancel, save or lock", async () => {
+  const settings = { mode: "password", length: 16, digits: false, symbols: false };
+  for (const action of ["regenerate", "discard", "cancel", "save", "lock"]) {
+    const late = deferred();
+    const used = [];
+    let response = late.promise;
+    const f = await fixture({ demo_generate_password: () => response }, false, {
+      allowNotes: true, generatorActive: () => true, generatorStatus() {}, readDraft: () => null,
+      replaceDraftPassword: value => used.push(value),
+    });
+    await f.started;
+    await f.client.unlock();
+    await settled();
+    f.client.beginNote();
+    const pending = f.client.generate(settings);
+    response = "A".padEnd(16, "b");
+    if (action === "regenerate") await f.client.generate(settings);
+    if (action === "discard") f.client.discardGenerated();
+    if (action === "save") await f.client.saveNote();
+    if (action === "cancel") { f.client.cancelNote(); f.client.beginNote(); }
+    if (action === "lock") { f.revoke(); await f.client.unlock(); f.client.beginNote(); }
+    assert.equal(f.commands.find(c => c.command === "demo_generate_password").fields.session, "");
+    late.resolve("B".padEnd(16, "c"));
+    await pending;
+    f.client.useGenerated();
+    assert.deepEqual(used, action === "regenerate" ? [response] : []);
+  }
+});

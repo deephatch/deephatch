@@ -158,6 +158,30 @@
               <label>Site name<input id="draft-website" required maxlength="33" autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="off" aria-describedby="login-hint compose-error"></label>
               <label>Fictional username<input id="draft-username" required maxlength="33" autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="off" aria-describedby="login-hint compose-error"></label>
               <label>Fictional password<input id="draft-password" type="password" required maxlength="129" autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="off" aria-describedby="login-hint compose-error"></label>
+              <button type="button" class="button button-quiet" id="open-generator" aria-controls="generator" aria-expanded="false">Generate password</button>
+              <section id="generator" hidden aria-label="Password generator">
+                <label>Style
+                  <select id="generation-mode" autocomplete="off">
+                    <option value="password">Random password</option>
+                    <option value="passphrase">Passphrase</option>
+                  </select>
+                </label>
+                <div id="random-options">
+                  <label>Length<select id="generation-length" autocomplete="off"></select></label>
+                  <label><input id="generation-digits" type="checkbox" autocomplete="off" checked>Digits</label>
+                  <label><input id="generation-symbols" type="checkbox" autocomplete="off" checked>Symbols</label>
+                </div>
+                <label id="phrase-options" hidden>Words
+                  <select id="generation-words" autocomplete="off"><option>10</option><option>11</option><option>12</option></select>
+                </label>
+                <p id="generation-help">Use replaces the draft password. Save the item separately. For practice only.</p>
+                <div id="generation-status" role="status"></div>
+                <div class="generation-actions">
+                  <button type="button" class="button button-quiet" id="generate">Generate</button>
+                  <button type="button" class="button button-primary" id="use-generated" aria-describedby="generation-help" disabled>Use</button>
+                  <button type="button" class="button button-quiet" id="discard-generated">Discard</button>
+                </div>
+              </section>
             </div>
           </template>
           <div class="draft-fields card-draft" data-kind="card" hidden>
