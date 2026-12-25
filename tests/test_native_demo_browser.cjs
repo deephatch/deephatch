@@ -109,6 +109,7 @@ test("packaged renderer supports keyboard selection and clears the DOM on lock",
     await page.keyboard.press("Space");
     await page.getByText("<b>Sample name</b>", { exact: true }).waitFor();
     assert.equal(await page.locator("#item-fields b").count(), 0);
+    assert.equal(await page.locator("#edit-item").isHidden(), true);
     await page.keyboard.press("Enter");
     assert.doesNotMatch(await page.locator("body").textContent(), /Sample name/);
     await page.keyboard.press("Enter");
@@ -412,11 +413,33 @@ test("sample item composer validates, selects, masks and purges on lock", { skip
       window.__DEEPHATCH_SAMPLE_NOTES__ = true;
       let saved;
       window.creates = 0;
+      window.removed = 0;
+      let revision;
       window.__TAURI__ = {
         event: { listen: async () => {} },
         core: { async invoke(command, fields) {
           if (command === "demo_unlock") return { session: "sample" };
           if (command === "demo_lock") saved = undefined;
+          if (command === "demo_begin_edit") {
+            revision = "c".repeat(32);
+            return { revision, title: saved.title, kind: saved.kind, ...(saved.record
+              ? { record: { ...saved.record } } : { note: saved.note }) };
+          }
+          if (["demo_update_item", "demo_cancel_edit", "demo_delete_item"].includes(command)) {
+            if (!revision || fields.revision !== revision || fields.id !== saved.id) throw new Error("stale");
+            revision = null;
+            if (command === "demo_cancel_edit") return null;
+            if (command === "demo_delete_item") {
+              if (fields.confirm !== true) throw new Error("unconfirmed");
+              window.removed++;
+              saved = undefined;
+              return null;
+            }
+            saved.title = fields.title;
+            if (fields.record) saved.record = { ...fields.record };
+            else saved.note = fields.note;
+            return saved.id;
+          }
           if (command === "demo_create_record") {
             window.creates++;
             const { kind, digits, alias } = fields.record;
@@ -428,7 +451,7 @@ test("sample item composer validates, selects, masks and purges on lock", { skip
             const field = kind === "card"
               ? { label: "Number", value: "000000000000" + digits }
               : { label: "Email", value: alias + "@example.invalid" };
-            saved = { title: fields.title, kind, id: "session-record-" + "a".repeat(32), note: "", fields: [field] };
+            saved = { title: fields.title, kind, record: { ...fields.record }, id: "session-record-" + "a".repeat(32), note: "", fields: [field] };
             return saved.id;
           }
           if (command === "demo_create_note") {
@@ -485,12 +508,32 @@ test("sample item composer validates, selects, masks and purges on lock", { skip
     assert.doesNotMatch(await page.locator("body").textContent(), /Synthetic <b>/);
     await button("Reveal note").click();
     await page.getByText("Synthetic <b>contents</b>", { exact: true }).waitFor();
-    await add.click();
+    const edit = button("Edit item");
+    const save = button("Save changes");
+    const remove = button("Remove…");
+    await page.keyboard.press("Tab");
+    assert.equal(await edit.evaluate(el => el === document.activeElement), true);
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => document.activeElement.id === "draft-title" && !document.activeElement.readOnly);
+    assert.equal(await note.inputValue(), "Synthetic <b>contents</b>");
+    assert.equal(await page.locator("#note-body").textContent(), "");
+    await title.fill("Edited title");
+    await note.fill("Revised example");
+    await save.click();
+    await page.getByRole("heading", { name: "Edited title" }).waitFor();
+    assert.equal(await page.locator("#items button[aria-pressed=true]").evaluate(el => el === document.activeElement), true);
+    await draftGone();
+    await button("Reveal note").click();
+    await page.getByText("Revised example", { exact: true }).waitFor();
+    await edit.click();
     await note.fill("Discard on lock");
+    await button("Remove…").click();
+    await button("Keep editing").waitFor();
     await page.keyboard.press("Escape");
     await open.waitFor();
     await draftGone();
-    assert.doesNotMatch(await page.locator("body").textContent(), /Synthetic title|Synthetic <b>/);
+    assert.equal(await page.locator("#remove-help").textContent(), "");
+    assert.doesNotMatch(await page.locator("body").textContent(), /Edited title|Revised example|Discard on lock/);
     await open.click();
     await add.click();
     const type = page.getByLabel("Item type");
@@ -519,6 +562,17 @@ test("sample item composer validates, selects, masks and purges on lock", { skip
     assert.doesNotMatch(await page.locator("body").textContent(), /0000000000000123/);
     await button("Reveal card details").click();
     await page.getByText("0000000000000123", { exact: true }).waitFor();
+    await edit.click();
+    await remove.waitFor();
+    assert.equal(await digits.inputValue(), "0123");
+    assert.equal(await type.isDisabled(), true);
+    await digits.fill("1");
+    await save.click();
+    assert.match(await page.getByRole("alert").textContent(), /four digits/);
+    await button("Cancel").click();
+    await page.waitForFunction(() => document.activeElement.id === "edit-item");
+    await assertClean();
+    assert.equal(await page.locator("#item-fields").textContent(), "");
     await add.click();
     await type.selectOption("card");
     await digits.fill("4321");
@@ -537,6 +591,20 @@ test("sample item composer validates, selects, masks and purges on lock", { skip
     assert.doesNotMatch(await page.locator("body").textContent(), /invented@example.invalid/);
     await button("Reveal identity details").click();
     await page.getByText("invented@example.invalid", { exact: true }).waitFor();
+    await edit.click();
+    await remove.click();
+    assert.equal(await button("Keep editing").evaluate(el => el === document.activeElement), true);
+    assert.equal(await page.getByRole("dialog").evaluate(el => el.scrollWidth <= el.clientWidth), true);
+    await page.keyboard.press("Enter");
+    assert.equal(await alias.inputValue(), "invented");
+    assert.equal(await page.evaluate(() => window.removed), 0);
+    await remove.click();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => document.activeElement.id === "search" && window.removed === 1);
+    await assertClean();
+    assert.equal(await page.locator("#items li").count(), 0);
+    assert.doesNotMatch(await page.locator("body").textContent(), /Fictional contact|invented@example.invalid/);
     await add.click();
     await type.selectOption("identity");
     await alias.fill("discard");
@@ -641,7 +709,7 @@ test("opt-in sample preview imports only confirmed notes, once per source", { sk
       const composer = page.locator("#composer");
       for (const kind of ["card", "identity", "secure_note"]) {
         await page.getByLabel("Item type").selectOption(kind);
-        assert.equal(await composer.locator(".dialog-content").evaluate(el => el.scrollWidth <= el.clientWidth), true);
+        assert.equal(await composer.locator("#draft-content").evaluate(el => el.scrollWidth <= el.clientWidth), true);
         const last = composer.locator("[data-kind]:visible :is(input,textarea)").last();
         await last.focus();
         assert.equal(await last.evaluate(input => {

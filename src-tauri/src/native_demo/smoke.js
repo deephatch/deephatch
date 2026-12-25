@@ -83,6 +83,7 @@
       const row = rows().find(item => item.querySelector(".item-title").textContent === "Sample " + kind);
       row.click();
       await waitFor(() => byId("item-id").textContent === row.dataset.item);
+      assert(byId("edit-item").hidden);
       assert(!fields.childElementCount && reveal.textContent === "Reveal " + kind + " details");
       reveal.click();
       await waitFor(() => reveal.getAttribute("aria-expanded") === "true");
@@ -182,12 +183,38 @@
       await waitFor(() => !byId("note-card").hidden);
       byId("reveal").click();
       await waitFor(() => byId("note-body").textContent === "Synthetic ephemeral body");
+      stage = "edit";
+      const edit = async () => {
+        assert(!byId("edit-item").hidden);
+        byId("edit-item").click();
+        await waitFor(() => byId("composer").open && !byId("remove-item").hidden);
+        assert(byId("draft-kind").disabled && document.activeElement === byId("draft-title"));
+        assert(!fields.childElementCount && byId("note-body").hidden && !byId("note-body").textContent);
+      };
+      const update = async (id, value) => {
+        byId("draft-title").value = value;
+        byId("save-note").click();
+        await waitFor(() => !byId("composer").open && byId("detail-title").textContent === value);
+        assert(draftEmpty() && byId("item-id").textContent === id && document.activeElement.dataset.item === id);
+        assert(!fields.childElementCount && byId("note-body").hidden && !search.value);
+      };
+      await edit();
+      assert(byId("draft-note").value === "Synthetic ephemeral body");
+      byId("draft-note").value = "Updated example";
+      await update(created, "Updated session item");
+      reveal.click();
+      await waitFor(() => byId("note-body").textContent === "Updated example");
+      await edit();
+      byId("cancel-note").click();
+      await waitFor(() => !byId("composer").open && document.activeElement === byId("edit-item"));
+      assert(draftEmpty() && byId("note-body").hidden);
       for (const [kind, draft, expected] of [
         ["card", { holder: "Example Tester", digits: "0123", month: "08", year: "2030" },
           ["Example Tester", "0000000000000123", "08", "2030"]],
         ["identity", { first: "Example", last: "Tester", alias: "practice" },
           ["Example", "Tester", "practice@example.invalid"]],
       ]) {
+        stage = "create";
         byId("new-note").click();
         assert(byId("composer").open && draftEmpty());
         chooseType(kind);
@@ -210,7 +237,25 @@
         const values = [...fields.querySelectorAll("dd")].map(node => node.textContent);
         assert(!fields.hidden && values.length === expected.length && expected.every(value => values.includes(value)));
         assert(byId("note-body").hidden && !byId("note-body").textContent);
+        stage = "edit";
+        await edit();
+        for (const [key, value] of Object.entries(draft)) assert(byId("draft-" + key).value === value);
+        const card = kind === "card";
+        byId(card ? "draft-digits" : "draft-alias").value = card ? "3210" : "revised";
+        await update(id, "Updated session item " + kind);
+        reveal.click();
+        await waitFor(() => fields.textContent.includes(card ? "0000000000003210" : "revised@example.invalid"));
       }
+      stage = "delete";
+      await edit();
+      byId("remove-item").click();
+      assert(document.activeElement === byId("keep-item") && byId("note-form").hidden);
+      byId("keep-item").click();
+      assert(byId("draft-alias").value === "revised");
+      byId("remove-item").click();
+      byId("confirm-remove").click();
+      await waitFor(() => !byId("composer").open && rows().length === 7 && document.activeElement === search);
+      assert(draftEmpty() && rows().every(row => row.dataset.item !== addedRecords[1]));
       if (importing) {
         stage = "import";
         const source = byId("import-source");

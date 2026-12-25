@@ -15,7 +15,7 @@ function deferred() {
 
 const settled = () => new Promise(resolve => setImmediate(resolve));
 
-async function fixture(overrides = {}, allowImport = false) {
+async function fixture(overrides = {}, allowImport = false, editor = {}) {
   const { createDemoSession } = await import("../dev/native-demo/app.js");
   const commands = [];
   const focus = [];
@@ -36,7 +36,7 @@ async function fixture(overrides = {}, allowImport = false) {
       if (overrides.listen) await overrides.listen();
     },
   }, {
-    allowImport,
+    allowImport, ...editor,
     render(state, bridge) { latest = { ...state, ...bridge }; },
     focus(id) { focus.push(id); },
   }, () => clock);
@@ -396,4 +396,57 @@ test("a late preview or confirmation cannot cross a close, lock or replacement s
   assert.equal(f.state().importPlan, undefined);
   assert.equal(f.state().selected, null);
   assert.equal(f.commands.some(c => c.command === "demo_select"), false);
+});
+
+test("edit selection, revision and delayed replies cannot cross lock", async () => {
+  const item = { id: "session-note-" + "b".repeat(32), title: "Example", kind: "secure_note" };
+  const response = { revision: "a".repeat(32), kind: item.kind, title: item.title, note: "Example body" };
+  for (const phase of ["opening", "saving", "removing", "malformed"]) {
+    const pending = deferred();
+    const loaded = [];
+    const f = await fixture({
+      demo_search: () => [item, notes[0]],
+      demo_begin_edit: () => phase === "opening" ? pending.promise :
+        phase === "malformed" ? { ...response, title: "Wrong selection" } : response,
+      demo_update_item: () => pending.promise,
+      demo_delete_item: () => pending.promise,
+    }, false, {
+      allowNotes: true, fillEdit: draft => loaded.push(draft.title),
+      readDraft: () => ({ title: "Changed", note: "Changed example" }),
+    });
+    await f.started;
+    await f.client.unlock();
+    await settled();
+    await f.client.select(notes[0].id);
+    await f.client.beginEdit();
+    assert.equal(f.commands.some(c => c.command === "demo_begin_edit"), false);
+    await f.client.select(item.id);
+    let request = f.client.beginEdit();
+    await settled();
+    if (phase === "malformed") {
+      assert.equal(f.state().composer, "error");
+      assert.deepEqual(loaded, []);
+      continue;
+    }
+    if (phase !== "opening") {
+      assert.deepEqual(loaded, ["Example"]);
+      await f.client.removeItem();
+      assert.equal(f.commands.some(c => c.command === "demo_delete_item"), false);
+      if (phase === "removing") f.client.requestRemoval(true);
+      request = phase === "removing" ? f.client.removeItem() : f.client.saveNote();
+      await settled();
+    }
+    f.revoke("timeout");
+    if (phase !== "opening") {
+      const fields = f.commands.at(-1).fields;
+      assert.equal(fields.revision, "");
+      assert.equal(fields.session, "");
+    }
+    await f.client.unlock();
+    pending.resolve(phase === "opening" ? response : phase === "saving" ? item.id : null);
+    await request;
+    assert.equal(f.state().composer, undefined);
+    assert.equal(f.state().selected, null);
+    if (phase === "opening") assert.deepEqual(loaded, []);
+  }
 });

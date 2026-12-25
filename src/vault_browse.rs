@@ -172,6 +172,39 @@ impl BrowseCollection {
         Self::try_new(items).ok()
     }
 
+    /// Rebuild only from this snapshot's selection. The caller authorizes
+    /// changes. Replacements must preserve both identity and kind.
+    pub fn with_selection_change(
+        &self,
+        selection: &BrowseSelection,
+        id: &str,
+        replacement: Option<BrowseItem>,
+    ) -> Option<Self> {
+        if !Arc::ptr_eq(&self.identity, &selection.collection_identity) {
+            return None;
+        }
+        let current = self.items.get(selection.position)?;
+        if current.id() != id || matches!(current, BrowseItem::Unsupported { .. }) {
+            return None;
+        }
+        let mut items = self.items.clone();
+        if let Some(item) = replacement {
+            match (current, &item) {
+                (BrowseItem::SecureNote { .. }, BrowseItem::SecureNote { .. }) => {}
+                (BrowseItem::Record { kind: a, .. }, BrowseItem::Record { kind: b, .. })
+                    if a == b => {}
+                _ => return None,
+            }
+            if item.id() != id {
+                return None;
+            }
+            items[selection.position] = item;
+        } else {
+            items.remove(selection.position);
+        }
+        Self::try_new(items).ok()
+    }
+
     fn summary(&self, position: usize) -> BrowseSummary<'_> {
         let item = &self.items[position];
         let kind = match item {

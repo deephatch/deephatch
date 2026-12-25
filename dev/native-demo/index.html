@@ -66,6 +66,7 @@
               <dl id="item-fields" class="item-fields" hidden></dl>
             </div>
           </article>
+          <button type="button" id="edit-item" class="button button-quiet" aria-haspopup="dialog" hidden>Edit item</button>
         </div>
         <div id="detail-placeholder" class="detail-placeholder">
           <div class="placeholder-mark item-icon secure_note" aria-hidden="true"></div>
@@ -94,7 +95,7 @@
     </dialog>
     <dialog id="composer" aria-labelledby="compose-title" aria-describedby="compose-help">
       <form id="note-form" autocomplete="off" novalidate>
-        <div class="dialog-content">
+        <div class="dialog-content" id="draft-content">
           <h2 id="compose-title">New Item</h2>
           <p id="compose-help">Use made-up data only. Items disappear when you lock or leave the window.</p>
           <label for="draft-title">Title</label>
@@ -126,10 +127,21 @@
         </div>
         <div class="compose-actions">
           <p id="compose-error" role="alert"></p>
+          <button type="button" id="remove-item" class="button button-quiet" hidden>Remove…</button>
           <button type="button" id="cancel-note" class="button button-quiet">Cancel</button>
           <button type="submit" id="save-note" class="button button-primary">Add to sample vault</button>
         </div>
       </form>
+      <div id="remove-confirmation" hidden>
+        <div class="dialog-content">
+          <h2 id="remove-heading">Remove this item?</h2>
+          <p id="remove-help"></p>
+        </div>
+        <div class="compose-actions">
+          <button type="button" class="button button-quiet" id="keep-item">Keep editing</button>
+          <button type="button" class="button" id="confirm-remove">Remove item</button>
+        </div>
+      </div>
     </dialog>
   </main>
 </body>

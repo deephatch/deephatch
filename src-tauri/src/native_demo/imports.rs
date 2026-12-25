@@ -231,6 +231,49 @@ mod tests {
     }
 
     #[test]
+    fn editing_and_removing_a_copy_revoke_previews_and_keep_the_source_consumed() {
+        let (mut owner, session) = opened();
+        let first = preview(&mut owner, &session, "bitwarden");
+        let id = run(&mut owner, NOTE, first).unwrap();
+        for deleting in [false, true] {
+            owner.search(&session, "").unwrap();
+            owner.select(&session, id.as_str().unwrap()).unwrap();
+            let pending = preview(&mut owner, &session, "one_password");
+            let draft = run(
+                &mut owner,
+                "demo_begin_edit",
+                json!({"session":session,"id":id}),
+            )
+            .unwrap();
+            let mut request = json!({"session":session,"id":id,"revision":draft["revision"]});
+            if deleting {
+                assert_eq!(draft["note"], "Updated");
+                request["confirm"] = json!(true);
+                assert_eq!(
+                    run(&mut owner, "demo_delete_item", request),
+                    Some(Value::Null)
+                );
+            } else {
+                request["title"] = json!("Copy");
+                request["note"] = json!("Updated");
+                assert_eq!(
+                    run(&mut owner, "demo_update_item", request),
+                    Some(id.clone())
+                );
+            }
+            assert!(run(&mut owner, NOTE, pending).is_none());
+            let report = run(
+                &mut owner,
+                PREVIEW,
+                json!({"session":session,"source":"bitwarden"}),
+            )
+            .unwrap();
+            assert_eq!(report["imported"], true);
+        }
+        assert_eq!(owner.search(&session, "Copy").unwrap(), json!([]));
+    }
+
+    #[test]
     fn successful_record_creation_invalidates_an_outstanding_preview() {
         let (mut owner, session) = opened();
         for record in [
