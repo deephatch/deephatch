@@ -76,3 +76,15 @@ The hosted Linux proof SHALL run a dedicated headless GNOME Wayland session with
 
 - **WHEN** isolation, focus, ownership, display identity or format verification fails
 - **THEN** the workflow fails without substituting the X11 result or enabling application copy
+
+#### Scenario: Fresh Wayland writer input
+
+- **WHEN** either focused writer is ready to publish in the private headless session
+- **THEN** the harness revalidates the compositor and keyboard service owner and sends a fixed Escape press and release
+- **AND** the writer must observe both events in order while active before publishing
+- **AND** a missing or out-of-order request, changed owner or incomplete gesture fails the proof
+
+#### Scenario: Return focus remains conditional on cancellation
+
+- **WHEN** the first writer has lost activation but still reports local ownership
+- **THEN** the harness must withhold the return shortcut and fail if cancellation never arrives

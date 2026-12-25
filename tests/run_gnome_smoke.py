@@ -68,15 +68,23 @@ def keyboard_session(pid, call):
             call(*session, "NotifyKeyboardKeycode", "(ub)", (1, pressed))
         time.sleep(0.5)
 
-        def cycle_windows():
+        def verify_owner():
             current, = call(*dbus, "GetConnectionUnixProcessID", "(s)", (owner,))
             if current != pid:
                 raise SystemExit("Changed virtual keyboard service owner.")
+
+        def write_gesture():
+            verify_owner()
+            for pressed in (True, False):
+                call(*session, "NotifyKeyboardKeycode", "(ub)", (1, pressed))
+
+        def cycle_windows():
+            verify_owner()
             # GNOME cycle-windows, Alt+Escape. Never accept arbitrary input.
             for code, pressed in ((56, True), (1, True), (1, False), (56, False)):
                 call(*session, "NotifyKeyboardKeycode", "(ub)", (code, pressed))
 
-        yield cycle_windows
+        yield write_gesture, cycle_windows
     finally:
         call(*session, "Stop")
 
@@ -100,18 +108,22 @@ def private_keyboard(shell):
 def wayland_probe(shell, command, version):
     env = dict(os.environ, WAYLAND_DISPLAY="wayland-deephatch",
                DEEPHATCH_SHELL_PID=str(shell.pid))
-    with private_keyboard(shell) as cycle, subprocess.Popen(
+    with private_keyboard(shell) as (gesture, cycle), subprocess.Popen(
         command, stdout=subprocess.PIPE, env=env,
     ) as probe:
         try:
-            # The first client asks for one focus cycle only after receiving
-            # cancellation of its source while the second client is active.
-            if not select.select([probe.stdout], [], [], 25)[0] or probe.stdout.read(1) != b"F":
-                raise SystemExit("Missing verified Wayland focus transition request.")
-            if (probe.poll() is not None or shell.poll() is not None
-                    or shell_version(shell.pid, wayland=True) != version):
-                raise SystemExit("Lost private compositor or probe before focus transition.")
-            cycle()
+            # One fixed key pair per focused writer. The final focus cycle
+            # still requires cancellation of the first writer's source.
+            deadline = time.monotonic() + 25
+            for marker, action in ((b"I", gesture), (b"R", gesture), (b"F", cycle)):
+                remaining = deadline - time.monotonic()
+                if (remaining <= 0 or not select.select([probe.stdout], [], [], remaining)[0]
+                        or probe.stdout.read(1) != marker):
+                    raise SystemExit("Missing verified Wayland keyboard request.")
+                if (probe.poll() is not None or shell.poll() is not None
+                        or shell_version(shell.pid, wayland=True) != version):
+                    raise SystemExit("Lost private compositor or probe before keyboard input.")
+                action()
             if probe.wait(timeout=15) != 0:
                 raise SystemExit("Wayland replacement verification failed.")
             print("GTK Wayland focus return and replacement offer verified.")

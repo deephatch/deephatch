@@ -7,7 +7,7 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from hosted import WAYLAND_NAME, check_virtual_x11, require, wayland_peer
+from hosted import WAYLAND_NAME, await_write_gesture, check_virtual_x11, require, wayland_peer
 
 wayland = os.environ.get("GDK_BACKEND") == "wayland"
 if wayland:
@@ -65,6 +65,19 @@ if wayland:
     if replacement:
         wait_until(lambda: not board.is_local() and has_fixture_formats(), "first remote offer")
 
+    # A focused surface alone need not have received an input serial.
+    # Require a new key pair on each writer before changing the selection.
+    def request_gesture():
+        sys.stdout.buffer.write(b"R\n" if replacement else b"I")
+        sys.stdout.buffer.flush()
+
+    controller = Gtk.EventControllerKey.new()
+    controller.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+    await_write_gesture(window, controller, Gdk.KEY_Escape, request_gesture, wait_until)
+    print("Wayland write gesture verified for", role, file=sys.stderr, flush=True)
+    if replacement:
+        require(not board.is_local() and has_fixture_formats())
+
 require(board.set_content(provider))
 display.sync()
 require(board.is_local() and has_fixture_formats())
@@ -92,6 +105,10 @@ else:
         [sys.executable, "-I", "-B", __file__, "replacement"],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
     ) as other:
+        if wayland:
+            require(other.stdout.readline() == "R\n" and other.poll() is None)
+            sys.stdout.buffer.write(b"R")
+            sys.stdout.buffer.flush()
         require(other.stdout.readline().strip() == "owned")
 
         if wayland:

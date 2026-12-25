@@ -130,21 +130,43 @@ class GnomeSmokeTests(unittest.TestCase):
         shell.poll.return_value = None
         probe = start.return_value.__enter__.return_value
         probe.poll.return_value = None
-        cycle = keyboard.return_value.__enter__.return_value
+        gesture, cycle = Mock(), Mock()
+        keyboard.return_value.__enter__.return_value = gesture, cycle
         probe.stdout.read.return_value = b""
         with self.assertRaisesRegex(SystemExit, "request"):
             smoke.wayland_probe(shell, ["probe"], "46")
         probe.stdout.read.return_value = b"F"
+        with self.assertRaisesRegex(SystemExit, "request"):
+            smoke.wayland_probe(shell, ["probe"], "46")
+        probe.stdout.read.return_value = b"I"
         version.return_value = None
         with self.assertRaisesRegex(SystemExit, "Lost"):
             smoke.wayland_probe(shell, ["probe"], "46")
+        gesture.assert_not_called()
         cycle.assert_not_called()
+        version.side_effect = ["46", None]
+        probe.stdout.read.side_effect = [b"I", b"R"]
+        with self.assertRaisesRegex(SystemExit, "Lost"):
+            smoke.wayland_probe(shell, ["probe"], "46")
+        gesture.assert_called_once_with()
+        cycle.assert_not_called()
+        gesture.reset_mock()
+        version.side_effect = None
         version.return_value = "46"
+        probe.stdout.read.side_effect = [b"I", b"R", b""]
+        with self.assertRaisesRegex(SystemExit, "request"):
+            smoke.wayland_probe(shell, ["probe"], "46")
+        self.assertEqual(gesture.call_count, 2)
+        cycle.assert_not_called()
+        gesture.reset_mock()
+        probe.stdout.read.side_effect = [b"I", b"R", b"F"]
         probe.wait.return_value = 0
         smoke.wayland_probe(shell, ["probe"], "46")
+        self.assertEqual(gesture.call_count, 2)
         cycle.assert_called_once_with()
         self.assertEqual(start.call_args.kwargs["env"]["WAYLAND_DISPLAY"], "wayland-deephatch")
         self.assertEqual(start.call_args.kwargs["env"]["DEEPHATCH_SHELL_PID"], "10")
+        probe.stdout.read.side_effect = [b"I", b"R", b"F"]
         probe.wait.return_value = 1
         with self.assertRaisesRegex(SystemExit, "verification failed"):
             smoke.wayland_probe(shell, ["probe"], "46")
@@ -211,7 +233,7 @@ class GnomeSmokeTests(unittest.TestCase):
     @patch.object(smoke.time, "sleep")
     def test_one_fixed_focus_cycle_targets_same_unique_keyboard_session(self, sleep):
         call = Mock(side_effect=[(":1.4",), (10,), ("/session",), (), (), (), (10,), (), (), (), (), ()])
-        with smoke.keyboard_session(10, call) as cycle:
+        with smoke.keyboard_session(10, call) as (_, cycle):
             cycle()
         calls = [entry.args for entry in call.call_args_list]
         self.assertEqual(calls[6][-1], (":1.4",))
@@ -226,7 +248,23 @@ class GnomeSmokeTests(unittest.TestCase):
     def test_no_focus_cycle_after_keyboard_owner_change(self, sleep):
         call = Mock(side_effect=[(":1.4",), (10,), ("/session",), (), (), (), (11,), ()])
         with self.assertRaisesRegex(SystemExit, "owner"):
-            with smoke.keyboard_session(10, call) as cycle:
+            with smoke.keyboard_session(10, call) as (_, cycle):
                 cycle()
         self.assertEqual(call.call_count, 8)
         self.assertEqual(call.call_args.args[3], "Stop")
+
+    @patch.object(smoke.time, "sleep")
+    def test_fixed_write_gesture_revalidates_unique_owner(self, sleep):
+        call = Mock(side_effect=[(":1.4",), (10,), ("/session",), (), (), (), (10,), (), (), (11,), ()])
+        with self.assertRaisesRegex(SystemExit, "owner"):
+            with smoke.keyboard_session(10, call) as (gesture, _):
+                gesture()
+                gesture()
+        calls = [entry.args for entry in call.call_args_list]
+        self.assertEqual(calls[6][-1], (":1.4",))
+        self.assertEqual(calls[9][-1], (":1.4",))
+        self.assertEqual([args[-1] for args in calls[7:9]], [(1, True), (1, False)])
+        for args in calls[7:9]:
+            self.assertEqual(args[:2], (":1.4", "/session"))
+            self.assertEqual(args[3], "NotifyKeyboardKeycode")
+        self.assertEqual(calls[-1][3], "Stop")

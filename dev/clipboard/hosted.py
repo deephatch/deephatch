@@ -82,3 +82,23 @@ def wayland_peer():
         pid, uid, _ = struct.unpack("iII", creds)
         require(uid == os.getuid())
         return pid
+
+
+def await_write_gesture(window, controller, escape, request, wait_until):
+    """Require a fresh focused key pair without retaining any key values."""
+    events = []
+
+    def record(pressed, key):
+        events.append((pressed, key == escape and window.is_active()))
+        return True
+
+    controller.connect("key-pressed", lambda _, key, *args: record(True, key))
+    controller.connect("key-released", lambda _, key, *args: record(False, key))
+    window.add_controller(controller)
+    try:
+        require(window.is_active())
+        request()
+        wait_until(lambda: len(events) >= 2, "focused Wayland write gesture")
+        require(events == [(True, True), (False, True)] and window.is_active())
+    finally:
+        window.remove_controller(controller)

@@ -94,3 +94,39 @@ class ClipboardProofTests(unittest.TestCase):
         mac = (PROBES / "named.swift").read_text()
         self.assertNotIn(".general", mac)
         self.assertIn('NSPasteboard.Name("org.deephatch.proof." + id.uuidString)', mac)
+
+    def test_wayland_writers_require_focused_escape_pair_before_publishing(self):
+        from unittest.mock import Mock
+
+        gesture = runpy.run_path(str(PROBES / "hosted.py"))["await_write_gesture"]
+
+        def run(events):
+            window, controller = Mock(), Mock()
+            window.is_active.return_value = True
+            callbacks = {}
+            controller.connect.side_effect = callbacks.__setitem__
+
+            def request():
+                window.add_controller.assert_called_once_with(controller)
+                for event, key, focused in events:
+                    window.is_active.return_value = focused
+                    callbacks[event](controller, key, 0, 0)
+
+            def wait(condition, stage):
+                if not condition():
+                    raise RuntimeError(stage)
+
+            try:
+                gesture(window, controller, 1, request, wait)
+            finally:
+                window.remove_controller.assert_called_once_with(controller)
+
+        press = ("key-pressed", 1, True)
+        release = ("key-released", 1, True)
+        run([press, release])
+        for invalid in ([], [press], [release], [release, press],
+                        [("key-pressed", 2, True), release],
+                        [("key-pressed", 1, False), release],
+                        [press, ("key-released", 1, False)]):
+            with self.subTest(invalid=invalid), self.assertRaises(RuntimeError):
+                run(invalid)

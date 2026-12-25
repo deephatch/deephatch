@@ -23,3 +23,4 @@
 - [x] 4.1 Add a required hosted Wayland step with private profile, D-Bus owner, compositor socket and GTK backend checks.
 - [x] 4.2 Exercise missing isolation, wrong compositor and lost Shell identity in offline tests.
 - [ ] 4.3 Record the hosted two-way GTK selection observation before claiming headless Wayland evidence.
+- [x] 4.4 Require a focused input event pair per writer and test ordered requests, lost focus, incomplete events and owner changes offline. Hosted evidence remains pending under 4.3.
