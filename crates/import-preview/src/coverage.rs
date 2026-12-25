@@ -88,6 +88,8 @@ const fn row(
         Category::SecureNote => {
             "Preview title and note candidates. Only a built-in example can be added"
         }
+        Category::CreditCard => "Built-in example only · holder, synthetic number and expiry",
+        Category::Identity => "Built-in example only · first name, last name and synthetic email",
         _ => "Keep the source · no transfer",
     };
     Coverage {

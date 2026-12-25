@@ -47,24 +47,31 @@ function validGuide(data) {
     validRows(data.checks, 6, ["label", "action"]);
 }
 
-function validPreview(plan) {
-  if (!plan || Object.keys(plan).length !== 3 || typeof plan.imported !== "boolean" ||
-      typeof plan.preview !== "string" || (plan.imported ? plan.preview !== "" : !/^[a-f0-9]{32}$/.test(plan.preview)) ||
-      !Array.isArray(plan.rows) || plan.rows.length !== 4) return false;
-  let eligible = 0;
+function selectable(row) {
+  return row && !row.imported && row.kind === row.mapping && Object.hasOwn(commonKinds, row.kind) &&
+    row.omissions.length === 0;
+}
+
+function validPreview(plan, source) {
+  if (!plan || Object.keys(plan).length !== 2 || typeof plan.preview !== "string" ||
+      !Array.isArray(plan.rows) || plan.rows.length !== 6) return false;
+  // Only these fixed source ordinals are eligible. A review row cannot be
+  // promoted by a mismatched or malformed preview.
+  const noteOrdinal = source === "one_password" ? 1 : 2;
   for (const [index, row] of plan.rows.entries()) {
-    if (!row || Object.keys(row).length !== 4 || row.ordinal !== index + 1 ||
-        typeof row.kind !== "string" || !Object.hasOwn(importKinds, row.kind) ||
+    if (!row || Object.keys(row).length !== 5 || row.ordinal !== index + 1 ||
+        typeof row.imported !== "boolean" || typeof row.kind !== "string" || !Object.hasOwn(importKinds, row.kind) ||
         !Array.isArray(row.omissions) || row.omissions.length > 6 ||
         !row.omissions.every(code => typeof code === "string" && Object.hasOwn(omissions, code)) ||
         new Set(row.omissions).size !== row.omissions.length) return false;
-    if (row.mapping === "secure_note") {
-      if (row.kind !== "secure_note" || row.omissions.length) return false;
-      eligible++;
-    } else if (!row.omissions.length || row.mapping !==
+    const expected = row.ordinal === noteOrdinal ? "secure_note" :
+      row.ordinal === 5 ? "card" : row.ordinal === 6 ? "identity" : null;
+    if (expected) {
+      if (row.kind !== expected || row.mapping !== expected || row.omissions.length) return false;
+    } else if (row.imported || !row.omissions.length || row.mapping !==
       (["login", "secure_note"].includes(row.kind) ? "review" : "unsupported")) return false;
   }
-  return eligible === 1;
+  return plan.rows.some(selectable) ? /^[a-f0-9]{32}$/.test(plan.preview) : plan.preview === "";
 }
 
 function editable(row) {
@@ -286,10 +293,10 @@ export function createDemoSession(bridge, view, now = Date.now) {
     try {
       const result = await navigate("demo_import_preview", { session, source }, current);
       if (!current() || !pulse()) return;
-      if (!validPreview(result)) throw new Error("Invalid sample preview");
+      if (!validPreview(result, source)) throw new Error("Invalid sample preview");
       previewToken = result.preview;
       plan.rows = result.rows;
-      plan.phase = result.imported ? "imported" : "ready";
+      plan.phase = result.preview ? "ready" : "imported";
     } catch {
       if (!current() || !pulse()) return;
       plan.phase = "error";
@@ -334,11 +341,13 @@ export function createDemoSession(bridge, view, now = Date.now) {
     view.focus("sample-import");
   }
 
-  async function confirmImport() {
+  async function confirmImport(ordinal) {
     const plan = state.importPlan;
     if (!pulse() || !previewToken || plan?.guide || plan?.phase !== "ready") return;
+    const row = plan.rows.find(row => row.ordinal === ordinal);
+    if (!selectable(row)) return;
     const started = epoch;
-    const args = { session, source: plan.source, preview: previewToken };
+    const args = { session, source: plan.source, preview: previewToken, ordinal };
     pendingImport = args;
     previewToken = undefined;
     plan.phase = "adding";
@@ -354,7 +363,8 @@ export function createDemoSession(bridge, view, now = Date.now) {
       if (pendingImport === args) pendingImport = undefined;
     }
     if (!current() || !pulse()) return;
-    if (typeof id !== "string" || !/^session-note-[0-9a-f]{32}$/.test(id)) {
+    const expectedId = row.kind === "secure_note" ? /^session-note-[0-9a-f]{32}$/ : /^session-record-[0-9a-f]{32}$/;
+    if (typeof id !== "string" || !expectedId.test(id)) {
       plan.phase = "unconfirmed";
       render();
       view.focus("import-close");
@@ -751,7 +761,7 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
     rows.replaceChildren();
     source.value = plan?.source ?? "one_password";
     source.disabled = element("import-close").disabled = plan?.phase === "adding";
-    element("import-confirm").disabled = Boolean(plan?.guide) || plan?.phase !== "ready";
+    element("import-confirm").disabled = true;
     const status = element("import-status");
     status.textContent = "";
     if (!plan) {
@@ -760,29 +770,41 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
     }
     if (!dialog.open) dialog.showModal();
     if (plan.rows) {
-      let skipped = 0;
+      let available = 0;
       for (const row of plan.rows) {
         const item = doc.createElement("li");
         const name = doc.createElement("strong");
         name.textContent = row.ordinal + ". " + importKinds[row.kind];
         const action = doc.createElement("span");
-        const eligible = row.mapping === "secure_note";
-        const unsupported = row.mapping === "unsupported";
-        const decision = unsupported ? "Type not supported" : "Review separately";
-        const reasons = row.omissions.filter(code => !unsupported || code !== "unsupported_type")
-          .map(code => omissions[code]).join(", ");
-        action.textContent = eligible ? (plan.phase === "imported" ? "Already added" : "Eligible") :
-          decision + (reasons ? " · " + reasons : "");
-        if (!eligible) skipped++;
-        item.classList.toggle("eligible", eligible);
-        item.append(name, action);
+        if (selectable(row)) {
+          available++;
+          const label = doc.createElement("label");
+          const choice = doc.createElement("input");
+          choice.type = "radio";
+          choice.name = "sample-item";
+          choice.value = String(row.ordinal);
+          choice.disabled = Boolean(plan.guide) || plan.phase !== "ready";
+          label.append(choice, name);
+          action.textContent = "Eligible";
+          item.className = "eligible";
+          item.append(label, action);
+        } else {
+          const unsupported = row.mapping === "unsupported";
+          const decision = unsupported ? "Unsupported record" : "Review separately";
+          const reasons = row.omissions.filter(code => !unsupported || code !== "unsupported_type")
+            .map(code => omissions[code]).join(", ");
+          action.textContent = row.imported ? "Already added" : decision + (reasons ? " · " + reasons : "");
+          item.append(name, action);
+        }
         rows.append(item);
       }
-      status.textContent = plan.rows.length + " items · 1 eligible · " + skipped + " omitted";
+      const added = plan.rows.filter(row => row.imported).length;
+      status.textContent = plan.rows.length + " items · " + available + " eligible · " + added + " added · " +
+        (plan.rows.length - available - added) + " omitted";
     }
     const message = {
-      loading: "Checking the sample…", adding: "Adding the note…",
-      imported: "Already added in this session. Choose another sample or close.",
+      loading: "Checking the sample…", adding: "Adding the selected item…",
+      imported: "All 3 eligible items added in this session. Choose another sample or close.",
       error: "Couldn’t preview this sample. Choose another source or close.",
       unconfirmed: "Couldn’t confirm the import. Check the list before trying again.",
     }[plan.phase];
@@ -1082,7 +1104,14 @@ function mount(win) {
   button("open-guide").addEventListener("click", () => { void demo.showGuide(); });
   button("guide-back").addEventListener("click", demo.backToPreview);
   button("import-close").addEventListener("click", demo.closeImport);
-  button("import-confirm").addEventListener("click", () => { void demo.confirmImport(); });
+  const selectedImport = () => button("import-rows").querySelector("input:checked:enabled");
+  button("import-rows").addEventListener("change", () => {
+    button("import-confirm").disabled = !selectedImport();
+  });
+  button("import-confirm").addEventListener("click", () => {
+    const choice = selectedImport();
+    if (choice) void demo.confirmImport(Number(choice.value));
+  });
   button("edit-item").addEventListener("click", () => { void demo.beginEdit(); });
   button("remove-item").addEventListener("click", () => demo.requestRemoval(true));
   button("keep-item").addEventListener("click", () => demo.requestRemoval(false));

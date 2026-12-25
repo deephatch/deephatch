@@ -674,7 +674,7 @@ test("sample item composer validates, selects, masks and purges on lock", { skip
   }
 });
 
-test("opt-in sample preview imports only confirmed notes, once per source", { skip: !playwright }, async () => {
+test("opt-in sample preview imports only selected items, once per source and ordinal", { skip: !playwright }, async () => {
   const browser = await require(playwright).chromium.launch();
   try {
     const context = await browser.newContext({ offline: true, viewport: { width: 800, height: 600 } });
@@ -715,22 +715,35 @@ test("opt-in sample preview imports only confirmed notes, once per source", { sk
             };
           }
           if (command === "demo_import_preview") {
-            const imported = window.additions.includes(fields.source);
+            const imported = window.additions.filter(key => key.startsWith(fields.source + ":")).length === 3;
             const preview = imported ? "" : (one ? "a" : "b").repeat(32);
             expected = { session: "synthetic", source: fields.source, preview };
             const note = { kind: "secure_note", mapping: "secure_note", omissions: [] };
-            const login = { kind: "login", mapping: "review", omissions: ["credentials"] };
-            const unsupported = { kind: "identity", mapping: "unsupported", omissions: one ? ["unsupported_type"] : ["inactive", "unsupported_type"] };
+            const login = { kind: "login", mapping: "review", omissions: one ? ["credentials", "history"] : ["credentials"] };
+            const unsupported = { kind: one ? "card" : "identity", mapping: "unsupported",
+              omissions: one ? ["inactive", "unsupported_type"] : ["unsupported_type"] };
             const review = { kind: "secure_note", mapping: "review", omissions: [one ? "files" : "custom_fields"] };
-            return { imported, preview, rows: (one ? [note, login, unsupported, review] : [login, note, review, unsupported])
-              .map((row, i) => ({ ordinal: i + 1, ...row })) };
+            const decisions = one ? [note, login, unsupported, review] : [login, note, review, unsupported];
+            for (const kind of ["card", "identity"]) decisions.push({ kind, mapping: kind, omissions: [] });
+            return { preview, rows: decisions.map((row, i) => ({
+              ordinal: i + 1, ...row, imported: window.additions.includes(fields.source + ":" + (i + 1)),
+            })) };
+          }
+          if (command === "demo_reveal") {
+            const row = rows.find(row => row.id === fields.id);
+            return { ...row, note: "", fields: [{ label: "Name", value: "Private " + row.kind }] };
           }
           if (command === "demo_import_note") {
-            if (!expected.preview || JSON.stringify(expected) !== JSON.stringify(fields)) throw new Error("wrong preview");
-            window.additions.push(fields.source);
-            const title = (one ? "1Password" : "Bitwarden") + " sample note";
-            const id = "session-note-" + expected.preview;
-            rows.push({ id, title, kind: "secure_note" });
+            const { ordinal } = fields;
+            const key = fields.source + ":" + ordinal;
+            const kind = { [one ? 1 : 2]: "secure_note", 5: "card", 6: "identity" }[ordinal];
+            if (!kind || window.additions.includes(key) || !expected.preview ||
+                JSON.stringify({ ...expected, ordinal }) !== JSON.stringify(fields)) throw new Error("wrong preview");
+            window.additions.push(key);
+            const note = kind === "secure_note";
+            const title = (one ? "1Password" : "Bitwarden") + " sample " + (note ? "note" : kind);
+            const id = (note ? "session-note-" : "session-record-") + expected.preview.slice(1) + ordinal;
+            rows.push({ id, title, kind });
             expected = null;
             return id;
           }
@@ -741,7 +754,7 @@ test("opt-in sample preview imports only confirmed notes, once per source", { sk
     const button = name => page.getByRole("button", { name, exact: true });
     const open = button("Unlock sample vault");
     const preview = button("Import sample");
-    const confirm = button("Add 1 note");
+    const confirm = button("Add selected");
     const source = page.getByRole("combobox", { name: "Sample source" });
     const status = page.locator("#import-status");
     const dialog = page.getByRole("dialog", { name: "Import a sample" });
@@ -768,17 +781,21 @@ test("opt-in sample preview imports only confirmed notes, once per source", { sk
       await source.waitFor();
       assert.equal(await source.evaluate(el => el === document.activeElement), true);
       await source.selectOption(key);
-      await page.getByText("4 items · 1 eligible · 3 omitted").waitFor();
-      assert.equal(await dialog.getByRole("listitem").count(), 4);
-      const unsupported = dialog.locator("li span").filter({ hasText: "Type not supported" });
-      assert.equal(await unsupported.textContent(), key === "bitwarden" ?
-        "Type not supported · inactive item" : "Type not supported");
+      await page.getByText("6 items · 3 eligible · 0 added · 3 omitted").waitFor();
+      assert.equal(await dialog.getByRole("listitem").count(), 6);
+      const choices = dialog.getByRole("radio");
+      assert.equal(await choices.count(), 3);
+      assert.equal(await dialog.getByRole("radio", { checked: true }).count(), 0);
+      assert.equal(await confirm.isDisabled(), true);
+      const unsupported = dialog.locator("li span").filter({ hasText: "Unsupported record" });
+      assert.equal(await unsupported.textContent(), key === "one_password" ?
+        "Unsupported record · inactive item" : "Unsupported record");
       assert.match(await dialog.textContent(), key === "bitwarden" ? /custom fields/ : /files/);
       assert.doesNotMatch(await dialog.textContent(), /sample note|a{32}|b{32}/);
       assert.equal(await dialog.locator("#preview-panel").evaluate(el => el.scrollWidth <= el.clientWidth), true);
       assert.equal(await confirm.evaluate(el => el.getBoundingClientRect().bottom <= innerHeight), true);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
-      assert.equal(await page.evaluate(k => window.additions.includes(k), key), false);
+      assert.equal(await page.evaluate(k => window.additions.some(item => item.startsWith(k + ':')), key), false);
       await page.keyboard.press("Tab");
       const guide = button("Migration guide");
       assert.equal(await guide.evaluate(el => el === document.activeElement), true);
@@ -811,6 +828,10 @@ test("opt-in sample preview imports only confirmed notes, once per source", { sk
       assert.equal(await source.inputValue(), key);
       assert.equal(await page.locator("#guide-category option").count(), 0);
       await page.keyboard.press("Tab");
+      assert.equal(await choices.first().evaluate(el => el === document.activeElement), true);
+      await page.keyboard.press("Space");
+      assert.equal(await choices.first().isChecked(), true);
+      await page.keyboard.press("Tab");
       await page.keyboard.press("Tab");
       assert.equal(await confirm.evaluate(el => el === document.activeElement), true);
       await page.keyboard.press("Enter");
@@ -818,13 +839,44 @@ test("opt-in sample preview imports only confirmed notes, once per source", { sk
       const selected = page.locator('#items button[aria-pressed="true"]');
       assert.equal(await selected.evaluate(el => el === document.activeElement), true);
       assert.equal(await page.locator("#note-body").isHidden(), true);
+      for (const [kind, left] of [["identity", 2], ["card", 1]]) {
+        await preview.click();
+        await source.selectOption(key);
+        const summary = page.getByText("6 items · " + left + " eligible · " + (3 - left) + " added · 3 omitted");
+        await summary.waitFor();
+        assert.equal(await choices.count(), left);
+        assert.equal(await confirm.isDisabled(), true);
+        assert.doesNotMatch(await page.locator("body").textContent(), /Private/);
+        const card = dialog.getByRole("radio", { name: "5. Card" });
+        await card.check();
+        if (left === 2) {
+          await source.selectOption(key === "one_password" ? "bitwarden" : "one_password");
+          await source.selectOption(key);
+          await summary.waitFor();
+          assert.equal(await card.isChecked(), false);
+          assert.equal(await confirm.isDisabled(), true);
+          await card.focus();
+          await page.keyboard.press("ArrowDown");
+          assert.equal(await dialog.getByRole("radio", { name: "6. Identity" }).isChecked(), true);
+        }
+        await confirm.click();
+        await page.getByRole("heading", { name: name + " sample " + kind }).waitFor();
+        assert.equal(await selected.evaluate(el => el === document.activeElement), true);
+        assert.equal(await page.locator("#item-fields").textContent(), "");
+        await button("Reveal " + kind + " details").click();
+        await page.getByText("Private " + kind).waitFor();
+      }
       await preview.click();
       await source.selectOption(key);
-      await page.getByText(/Already added in this session/).waitFor();
+      await page.getByText(/All 3 eligible items added/).waitFor();
+      assert.equal(await choices.count(), 0);
+      assert.equal(await dialog.getByText("Already added", { exact: true }).count(), 3);
       assert.equal(await confirm.isDisabled(), true);
       await button("Close").click();
     }
-    assert.deepEqual(await page.evaluate(() => window.additions), ["one_password", "bitwarden"]);
+    assert.deepEqual(await page.evaluate(() => window.additions), [
+      "one_password:1", "one_password:6", "one_password:5", "bitwarden:2", "bitwarden:6", "bitwarden:5",
+    ]);
     await preview.click();
     await status.waitFor();
     await button("Migration guide").click();

@@ -9,7 +9,7 @@ mod native_demo;
     not(any(feature = "native-local-host", feature = "native-search-smoke"))
 ))]
 pub use native_demo::imports::{
-    GuideCategory, GuideCheck, ImportBackend, ImportGuide, ImportRow, ImportSource,
+    GuideCategory, GuideCheck, ImportBackend, ImportGuide, ImportItem, ImportRow, ImportSource,
     run_sample_import,
 };
 #[cfg(all(

@@ -325,15 +325,18 @@ test("malformed or mismatched field payloads never reach the view", async () => 
   }
 });
 
-function importPlan() {
+function importPlan({ source = "one_password" } = {}) {
+  const one = source === "one_password";
+  const note = { kind: "secure_note", mapping: "secure_note", omissions: [] };
+  const login = { kind: "login", mapping: "review", omissions: one ? ["credentials", "history"] : ["credentials"] };
+  const unsupported = { kind: one ? "card" : "identity", mapping: "unsupported",
+    omissions: one ? ["inactive", "unsupported_type"] : ["unsupported_type"] };
+  const review = { kind: "secure_note", mapping: "review", omissions: [one ? "files" : "custom_fields"] };
+  const rows = one ? [note, login, unsupported, review] : [login, note, review, unsupported];
+  for (const kind of ["card", "identity"]) rows.push({ kind, mapping: kind, omissions: [] });
   return {
-    imported: false, preview: "a".repeat(32),
-    rows: [
-      { ordinal: 1, kind: "secure_note", mapping: "secure_note", omissions: [] },
-      { ordinal: 2, kind: "login", mapping: "review", omissions: ["credentials", "history"] },
-      { ordinal: 3, kind: "card", mapping: "unsupported", omissions: ["inactive", "unsupported_type"] },
-      { ordinal: 4, kind: "secure_note", mapping: "review", omissions: ["files"] },
-    ],
+    preview: "a".repeat(32),
+    rows: rows.map((row, i) => ({ ...row, ordinal: i + 1, imported: false })),
   };
 }
 
@@ -351,6 +354,10 @@ test("ordinary sample cannot preview and malformed decisions cannot enable impor
     plan => { plan.rows.pop(); },
     plan => { plan.preview = ""; },
     plan => { plan.imported = true; },
+    plan => { plan.rows[5].imported = "true"; },
+    plan => { plan.rows[3].imported = true; },
+    plan => { plan.rows[4].kind = "identity"; },
+    plan => { plan.rows[5].mapping = "review"; },
     plan => { plan.rows[3].mapping = "secure_note"; plan.rows[3].omissions = []; },
   ]) {
     const plan = importPlan();
@@ -361,7 +368,7 @@ test("ordinary sample cannot preview and malformed decisions cannot enable impor
     await f.client.previewImport("one_password");
     assert.equal(f.state().importPlan.phase, "error");
     assert.equal(f.state().importPlan.rows, undefined);
-    await f.client.confirmImport();
+    await f.client.confirmImport(5);
     assert.equal(f.commands.some(c => c.command === "demo_import_note"), false);
   }
 });
@@ -370,7 +377,7 @@ test("a late preview or confirmation cannot cross a close, lock or replacement s
   const stale = deferred();
   const save = deferred();
   const f = await fixture({
-    demo_import_preview: ({ source }) => source === "one_password" ? stale.promise : importPlan(),
+    demo_import_preview: ({ source }) => source === "one_password" ? stale.promise : importPlan({ source }),
     demo_import_note: () => save.promise,
   }, true);
   await f.started;
@@ -382,8 +389,8 @@ test("a late preview or confirmation cannot cross a close, lock or replacement s
   await old;
   assert.equal(f.state().importPlan, null);
   await f.client.previewImport("bitwarden");
-  const pending = f.client.confirmImport();
-  await f.client.confirmImport();
+  const pending = f.client.confirmImport(5);
+  await f.client.confirmImport(6);
   await settled();
   assert.equal(f.commands.filter(c => c.command === "demo_import_note").length, 1);
   f.revoke("timeout");
@@ -391,7 +398,7 @@ test("a late preview or confirmation cannot cross a close, lock or replacement s
   assert.equal(pendingFields.preview, "");
   assert.equal(pendingFields.session, "");
   await f.client.unlock();
-  save.resolve("session-note-" + "a".repeat(32));
+  save.resolve("session-record-" + "a".repeat(32));
   await pending;
   assert.equal(f.state().importPlan, undefined);
   assert.equal(f.state().selected, null);
@@ -628,7 +635,7 @@ test("guide rejects extra identifiers, blocks hidden preview actions and drops l
   await f.client.showGuide();
   assert.equal(f.state().importPlan.guide.phase, "error");
   assert.doesNotMatch(JSON.stringify(f.state()), /forbidden/);
-  await f.client.confirmImport();
+  await f.client.confirmImport(5);
   await f.client.previewImport("one_password");
   assert.equal(f.commands.some(c => c.command === "demo_import_note"), false);
   f.client.backToPreview();
@@ -642,4 +649,47 @@ test("guide rejects extra identifiers, blocks hidden preview actions and drops l
   late.resolve(valid);
   await pending;
   assert.equal(f.state().importPlan, undefined);
+});
+
+test("only the selected source and an available ordinal can be confirmed", async () => {
+  for (const source of ["one_password", "bitwarden"]) {
+    const plan = importPlan({ source });
+    plan.rows[4].imported = true;
+    const sent = [];
+    const f = await fixture({
+      demo_import_preview: () => plan,
+      demo_import_note: args => { sent.push({ ...args }); return "session-note-" + "a".repeat(32); },
+    }, true);
+    await f.started;
+    await f.client.unlock();
+    await f.client.previewImport(source);
+    for (const ordinal of [undefined, null, "6", 0, 3, 4, 5, 7, NaN, source === "one_password" ? 2 : 1]) {
+      await f.client.confirmImport(ordinal);
+    }
+    assert.deepEqual(sent, []);
+    await f.client.confirmImport(6);
+    assert.deepEqual(sent, [{ session: "synthetic-session", source, preview: plan.preview, ordinal: 6 }]);
+    assert.equal(f.state().importPlan.phase, "unconfirmed");
+    await f.client.confirmImport(6);
+    assert.equal(sent.length, 1);
+  }
+});
+
+test("replacing a source invalidates delayed decisions before confirmation", async () => {
+  const delay = deferred();
+  const f = await fixture({
+    demo_import_preview: args => args.source === "bitwarden" ? importPlan(args) : delay.promise,
+  }, true);
+  await f.started;
+  await f.client.unlock();
+  const old = f.client.previewImport("one_password");
+  await settled();
+  const fresh = f.client.previewImport("bitwarden");
+  await f.client.confirmImport(5);
+  delay.resolve(importPlan());
+  await Promise.all([old, fresh]);
+  await f.client.confirmImport(1);
+  assert.equal(f.state().importPlan.source, "bitwarden");
+  assert.equal(f.state().importPlan.phase, "ready");
+  assert.equal(f.commands.some(c => c.command === "demo_import_note"), false);
 });

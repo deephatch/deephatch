@@ -91,11 +91,20 @@ pub(super) fn validated_record(id: String, title: &str, draft: Draft<'_>) -> Opt
 impl DemoOwner {
     pub(super) fn create_record(&mut self, body: &Value) -> Option<Value> {
         let args = RecordArgs::deserialize(body).ok()?;
-        let active = self.session.as_mut().filter(|s| s.token == args.session)?;
+        self.insert_record(args.session, args.title, args.record)
+    }
+
+    pub(super) fn insert_record(
+        &mut self,
+        session: &str,
+        title: &str,
+        record: Draft<'_>,
+    ) -> Option<Value> {
+        let active = self.session.as_mut().filter(|s| s.token == session)?;
         let mut nonce = [0_u8; 16];
         getrandom::fill(&mut nonce).ok()?;
         let id = format!("session-record-{:032x}", u128::from_be_bytes(nonce));
-        let item = validated_record(id.clone(), args.title, args.record)?;
+        let item = validated_record(id.clone(), title, record)?;
         let next = self
             .vault
             .with_session(&active.permit, |_, index| index?.with_added_item(item, 25))??;

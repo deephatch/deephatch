@@ -299,12 +299,15 @@
             source.value = key;
             source.dispatchEvent(new Event("change"));
           }
-          await waitFor(() => byId("import-rows").childElementCount === 4);
+          await waitFor(() => byId("import-rows").childElementCount === 6);
           assert(byId("note-body").hidden && !byId("note-body").textContent && !fields.childElementCount);
         };
         for (const [key, name] of [["one_password", "1Password"], ["bitwarden", "Bitwarden"]]) {
           await openPreview(key);
-          assert(!confirm.disabled && byId("import-status").textContent.includes("3 omitted"));
+          assert(confirm.disabled && byId("import-status").textContent.includes("3 omitted"));
+          const choices = () => [...byId("import-rows").querySelectorAll("input[type=radio]")];
+          const note = key === "one_password" ? "1" : "2";
+          assert(choices().map(input => input.value).join() === [note, "5", "6"].join());
           byId("open-guide").click();
           const picker = byId("guide-category");
           await waitFor(() => picker.options.length === 24 && document.activeElement === picker);
@@ -316,7 +319,9 @@
           assert(picker.value === "Unknown category" && byId("guide-detail").textContent.includes("Unclassified"));
           byId("guide-back").click();
           assert(document.activeElement === byId("open-guide") && !picker.options.length && !checks.textContent);
-          assert(source.value === key && !confirm.disabled);
+          assert(source.value === key && confirm.disabled);
+          choices()[0].click();
+          assert(!confirm.disabled);
           confirm.click();
           await waitFor(() => byId("detail-title").textContent === name + " sample note");
           assert(document.activeElement.dataset.item === byId("item-id").textContent);
@@ -324,7 +329,21 @@
           byId("reveal").click();
           await waitFor(() => byId("note-body").textContent === "Synthetic " + name + " note for this session only.");
           await openPreview(key);
-          assert(confirm.disabled && byId("import-status").textContent.includes("Already added"));
+          const one = key === "one_password";
+          for (const [ordinal, kind, value] of [
+            ["5", "card", "000000000000" + (one ? "1405" : "2607")],
+            ["6", "identity", (one ? "ada" : "robin") + "-sample@example.invalid"],
+          ]) {
+            assert(confirm.disabled && choices()[0].value === ordinal);
+            choices()[0].click();
+            confirm.click();
+            await waitFor(() => byId("detail-title").textContent === name + " sample " + kind);
+            assert(!fields.childElementCount && document.activeElement.dataset.item === byId("item-id").textContent);
+            reveal.click();
+            await waitFor(() => fields.textContent.includes(value));
+            await openPreview(key);
+          }
+          assert(confirm.disabled && !choices().length && byId("import-status").textContent.includes("All 3"));
           byId("import-close").click();
         }
       }
@@ -355,7 +374,7 @@
         assert((await core.invoke("demo_search", { session, query: "sample note" })).length === 0);
         for (const source of ["one_password", "bitwarden"]) {
           const preview = await core.invoke("demo_import_preview", { session, source });
-          assert(preview.imported === false);
+          assert(preview.rows.length === 6 && preview.rows.every(row => row.imported === false));
         }
       }
     }

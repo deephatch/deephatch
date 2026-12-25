@@ -1,7 +1,7 @@
 use deephatch_desktop::{
-    GuideCategory, GuideCheck, ImportBackend, ImportGuide, ImportRow, ImportSource,
+    GuideCategory, GuideCheck, ImportBackend, ImportGuide, ImportItem, ImportRow, ImportSource,
 };
-use deephatch_import_preview::sample::{self, Kind, Mapping, Omission, Source};
+use deephatch_import_preview::sample::{self, Kind, Mapping, Omission, SessionItem, Source};
 
 fn guide() -> ImportGuide {
     use deephatch_import_preview::coverage::{CATEGORIES, REVIEW_GUIDES};
@@ -49,6 +49,8 @@ fn preview(source: ImportSource) -> Option<Vec<ImportRow>> {
                 },
                 mapping: match row.mapping {
                     Mapping::SecureNote => "secure_note",
+                    Mapping::Card => "card",
+                    Mapping::Identity => "identity",
                     Mapping::Review => "review",
                     Mapping::Unsupported => "unsupported",
                 },
@@ -69,15 +71,43 @@ fn preview(source: ImportSource) -> Option<Vec<ImportRow>> {
     )
 }
 
-fn note(source: ImportSource) -> Option<(String, String)> {
-    let note = sample::session_note(fixture(source)).ok()?;
-    Some((note.title, note.notes))
+fn item(source: ImportSource, ordinal: usize) -> Option<ImportItem> {
+    Some(match sample::session_item(fixture(source), ordinal).ok()? {
+        SessionItem::SecureNote(note) => ImportItem::SecureNote {
+            title: note.title,
+            notes: note.notes,
+        },
+        SessionItem::Card {
+            title,
+            holder,
+            digits,
+            month,
+            year,
+        } => ImportItem::Card {
+            title,
+            holder,
+            digits,
+            month,
+            year,
+        },
+        SessionItem::Identity {
+            title,
+            first,
+            last,
+            alias,
+        } => ImportItem::Identity {
+            title,
+            first,
+            last,
+            alias,
+        },
+    })
 }
 
 pub(super) fn adapter() -> ImportBackend {
     ImportBackend {
         preview,
-        note,
+        item,
         guide,
     }
 }
@@ -113,6 +143,8 @@ mod tests {
                     ("login", "review", vec!["credentials", "history"]),
                     ("card", "unsupported", vec!["inactive", "unsupported_type"]),
                     ("secure_note", "review", vec!["files"]),
+                    ("card", "card", vec![]),
+                    ("identity", "identity", vec![]),
                 ],
             ),
             (
@@ -122,6 +154,8 @@ mod tests {
                     ("secure_note", "secure_note", vec![]),
                     ("secure_note", "review", vec!["custom_fields"]),
                     ("identity", "unsupported", vec!["unsupported_type"]),
+                    ("card", "card", vec![]),
+                    ("identity", "identity", vec![]),
                 ],
             ),
         ] {
@@ -135,12 +169,23 @@ mod tests {
     }
 
     #[test]
-    fn wrapper_hands_off_only_the_selected_synthetic_note() {
+    fn wrapper_hands_off_only_eligible_ordinals() {
         for (source, name) in [
             (ImportSource::OnePassword, "1Password"),
             (ImportSource::Bitwarden, "Bitwarden"),
         ] {
-            let (title, body) = note(source).unwrap();
+            let eligible = match source {
+                ImportSource::OnePassword => 1,
+                ImportSource::Bitwarden => 2,
+            };
+            for blocked in [0, 3 - eligible, 3, 4, 7, usize::MAX] {
+                assert!(item(source, blocked).is_none());
+            }
+            assert!(matches!(item(source, 5), Some(ImportItem::Card { .. })));
+            assert!(matches!(item(source, 6), Some(ImportItem::Identity { .. })));
+            let Some(ImportItem::SecureNote { title, notes: body }) = item(source, eligible) else {
+                panic!("expected eligible note");
+            };
             assert_eq!(title, format!("{name} sample note"));
             assert_eq!(
                 body,
