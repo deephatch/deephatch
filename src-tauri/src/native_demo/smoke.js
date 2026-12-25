@@ -194,7 +194,7 @@
     const importing = window.__DEEPHATCH_IMPORT__ === true && !live;
     assert(byId("sample-import").hidden === !importing);
     if (live) {
-      assert(byId("new-note").hidden && !byId("draft-password"));
+      assert(byId("new-note").hidden && !byId("draft-password") && !byId("generator"));
     } else {
       stage = "create";
       byId("new-note").click();
@@ -299,6 +299,19 @@
       byId("draft-website").value = "practice-site";
       byId("draft-username").value = "practice.user";
       secret.value = " example only ";
+      const openGenerator = byId("open-generator");
+      const generate = byId("generate");
+      const use = byId("use-generated");
+      openGenerator.click();
+      assert(use.disabled && byId("generation-length").value === "24" &&
+        byId("generation-digits").checked && byId("generation-symbols").checked);
+      generate.click();
+      await waitFor(() => !use.disabled);
+      assert(secret.value === " example only " && generate.textContent === "Regenerate");
+      generate.click();
+      await waitFor(() => !use.disabled);
+      byId("discard-generated").click();
+      assert(byId("generator").hidden && secret.value === " example only " && use.disabled);
       byId("save-note").click();
       await waitFor(() => !byId("composer").open && byId("detail-title").textContent === "Session practice");
       const loginId = byId("item-id").textContent;
@@ -312,11 +325,23 @@
       stage = "edit";
       await edit();
       assert(secret.value === " example only " && secret.type === "password");
-      secret.value = "revised example";
+      openGenerator.click();
+      generate.click();
+      await waitFor(() => !use.disabled);
+      const mode = byId("generation-mode");
+      mode.value = "passphrase";
+      mode.dispatchEvent(new Event("change", { bubbles: true }));
+      assert(use.disabled && byId("generation-words").value === "10");
+      generate.click();
+      await waitFor(() => !use.disabled);
+      assert(secret.value === " example only ");
+      use.click();
+      assert(secret.type === "password" && secret.value.split("-").length === 10 &&
+        byId("generator").hidden && use.disabled && !byId("generation-status").textContent);
       await update(loginId, "Updated practice");
       assert(!byId("login-mask").hidden && byId("otp-card").hidden);
       reveal.click();
-      await waitFor(() => fields.lastElementChild?.textContent === "revised example");
+      await waitFor(() => fields.lastElementChild?.textContent.split("-").length === 10);
       stage = "delete";
       await edit();
       byId("remove-item").click();
@@ -429,6 +454,9 @@
       chooseType("sample_login");
       assert(!byId("draft-alias").value);
       secret.value = "discard";
+      openGenerator.click();
+      generate.click();
+      await waitFor(() => !use.disabled);
     }
 
     stage = "lock";
@@ -436,6 +464,7 @@
     await waitFor(() => locked() && !byId("unlock").disabled);
 
     assert(!byId("composer").open && draftEmpty());
+    if (!live) assert(byId("generator").hidden && byId("use-generated").disabled && !byId("generation-status").textContent);
     stage = "stale unlock";
     // Exercise an actual, formerly authorized identifier through the same
     // bridge without adding token access to the renderer or smoke IPC.

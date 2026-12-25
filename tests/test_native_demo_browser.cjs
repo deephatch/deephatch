@@ -453,6 +453,12 @@ test("sample item composer validates, selects, masks and purges on lock", { skip
         core: { async invoke(command, fields) {
           if (command === "demo_unlock") return { session: "sample" };
           if (command === "demo_lock") saved = undefined;
+          if (command === "demo_generate_password") {
+            if (fields.session !== "sample") throw new Error("bad scope");
+            if (fields.mode === "passphrase") return Array(fields.words).fill("garden").join("-");
+            const start = "Ab" + (fields.digits ? "2" : "") + (fields.symbols ? "!" : "");
+            return start.padEnd(fields.length, "c");
+          }
           if (command === "demo_begin_edit") {
             revision = "c".repeat(32);
             return { revision, title: saved.title, kind: saved.kind, ...(saved.record
@@ -657,7 +663,54 @@ test("sample item composer validates, selects, masks and purges on lock", { skip
     }
     assert.equal(await secret.getAttribute("type"), "password");
     await secret.fill("temporary");
+    await page.setViewportSize({ width: 320, height: 530 });
+    const generator = button("Generate password");
+    const use = button("Use");
+    await page.keyboard.press("Tab");
+    assert.equal(await generator.evaluate(el => el === document.activeElement), true);
+    await page.keyboard.press("Enter");
+    assert.equal(await button("Close generator").getAttribute("aria-expanded"), "true");
+    const mode = page.getByRole("combobox", { name: "Style" });
+    assert.equal(await mode.evaluate(el => el === document.activeElement), true);
+    assert.equal(await page.getByRole("combobox", { name: "Length" }).inputValue(), "24");
+    assert.equal(await use.isDisabled(), true);
+    for (let i = 0; i < 4; i++) await page.keyboard.press("Tab");
+    assert.equal(await button("Generate").evaluate(el => el === document.activeElement), true);
+    await page.keyboard.press("Enter");
+    await button("Regenerate").waitFor();
+    assert.equal(await secret.inputValue(), "temporary");
+    assert.doesNotMatch(await page.locator("body").textContent(), /Ab2!c/);
+    assert.equal(await page.locator("#draft-content").evaluate(el => el.scrollWidth <= el.clientWidth), true);
+    await page.keyboard.press("Enter");
+    await button("Regenerate").waitFor();
+    await page.keyboard.press("Tab");
+    assert.equal(await use.evaluate(el => el === document.activeElement), true);
+    await page.keyboard.press("Space");
+    assert.equal(await secret.evaluate(el => el === document.activeElement && el.type === "password"), true);
+    assert.equal(await secret.inputValue(), "Ab2!".padEnd(24, "c"));
+    await generator.click();
+    await button("Close generator").click();
+    assert.equal(await generator.evaluate(el => el === document.activeElement), true);
+    await generator.click();
+    await page.getByRole("combobox", { name: "Length" }).selectOption("64");
+    await page.getByLabel("Digits", { exact: true }).uncheck();
+    await page.getByLabel("Symbols").uncheck();
+    await button("Generate").click();
+    await button("Regenerate").waitFor();
+    await mode.selectOption("passphrase");
+    assert.equal(await use.isDisabled(), true);
+    await page.getByRole("combobox", { name: "Words" }).selectOption("12");
+    await button("Generate").click();
+    await button("Regenerate").waitFor();
+    assert.equal(await page.locator("#draft-content").evaluate(el => el.scrollWidth <= el.clientWidth), true);
+    await button("Discard").click();
+    assert.equal(await secret.inputValue(), "Ab2!".padEnd(24, "c"));
+    await generator.click();
+    await button("Generate").click();
+    await button("Regenerate").waitFor();
     await type.selectOption("card");
+    assert.equal(await page.locator("#generator").evaluate(el => el.hidden), true);
+    await page.setViewportSize({ width: 450, height: 540 });
     await assertClean();
     await type.selectOption("sample_login");
     await title.fill("Garden practice");
@@ -692,7 +745,17 @@ test("sample item composer validates, selects, masks and purges on lock", { skip
     assert.equal(await page.locator("#item-fields").textContent(), "");
     assert.equal(await secret.getAttribute("type"), "password");
     assert.equal(await secret.inputValue(), " fictional passphrase ");
+    await generator.click();
+    await mode.selectOption("passphrase");
+    await button("Generate").click();
+    await button("Regenerate").waitFor();
+    assert.equal(await secret.inputValue(), " fictional passphrase ");
+    await use.click();
+    assert.equal(await secret.inputValue(), Array(10).fill("garden").join("-"));
     await secret.fill("updated sample");
+    await generator.click();
+    await button("Generate").click();
+    await button("Regenerate").waitFor();
     await save.click();
     await show.waitFor();
     await assertClean();
@@ -709,6 +772,9 @@ test("sample item composer validates, selects, masks and purges on lock", { skip
     await add.click();
     await type.selectOption("sample_login");
     await secret.fill("discard on lock");
+    await generator.click();
+    await button("Generate").click();
+    await button("Regenerate").waitFor();
     await page.keyboard.press("Escape");
     await open.waitFor();
     await assertClean();
@@ -852,7 +918,7 @@ test("opt-in sample preview imports only selected items, once per source and ord
       for (const kind of ["card", "identity", "sample_login", "secure_note"]) {
         await page.getByLabel("Item type").selectOption(kind);
         assert.equal(await composer.locator("#draft-content").evaluate(el => el.scrollWidth <= el.clientWidth), true);
-        const last = composer.locator("[data-kind]:visible :is(input,textarea)").last();
+        const last = composer.locator("[data-kind]:visible :is(input,textarea):visible").last();
         await last.focus();
         assert.equal(await last.evaluate(input => {
           const field = input.getBoundingClientRect();

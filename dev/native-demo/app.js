@@ -125,6 +125,23 @@ function clearDraft(draft) {
   } else draft.note = "";
 }
 
+function validGeneration(options) {
+  if (options?.mode === "passphrase") return Number.isInteger(options.words) && options.words >= 10 && options.words <= 12;
+  return options?.mode === "password" && Number.isInteger(options.length) && options.length >= 16 && options.length <= 64 &&
+    typeof options.digits === "boolean" && typeof options.symbols === "boolean";
+}
+
+function validGenerated(value, options) {
+  if (typeof value !== "string" || value.length > 128) return false;
+  if (options.mode === "passphrase") {
+    const words = value.split("-");
+    return words.length === options.words && words.every(word => /^[a-z]{3,8}$/.test(word));
+  }
+  return value.length === options.length && /^[A-Za-z0-9!@#$%*_+=?-]+$/.test(value) &&
+    /[A-Z]/.test(value) && /[a-z]/.test(value) &&
+    /[0-9]/.test(value) === options.digits && /[!@#$%*_+=?-]/.test(value) === options.symbols;
+}
+
 export function createDemoSession(bridge, view, now = Date.now) {
   let state = emptyState();
   let session = null;
@@ -133,6 +150,48 @@ export function createDemoSession(bridge, view, now = Date.now) {
   let previewToken;
   let pendingImport;
   let pendingPassword;
+  let generation = 0;
+  let pendingGeneration;
+  let candidate;
+  function discardGenerated(close = true) {
+    generation++;
+    if (pendingGeneration) pendingGeneration.session = "";
+    pendingGeneration = undefined;
+    candidate = undefined;
+    view.generatorStatus?.(close ? "closed" : "idle");
+  }
+  function generatingLogin() {
+    return view.allowNotes && state.phase === "open" && state.composer === "editing" &&
+      (!state.selected || state.selected.kind === "sample_login") && view.generatorActive?.();
+  }
+  async function generate(options) {
+    if (!pulse() || !generatingLogin()) return;
+    discardGenerated(false);
+    if (!validGeneration(options)) return;
+    const request = generation;
+    const fields = options.mode === "passphrase" ? { session, mode: options.mode, words: options.words } :
+      { session, mode: options.mode, length: options.length, digits: options.digits, symbols: options.symbols };
+    pendingGeneration = fields;
+    view.generatorStatus("pending");
+    let value;
+    try {
+      value = await bridge.invoke("demo_generate_password", fields);
+    } catch {
+      // Only fixed status text reaches the editor.
+    } finally {
+      fields.session = "";
+      if (pendingGeneration === fields) pendingGeneration = undefined;
+    }
+    if (request !== generation || !pulse() || !generatingLogin()) return;
+    if (validGenerated(value, fields)) candidate = value;
+    view.generatorStatus(candidate ? "ready" : "error");
+  }
+  function useGenerated() {
+    if (!pulse() || !candidate || !generatingLogin()) return;
+    view.replaceDraftPassword(candidate);
+    discardGenerated();
+    view.focus("draft-password");
+  }
   function clearPassword() {
     view.clearPassword?.();
     pendingPassword?.fill(0);
@@ -172,6 +231,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
   async function lock(message = "", notifyNative = true) {
     clearOtp();
     clearPassword();
+    discardGenerated();
     revision = undefined;
     clearDraft(pendingDraft);
     pendingDraft = undefined;
@@ -438,6 +498,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
 
   function requestRemoval(confirming) {
     if (!pulse() || !revision || state.composer !== (confirming ? "editing" : "confirming")) return;
+    discardGenerated();
     state.composer = confirming ? "confirming" : "editing";
     render();
     view.focus(confirming ? "keep-item" : "remove-item");
@@ -483,6 +544,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
 
   function cancelNote() {
     if (state.composer !== "editing" && state.composer !== "error") return;
+    discardGenerated();
     if (revision) return finishEdit("demo_cancel_edit");
     const refresh = Boolean(state.selected);
     state.composer = null;
@@ -497,6 +559,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
 
   async function saveNote() {
     if (!pulse() || state.composer !== "editing") return;
+    discardGenerated();
     const draft = view.readDraft();
     if (!draft) return;
     const started = epoch;
@@ -679,7 +742,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
   return {
     start, unlock, lock, pulse, search, select, toggleReveal, toggleOtp, quickAccess,
     previewImport, closeImport, confirmImport, showGuide, backToPreview,
-    beginNote, cancelNote, saveNote, beginEdit, requestRemoval,
+    beginNote, cancelNote, saveNote, beginEdit, requestRemoval, generate, useGenerated, discardGenerated,
     removeItem: () => finishEdit("demo_delete_item"),
     retrySearch: () => search(state.query),
     windowFocused() {
@@ -981,6 +1044,21 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
   return {
     quickButton,
     allowNotes, allowImport, allowOtp, countdown,
+    generatorActive: () => draftKind.value === "sample_login" && !element("generator").hidden,
+    replaceDraftPassword(value) { element("draft-password").value = value; },
+    generatorStatus(phase) {
+      if (!allowNotes) return;
+      const closed = phase === "closed";
+      element("generator").hidden = closed;
+      element("open-generator").textContent = closed ? "Generate password" : "Close generator";
+      element("open-generator").setAttribute("aria-expanded", String(!closed));
+      element("generate").textContent = phase === "ready" ? "Regenerate" : "Generate";
+      element("generate").setAttribute("aria-disabled", String(phase === "pending"));
+      element("use-generated").disabled = phase !== "ready";
+      element("generation-status").textContent = {
+        pending: "Generating…", ready: "Ready to use · value hidden", error: "Couldn’t generate a value. Try again.",
+      }[phase] ?? "";
+    },
     scheduleExpiry(ms, expire) {
       const timer = setTimeout(expire, ms);
       return () => clearTimeout(timer);
@@ -1047,6 +1125,7 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
       composer.setAttribute("aria-describedby", confirming ? "remove-help" : "compose-help");
       draftTitle.readOnly = draftNote.readOnly = saving || state.composer === "error";
       draftKind.disabled = editing || draftTitle.readOnly;
+      if (allowNotes) element("open-generator").disabled = draftTitle.readOnly;
       element("save-note").disabled = draftTitle.readOnly;
       element("save-note").textContent = openingEdit ? "Opening…" :
         editing ? (saving ? "Working…" : "Save changes") : saving ? "Adding…" : "Add to sample vault";
@@ -1143,6 +1222,50 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
   };
 }
 
+function setupGenerator(doc, demo) {
+  const get = id => doc.getElementById(id);
+  const open = get("open-generator");
+  if (!open) return;
+  const mode = get("generation-mode");
+  const length = get("generation-length");
+  const words = get("generation-words");
+  const digits = get("generation-digits");
+  const symbols = get("generation-symbols");
+  for (let size = 16; size <= 64; size++) {
+    const option = doc.createElement("option");
+    option.textContent = String(size);
+    length.append(option);
+  }
+  const discard = () => {
+    demo.discardGenerated();
+    open.focus();
+  };
+  const configure = () => {
+    demo.discardGenerated(false);
+    get("random-options").hidden = mode.value !== "password";
+    get("phrase-options").hidden = mode.value !== "passphrase";
+  };
+  open.addEventListener("click", () => {
+    if (!get("generator").hidden) return discard();
+    mode.value = "password";
+    length.value = "24";
+    digits.checked = symbols.checked = true;
+    words.value = "10";
+    configure();
+    mode.focus();
+  });
+  get("draft-kind").addEventListener("change", () => demo.discardGenerated());
+  get("draft-password").addEventListener("input", () => demo.discardGenerated());
+  get("generator").addEventListener("change", configure);
+  get("generate").addEventListener("click", event => {
+    if (event.currentTarget.getAttribute("aria-disabled") === "true") return;
+    void demo.generate(mode.value === "passphrase" ? { mode: mode.value, words: Number(words.value) } :
+      { mode: mode.value, length: Number(length.value), digits: digits.checked, symbols: symbols.checked });
+  });
+  get("use-generated").addEventListener("click", demo.useGenerated);
+  get("discard-generated").addEventListener("click", discard);
+}
+
 function mount(win) {
   const doc = win.document;
   const ipc = win.__TAURI__;
@@ -1154,6 +1277,7 @@ function mount(win) {
     invoke: (command, fields) => ipc.core.invoke(command, fields),
     listen: (event, callback) => ipc.event.listen(event, callback),
   }, view);
+  setupGenerator(doc, demo);
   const items = doc.getElementById("items");
   const search = doc.getElementById("search");
   const workspace = doc.getElementById("workspace");
@@ -1184,7 +1308,7 @@ function mount(win) {
   // Keep fictional credentials outside a submittable browser form.
   button("save-note").addEventListener("click", () => { void demo.saveNote(); });
   button("note-form").addEventListener("keydown", event => {
-    if (!event.isComposing && event.key === "Enter" && event.target.tagName === "INPUT") {
+    if (!event.isComposing && event.key === "Enter" && event.target.tagName === "INPUT" && !event.target.closest("#generator")) {
       event.preventDefault();
       if (!event.repeat) button("save-note").click();
     }

@@ -447,6 +447,16 @@ h1, h2, p { margin: 0; }
   border: 1px solid #71877d; border-radius: 8px; resize: vertical;
 }
 #note-form :is(select, input, textarea):focus { outline: 2px solid var(--focus); outline-offset: 2px; }
+#generator { min-width: 0; border: 1px solid #bdd6c5; border-radius: 12px; padding: 12px; background: #f5f9f3; }
+#note-form #generator label { margin: 0; }
+#random-options, .generation-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+#random-options, #note-form #generator #phrase-options { margin: 10px 0; }
+#note-form #random-options label:has(input) { display: flex; align-items: center; min-height: 36px; }
+#note-form #random-options input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
+#note-form #generation-help { margin: 8px 0; }
+#generation-status { font-size: 14px; font-weight: 600; color: var(--ink); }
+#generation-status:not(:empty) { margin-bottom: 10px; }
+.generation-actions button { padding-inline: 10px; flex: 1 auto; }
 #note-form #compose-error { flex-basis: 100%; color: #953528; }
 .compose-actions {
   display: flex; flex-wrap: wrap; justify-content: end; gap: 8px;
