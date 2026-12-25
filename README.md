@@ -12,6 +12,10 @@ Use only synthetic fixtures. Keep real credentials, vault data, `.1pux` exports,
 
 The [Bitwarden Cloud qualification plan](docs/bitwarden-cloud-qualification.md) defines future synthetic runs and evidence requirements. Its matrix starts unverified.
 
+The first planned production target is an explicitly matched DeepHatch client and temporary Vaultwarden server fork. The separate Jiff-based Bitwarden SDK fork is a client dependency. The [offline compatibility model](openspec/changes/check-matched-pair/design.md) checks hypothetical build pairs for protocol v1, limited to exact-revision personal Secure Note body edits. Protocol numbers are independent of product releases. No pair is approved here, v2 is reserved, and live writes stay disabled. Retiring the server fork requires separate qualification of upstream Vaultwarden and Bitwarden.
+
+Run `cargo test --locked --offline --test matched_pair` to exercise the synthetic policy without an account or server.
+
 ## Specifications and design changes
 
 Use [OpenSpec](https://openspec.dev/) for new and substantively revised specifications and designs. The [native vault lifecycle](openspec/specs/native-vault-lifecycle/spec.md) is the first baseline in `openspec/specs/`. Review proposed changes in [openspec/changes/](openspec/changes/). The existing architecture remains the reference for hardening and release criteria. Record future changes to its design in OpenSpec.
