@@ -1,14 +1,17 @@
-const kinds = Object.freeze({ secure_note: "Secure note", card: "Card", identity: "Identity" });
+const commonKinds = Object.freeze({ secure_note: "Secure note", card: "Card", identity: "Identity" });
+const kinds = Object.freeze({ ...commonKinds, sample_login: "Login" });
 const wakeGapMs = 2500;
 const emptyState = () => ({
   phase: "locked", query: "", rows: [], search: "idle", selected: null,
   detail: "idle", reveal: "hidden", note: "", fields: [], notice: "",
 });
 
-function validRows(rows) {
+function validRows(rows, offline) {
   return Array.isArray(rows) && rows.length <= 32 && rows.every(row =>
     row && typeof row.id === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(row.id) &&
-    typeof row.title === "string" && row.title.length <= 4096 && Object.hasOwn(kinds, row.kind)
+    typeof row.title === "string" && row.title.length <= 4096 && typeof row.kind === "string" &&
+    Object.hasOwn(kinds, row.kind) && (row.kind !== "sample_login" ||
+      (offline && row.id === "synthetic-login" && Object.keys(row).length === 3))
   ) && new Set(rows.map(row => row.id)).size === rows.length;
 }
 
@@ -18,7 +21,7 @@ function validField(field) {
     new TextEncoder().encode(field.value).length <= 512 && !/\p{Cc}/u.test(field.label + field.value);
 }
 
-const importKinds = { ...kinds, login: "Login", other: "Other" };
+const importKinds = { ...commonKinds, login: "Login", other: "Other" };
 const omissions = {
   credentials: "credentials", custom_fields: "custom fields", history: "history",
   files: "files", inactive: "inactive item", unsupported_type: "unsupported type",
@@ -350,7 +353,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
     try {
       const rows = await navigate("demo_search", { session, query }, isCurrent);
       if (!isCurrent() || !pulse()) return;
-      if (!validRows(rows)) throw new Error("invalid native result");
+      if (!validRows(rows, view.allowNotes)) throw new Error("invalid native result");
       state.rows = rows;
       state.search = "ready";
     } catch {
@@ -402,6 +405,8 @@ export function createDemoSession(bridge, view, now = Date.now) {
       if (started !== epoch || request !== revealVersion || !pulse()) return;
       if (detail?.id !== id || detail.title !== title || detail.kind !== kind ||
           !Array.isArray(detail.fields) || detail.fields.length > 32 ||
+          (kind === "sample_login" && (detail.fields.length !== 3 ||
+            !["Website", "Username", "Password"].every((label, index) => detail.fields[index]?.label === label))) ||
           (kind === "secure_note"
             ? typeof detail.note !== "string" || detail.note.length > 32768 || detail.fields.length !== 0
             : detail.note !== "" || !detail.fields.every(validField))) {
@@ -699,13 +704,16 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport) 
       element("placeholder-description").hidden = state.detail !== "idle" || !state.rows.length;
       element("detail-status").textContent = state.detail === "error" ? "Couldn’t select that item. Try again." : "";
 
-      const subject = note ? "note" : ready ? kinds[state.selected.kind].toLowerCase() + " details" : "";
+      const login = ready && state.selected.kind === "sample_login";
+      const subject = login ? "login and password" : note ? "note" :
+        ready ? kinds[state.selected.kind].toLowerCase() + " details" : "";
       const revealed = ready && state.reveal === "visible";
       element("note-card").hidden = !ready;
       element("note-label").textContent = note ? "Secure note" : ready ? kinds[state.selected.kind] + " details" : "";
       const button = element("reveal");
       button.setAttribute("aria-expanded", String(revealed));
       button.textContent = state.reveal === "loading" ? "Cancel reveal" : (revealed ? "Hide " : "Reveal ") + subject;
+      element("login-mask").hidden = !login || revealed;
       element("revealed-content").hidden = !revealed;
       element("note-body").hidden = !revealed || !note;
       element("note-body").textContent = revealed && note ? state.note : "";
@@ -723,7 +731,8 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport) 
         }
       }
       element("note-status").textContent = ready ? {
-        hidden: note ? "Note contents are hidden." : "Details are hidden.",
+        hidden: login ? "Website, username and password are hidden." :
+          note ? "Note contents are hidden." : "Details are hidden.",
         visible: !note && !state.fields.length ? "No " + subject + " are available for this item." : "",
         loading: "Loading " + subject + "…",
         error: "Couldn’t reveal the " + subject + ". Try again.",

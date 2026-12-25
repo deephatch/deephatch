@@ -1,6 +1,7 @@
 // Fixed scenario evaluated only by the opt-in native-demo-smoke feature.
 (async () => {
   const live = window.__DEEPHATCH_LOCAL__ === true;
+  const initialCount = live ? 5 : 6;
   // This is a request marker, never the fixture password. Only the separate
   // smoke executable can use it to read the test password natively.
   const marker = "local-smoke-request";
@@ -44,7 +45,7 @@
     } else {
       byId("unlock").click();
     }
-    await waitFor(() => !byId("workspace").hidden && rows().length === 5);
+    await waitFor(() => !byId("workspace").hidden && rows().length === initialCount);
   };
   let stage = "required DOM";
   try {
@@ -79,6 +80,20 @@
     stage = "reveal";
     const fields = byId("item-fields");
     const reveal = byId("reveal");
+    const logins = rows().filter(row => row.dataset.item === "synthetic-login");
+    assert(logins.length === (live ? 0 : 1));
+    if (!live) {
+      logins[0].click();
+      await waitFor(() => byId("item-id").textContent === "synthetic-login");
+      assert(!byId("login-mask").hidden && !fields.childElementCount &&
+        reveal.textContent === "Reveal login and password");
+      reveal.click();
+      await waitFor(() => fields.querySelectorAll("dd").length === 3);
+      assert(byId("login-mask").hidden && !fields.querySelector("a, input") &&
+        fields.lastElementChild.textContent && reveal.textContent === "Hide login and password");
+      reveal.click();
+      assert(!fields.childElementCount && !byId("login-mask").hidden);
+    }
     for (const kind of ["card", "identity"]) {
       const row = rows().find(item => item.querySelector(".item-title").textContent === "Sample " + kind);
       row.click();
@@ -146,7 +161,7 @@
 
     if (window.__DEEPHATCH_QUICK__) {
       byId("quick-access").click();
-      await waitFor(() => document.activeElement === search && rows().length === 5);
+      await waitFor(() => document.activeElement === search && rows().length === initialCount);
       assert(!search.value && byId("note-body").hidden && !byId("note-body").textContent);
     }
 
@@ -170,7 +185,7 @@
       byId("draft-title").value = "Synthetic session item";
       byId("draft-note").value = "Synthetic ephemeral body";
       byId("save-note").click();
-      await waitFor(() => !byId("composer").open && rows().length === 6 &&
+      await waitFor(() => !byId("composer").open && rows().length === initialCount + 1 &&
         byId("detail-title").textContent === "Synthetic session item");
       const created = byId("item-id").textContent;
       assert(created.startsWith("session-note-") && document.activeElement.dataset.item === created);
@@ -199,7 +214,7 @@
           input.value = value;
         }
         byId("save-note").click();
-        await waitFor(() => !byId("composer").open && rows().length === 7 + addedRecords.length &&
+        await waitFor(() => !byId("composer").open && rows().length === initialCount + 2 + addedRecords.length &&
           byId("detail-title").textContent === title);
         const id = byId("item-id").textContent;
         assert(id.startsWith("session-record-") && document.activeElement.dataset.item === id);
@@ -259,7 +274,7 @@
       const afterLock = await core.invoke("demo_search", { session, query: "session item" });
       assert(afterLock.length === 0);
       const fresh = await core.invoke("demo_search", { session, query: "" });
-      assert(fresh.length === 5 && fresh.every(row => !addedRecords.includes(row.id)));
+      assert(fresh.length === initialCount && fresh.every(row => !addedRecords.includes(row.id)));
       if (importing) {
         stage = "stale preview";
         assert((await core.invoke("demo_search", { session, query: "sample note" })).length === 0);

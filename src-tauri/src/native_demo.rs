@@ -109,6 +109,7 @@ struct Summary<'a> {
 
 fn kind_name(kind: BrowseItemKind) -> &'static str {
     match kind {
+        BrowseItemKind::Record(RecordKind::SampleLogin) => "sample_login",
         BrowseItemKind::Record(RecordKind::Card) => "card",
         BrowseItemKind::Record(RecordKind::Identity) => "identity",
         BrowseItemKind::SecureNote => "secure_note",
@@ -222,13 +223,20 @@ impl DemoOwner {
         let mut details: DemoDetails =
             serde_json::from_str(include_str!("../../dev/vaultwarden/demo-details.json")).ok()?;
         let fixture = serde_json::from_str::<Vec<FixtureItem>>(DATASET).ok()?;
-        let collection = BrowseCollection::try_new(
-            fixture
-                .into_iter()
-                .map(|row| row.into_browse(&mut details))
-                .collect(),
-        )
-        .ok()?;
+        let items = fixture.into_iter().map(|row| row.into_browse(&mut details));
+        // Extend only the offline sample. The live manifest remains five items.
+        #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
+        let items = items.chain([BrowseItem::Record {
+            id: "synthetic-login".into(),
+            title: "Sample login".into(),
+            kind: RecordKind::SampleLogin,
+            fields: vec![
+                ("website".into(), "https://library.example.invalid".into()),
+                ("username".into(), "river.reader".into()),
+                ("password".into(), "fictional-owl-42".into()),
+            ],
+        }]);
+        let collection = BrowseCollection::try_new(items.collect()).ok()?;
         self.publish_collection(collection)
     }
 
@@ -753,7 +761,23 @@ mod tests {
         assert!(owner.select(&session, NORTH).is_none());
         assert!(owner.reveal(&session, NORTH).is_none());
         let summaries = owner.search(&session, "").unwrap();
-        assert_eq!(summaries.as_array().unwrap().len(), 5);
+        let offline = !cfg!(any(
+            feature = "native-local-host",
+            feature = "native-search-smoke"
+        ));
+        assert_eq!(
+            summaries.as_array().unwrap().len(),
+            if offline { 6 } else { 5 }
+        );
+        assert_eq!(
+            summaries
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|row| row["kind"] == "sample_login")
+                .count(),
+            usize::from(offline)
+        );
         assert!(
             summaries
                 .as_array()
@@ -783,6 +807,47 @@ mod tests {
             owner.reveal(&session, SOUTH).unwrap()["note"],
             "Synthetic detail for the south note."
         );
+    }
+
+    #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
+    #[test]
+    fn sample_login_is_searchable_only_by_title_and_revokes_on_lock() {
+        const ID: &str = "synthetic-login";
+        let mut owner = DemoOwner::default();
+        let session = token(&mut owner);
+        assert_ne!(
+            kind_name(BrowseItemKind::Unsupported(UnsupportedItemKind::Login)),
+            "sample_login"
+        );
+        for needle in [
+            "library.example.invalid",
+            "river.reader",
+            "fictional-owl-42",
+        ] {
+            assert_eq!(owner.search(&session, needle).unwrap(), json!([]));
+        }
+        assert_eq!(
+            owner.search(&session, "LOGIN").unwrap(),
+            json!([{"id":ID,"title":"Sample login","kind":"sample_login"}])
+        );
+        assert!(owner.reveal(&session, ID).is_none());
+        owner.select(&session, ID).unwrap();
+        let detail = owner.reveal(&session, ID).unwrap();
+        assert_eq!(
+            detail["fields"],
+            json!([
+                {"label":"Website","value":"https://library.example.invalid"},
+                {"label":"Username","value":"river.reader"},
+                {"label":"Password","value":"fictional-owl-42"}
+            ])
+        );
+        owner.search(&session, "").unwrap();
+        assert!(owner.reveal(&session, ID).is_none());
+        owner.select(&session, ID).unwrap();
+        owner.lock();
+        assert!(owner.reveal(&session, ID).is_none());
+        let next = token(&mut owner);
+        assert!(owner.reveal(&next, ID).is_none());
     }
 
     #[test]

@@ -37,6 +37,7 @@ test("packaged renderer supports keyboard selection and clears the DOM on lock",
         { id: "synthetic-card", title: "Sample card", kind: "card" },
         { id: "synthetic-note-unicode", title: "Café 東京 🐣", kind: "secure_note" },
         { id: "synthetic-identity", title: "Sample identity", kind: "identity" },
+        { id: "synthetic-login", title: "Sample login", kind: "sample_login" },
       ];
       let selected;
       let resolveReveal;
@@ -50,6 +51,13 @@ test("packaged renderer supports keyboard selection and clears the DOM on lock",
           }
           if (command === "demo_select") selected = rows.find(row => row.id === fields.id);
           if (command === "demo_reveal") {
+            if (selected.kind === "sample_login") {
+              return { ...selected, note: "", fields: [
+                { label: "Website", value: "https://demo.invalid" },
+                { label: "Username", value: "sample-user" },
+                { label: "Password", value: "sample-pass" },
+              ] };
+            }
             const detail = selected.kind === "secure_note"
               ? { ...selected, note: "Synthetic detail for " + selected.id, fields: [] }
               : { ...selected, note: "", fields: selected.kind === "card"
@@ -123,7 +131,30 @@ test("packaged renderer supports keyboard selection and clears the DOM on lock",
     await page.getByRole("button", { name: "Reveal identity details" }).click();
     await page.getByText("No identity details are available for this item.").waitFor();
     assert.equal(await page.locator("#item-fields").textContent(), "");
+    await query.fill("login");
+    await list.getByText("Sample login").waitFor();
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await page.locator("#login-mask").waitFor();
+    const hiddenLogin = async () => {
+      assert.doesNotMatch(await page.locator("body").textContent(), /demo\.invalid|sample-user|sample-pass/);
+      assert.doesNotMatch(await page.locator("body").ariaSnapshot(), /demo\.invalid|sample-user|sample-pass/);
+    };
+    await hiddenLogin();
+    await page.keyboard.press("Tab");
+    assert.equal(await focused.innerText(), "Reveal login and password");
+    await page.keyboard.press("Enter");
+    await page.getByText("sample-pass", { exact: true }).waitFor();
+    assert.equal(await page.locator("#item-fields a, #item-fields input").count(), 0);
+    assert.deepEqual(await page.locator("#item-fields dd").allTextContents(),
+      ["https://demo.invalid", "sample-user", "sample-pass"]);
+    assert.equal(await focused.innerText(), "Hide login and password");
+    await page.keyboard.press("Space");
+    await hiddenLogin();
+    await page.keyboard.press("Enter");
+    await page.getByText("sample-pass", { exact: true }).waitFor();
     await query.fill("absent");
+    await hiddenLogin();
     await page.getByText("No items match this search.").waitFor();
     await page.setViewportSize({ width: 450, height: 650 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 450);

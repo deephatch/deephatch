@@ -89,7 +89,7 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .len(),
-            5
+            6
         );
         assert!(owner.select(next.as_str().unwrap(), &id).is_none());
     }
@@ -116,7 +116,7 @@ mod tests {
             invalid[key] = json!(value);
             assert!(create(&mut owner, invalid, true).is_none());
         }
-        for _ in 0..20 {
+        for _ in 0..19 {
             assert!(create(&mut owner, body.clone(), true).is_some());
         }
         assert!(create(&mut owner, body, true).is_none());

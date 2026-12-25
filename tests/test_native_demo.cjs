@@ -36,7 +36,7 @@ async function fixture(overrides = {}, allowImport = false) {
       if (overrides.listen) await overrides.listen();
     },
   }, {
-    allowImport,
+    allowImport, allowNotes: overrides.allowNotes,
     render(state, bridge) { latest = { ...state, ...bridge }; },
     focus(id) { focus.push(id); },
   }, () => clock);
@@ -396,4 +396,39 @@ test("a late preview or confirmation cannot cross a close, lock or replacement s
   assert.equal(f.state().importPlan, undefined);
   assert.equal(f.state().selected, null);
   assert.equal(f.commands.some(c => c.command === "demo_select"), false);
+});
+
+test("sample login requires offline mode, explicit reveal and the current selection", async () => {
+  const login = { id: "synthetic-login", title: "Sample login", kind: "sample_login" };
+  const fields = ["Website", "Username", "Password"].map(label => ({ label, value: "test-" + label }));
+  let result = { ...login, fields, note: "" };
+  const overrides = { demo_search: () => [login], demo_reveal: () => result };
+  const live = await fixture(overrides);
+  await live.started;
+  await live.client.unlock();
+  await settled();
+  assert.equal(live.state().search, "error");
+  const f = await fixture({ ...overrides, allowNotes: true });
+  await f.started;
+  await f.client.unlock();
+  await settled();
+  await f.client.select(login.id);
+  assert.deepEqual(f.state().fields, []);
+  assert.equal(f.commands.some(command => command.command === "demo_reveal"), false);
+  await f.client.toggleReveal();
+  assert.deepEqual(f.state().fields, fields);
+  await f.client.select(login.id);
+  assert.deepEqual(f.state().fields, []);
+  result = { ...login, fields: fields.slice(0, 2), note: "" };
+  await f.client.toggleReveal();
+  assert.equal(f.state().reveal, "error");
+  assert.deepEqual(f.state().fields, []);
+  const delayed = deferred();
+  result = delayed.promise;
+  const pending = f.client.toggleReveal();
+  f.revoke();
+  delayed.resolve({ ...login, fields, note: "" });
+  await pending;
+  assert.equal(f.state().phase, "locked");
+  assert.deepEqual(f.state().fields, []);
 });

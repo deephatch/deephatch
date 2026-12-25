@@ -215,7 +215,7 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .len(),
-            7
+            8
         );
         owner.lock();
         let next = owner.unlock().unwrap()["session"]
@@ -224,7 +224,7 @@ mod tests {
             .to_owned();
         assert_eq!(
             owner.search(&next, "").unwrap().as_array().unwrap().len(),
-            5
+            6
         );
         let fresh = preview(&mut owner, &next, "one_password");
         assert!(run(&mut owner, NOTE, fresh).is_some());

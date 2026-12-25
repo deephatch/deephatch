@@ -162,7 +162,7 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .len(),
-            5
+            6
         );
     }
 
@@ -192,7 +192,7 @@ mod tests {
         let mut bad = body.clone();
         bad["record"] = json!({"kind":"identity","first":"First","last":"Last","alias":"x@host"});
         assert!(create(&mut owner, bad, true).is_none());
-        for _ in 0..20 {
+        for _ in 0..19 {
             assert!(create(&mut owner, body.clone(), true).is_some());
         }
         assert!(create(&mut owner, body.clone(), true).is_none());

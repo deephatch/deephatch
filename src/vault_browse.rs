@@ -27,12 +27,17 @@ pub enum UnsupportedItemKind {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RecordKind {
+    /// Offline demonstration only. Unrelated to unsupported server Login items.
+    SampleLogin,
     Card,
     Identity,
 }
 impl RecordKind {
     pub fn label(self, key: &str) -> Option<&'static str> {
         match (self, key) {
+            (Self::SampleLogin, "website") => Some("Website"),
+            (Self::SampleLogin, "username") => Some("Username"),
+            (Self::SampleLogin, "password") => Some("Password"),
             (Self::Card, "cardholderName") => Some("Cardholder"),
             (Self::Card, "brand") => Some("Brand"),
             (Self::Card, "number") => Some("Number"),
