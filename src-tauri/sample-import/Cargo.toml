@@ -1,0 +1,24 @@
+[package]
+name = "deephatch-sample-import"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.92"
+license = "GPL-3.0-only"
+publish = false
+
+[[bin]]
+name = "deephatch-sample-import"
+path = "main.rs"
+required-features = ["sample-import"]
+
+[features]
+sample-import = ["dep:deephatch-desktop", "dep:deephatch-import-preview"]
+sample-import-smoke = ["sample-import", "deephatch-desktop/native-demo-smoke"]
+mac-quick-access = ["sample-import", "deephatch-desktop/mac-quick-access"]
+
+[dependencies]
+deephatch-desktop = { path = "..", features = ["sample-import-host"], optional = true }
+deephatch-import-preview = { path = "../../crates/import-preview", optional = true }
+
+[lints.rust]
+unsafe_code = "forbid"

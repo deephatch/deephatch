@@ -4,6 +4,11 @@ pub mod command_boundary;
 
 #[cfg(feature = "native-demo")]
 mod native_demo;
+#[cfg(all(
+    feature = "sample-import-host",
+    not(any(feature = "native-local-host", feature = "native-search-smoke"))
+))]
+pub use native_demo::imports::{ImportBackend, ImportRow, ImportSource, run_sample_import};
 #[cfg(feature = "native-demo")]
 pub use native_demo::run;
 #[cfg(feature = "native-local-host")]

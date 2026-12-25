@@ -49,3 +49,24 @@ class HostedWebviewTests(unittest.TestCase):
         ):
             self.assertIn(expected, step)
         self.assertNotIn("sudo", step)
+
+    def test_linux_sample_lane_uses_locked_offline_graphs_after_existing_smokes(self):
+        before, step = WORKFLOW.split("      - name: Test offline sample and synthetic imports\n")
+        step = step.split("      - name: ", 1)[0]
+        self.assertIn("node --test tests/test_native_demo.cjs", before)
+        self.assertIn("tests/run_gnome_smoke.py", before)
+        self.assertIn("tests/run_desktop_smoke.py --offline", before)
+        self.assertIn("        if: runner.os == 'Linux'\n", step)
+        self.assertIn("CARGO_TARGET_DIR: ${{ github.workspace }}/src-tauri/target", step)
+        commands = [line.strip() for line in step.split("        run: |\n", 1)[1].splitlines()]
+        host = "src-tauri/Cargo.toml"
+        wrapper = "src-tauri/sample-import/Cargo.toml"
+        self.assertEqual(commands, [
+            f"cargo +1.100.1 fmt --manifest-path {wrapper} --check",
+            f"cargo +1.100.1 fetch --manifest-path {host} --locked --target x86_64-unknown-linux-gnu",
+            f"cargo +1.100.1 fetch --manifest-path {wrapper} --locked --target x86_64-unknown-linux-gnu",
+            f"cargo +1.100.1 test --manifest-path {host} --locked --offline --features native-demo",
+            f"cargo +1.100.1 test --manifest-path {host} --locked --offline --features sample-import-host",
+            f"cargo +1.100.1 test --manifest-path {wrapper} --locked --offline --features sample-import",
+            f"cargo +1.100.1 build --manifest-path {wrapper} --locked --offline --features sample-import",
+        ])

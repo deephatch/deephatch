@@ -15,7 +15,7 @@ function deferred() {
 
 const settled = () => new Promise(resolve => setImmediate(resolve));
 
-async function fixture(overrides = {}) {
+async function fixture(overrides = {}, allowImport = false) {
   const { createDemoSession } = await import("../dev/native-demo/app.js");
   const commands = [];
   const focus = [];
@@ -36,6 +36,7 @@ async function fixture(overrides = {}) {
       if (overrides.listen) await overrides.listen();
     },
   }, {
+    allowImport,
     render(state, bridge) { latest = { ...state, ...bridge }; },
     focus(id) { focus.push(id); },
   }, () => clock);
@@ -322,4 +323,77 @@ test("malformed or mismatched field payloads never reach the view", async () => 
     assert.deepEqual(f.state().fields, []);
     assert.equal(f.state().note, "");
   }
+});
+
+function importPlan() {
+  return {
+    imported: false, preview: "a".repeat(32),
+    rows: [
+      { ordinal: 1, kind: "secure_note", mapping: "secure_note", omissions: [] },
+      { ordinal: 2, kind: "login", mapping: "review", omissions: ["credentials", "history"] },
+      { ordinal: 3, kind: "card", mapping: "unsupported", omissions: ["inactive", "unsupported_type"] },
+      { ordinal: 4, kind: "secure_note", mapping: "review", omissions: ["files"] },
+    ],
+  };
+}
+
+test("ordinary sample cannot preview and malformed decisions cannot enable import", async () => {
+  const ordinary = await fixture();
+  await ordinary.started;
+  await ordinary.client.unlock();
+  await ordinary.client.previewImport("one_password");
+  assert.equal(ordinary.commands.some(c => c.command.startsWith("demo_import")), false);
+  for (const change of [
+    plan => { plan.rows[0].omissions.push("files"); },
+    plan => { plan.rows[1].title = "private"; },
+    plan => { plan.rows[1].omissions = ["unknown"]; },
+    plan => { plan.rows[2].ordinal = 1; },
+    plan => { plan.rows.pop(); },
+    plan => { plan.preview = ""; },
+    plan => { plan.imported = true; },
+    plan => { plan.rows[3].mapping = "secure_note"; plan.rows[3].omissions = []; },
+  ]) {
+    const plan = importPlan();
+    change(plan);
+    const f = await fixture({ demo_import_preview: () => plan }, true);
+    await f.started;
+    await f.client.unlock();
+    await f.client.previewImport("one_password");
+    assert.equal(f.state().importPlan.phase, "error");
+    assert.equal(f.state().importPlan.rows, undefined);
+    await f.client.confirmImport();
+    assert.equal(f.commands.some(c => c.command === "demo_import_note"), false);
+  }
+});
+
+test("a late preview or confirmation cannot cross a close, lock or replacement session", async () => {
+  const stale = deferred();
+  const save = deferred();
+  const f = await fixture({
+    demo_import_preview: ({ source }) => source === "one_password" ? stale.promise : importPlan(),
+    demo_import_note: () => save.promise,
+  }, true);
+  await f.started;
+  await f.client.unlock();
+  const old = f.client.previewImport("one_password");
+  await settled();
+  f.client.closeImport();
+  stale.resolve(importPlan());
+  await old;
+  assert.equal(f.state().importPlan, null);
+  await f.client.previewImport("bitwarden");
+  const pending = f.client.confirmImport();
+  await f.client.confirmImport();
+  await settled();
+  assert.equal(f.commands.filter(c => c.command === "demo_import_note").length, 1);
+  f.revoke("timeout");
+  const pendingFields = f.commands.find(c => c.command === "demo_import_note").fields;
+  assert.equal(pendingFields.preview, "");
+  assert.equal(pendingFields.session, "");
+  await f.client.unlock();
+  save.resolve("session-note-" + "a".repeat(32));
+  await pending;
+  assert.equal(f.state().importPlan, undefined);
+  assert.equal(f.state().selected, null);
+  assert.equal(f.commands.some(c => c.command === "demo_select"), false);
 });

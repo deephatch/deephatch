@@ -12,14 +12,17 @@ struct NoteArgs<'a> {
 impl DemoOwner {
     pub(super) fn create_note(&mut self, body: &Value) -> Option<Value> {
         let args = NoteArgs::deserialize(body).ok()?;
-        let active = self.session.as_mut().filter(|s| s.token == args.session)?;
-        if args.title.len() > 128
-            || args.title.trim().is_empty()
-            || args.title.chars().any(char::is_control)
-            || args.note.len() > 8192
-            || args.note.trim().is_empty()
-            || args
-                .note
+        self.insert_note(args.session, args.title, args.note)
+    }
+
+    pub(super) fn insert_note(&mut self, session: &str, title: &str, note: &str) -> Option<Value> {
+        let active = self.session.as_mut().filter(|s| s.token == session)?;
+        if title.len() > 128
+            || title.trim().is_empty()
+            || title.chars().any(char::is_control)
+            || note.len() > 8192
+            || note.trim().is_empty()
+            || note
                 .chars()
                 .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
         {
@@ -29,18 +32,12 @@ impl DemoOwner {
         getrandom::fill(&mut nonce).ok()?;
         let id = format!("session-note-{:032x}", u128::from_be_bytes(nonce));
         let next = self.vault.with_session(&active.permit, |_, index| {
-            index?.with_added_note(
-                id.clone(),
-                args.title.trim().to_owned(),
-                args.note.to_owned(),
-                25,
-            )
+            index?.with_added_note(id.clone(), title.trim().to_owned(), note.to_owned(), 25)
         })??;
         if !self.vault.complete_sync(&active.permit, next) {
             return None;
         }
-        active.visible.clear();
-        active.selected = None;
+        active.invalidate_after_creation();
         Some(Value::String(id))
     }
 }
