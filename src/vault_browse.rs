@@ -155,6 +155,15 @@ impl BrowseCollection {
         })
     }
 
+    /// Possible duplicate across all kinds, including hidden search results.
+    /// Compare whole titles after whitespace trimming, ignoring ASCII case only.
+    pub fn has_matching_title(&self, title: &str) -> bool {
+        let title = title.trim();
+        self.items
+            .iter()
+            .any(|item| item.title().trim().eq_ignore_ascii_case(title))
+    }
+
     /// Build a separate, bounded in-memory snapshot. Existing selections do
     /// not authorize detail access in the replacement collection.
     pub fn with_added_note(

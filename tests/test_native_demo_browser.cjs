@@ -838,6 +838,14 @@ test("opt-in sample preview imports only selected items, once per source and ord
       window.__DEEPHATCH_OTP__ = true;
       window.additions = [];
       let rows = [];
+      window.seedMatches = () => {
+        rows = ["card", "sample_login"].map((kind, i) => ({
+          id: "session-note-" + String(i).repeat(32), title: "1Password sample " + kind, kind: "secure_note",
+        }));
+      };
+      const collision = (one, ordinal) => one && rows.some(row =>
+        row.kind === "secure_note" && row.title === "1Password sample " + ({ 5: "card", 7: "sample_login" })[ordinal]) &&
+        !window.additions.includes("one_password:" + ordinal);
       let expected;
       window.__TAURI__ = {
         event: { listen: async () => {} },
@@ -873,11 +881,12 @@ test("opt-in sample preview imports only selected items, once per source and ord
             const decisions = one ? [note, login, unsupported, review] : [login, note, review, unsupported];
             for (const kind of ["card", "identity", "login"]) decisions.push({ kind, mapping: kind, omissions: [] });
             return { preview, rows: decisions.map((row, i) => ({
-              ordinal: i + 1, ...row, imported: window.additions.includes(fields.source + ":" + (i + 1)),
+              ordinal: i + 1, ...row, collision: collision(one, i + 1), imported: window.additions.includes(fields.source + ":" + (i + 1)),
             })) };
           }
           if (command === "demo_reveal") {
             const row = rows.find(row => row.id === fields.id);
+            if (row.kind === "secure_note") return { ...row, note: "Original fictional note", fields: [] };
             if (row.kind === "sample_login") return { ...row, note: "", fields: [
               { label: "Website", value: "https://mock.example.invalid" },
               { label: "Username", value: "Private alias" },
@@ -887,7 +896,8 @@ test("opt-in sample preview imports only selected items, once per source and ord
           }
           if (command === "demo_import_note") {
             const { ordinals } = fields;
-            if (!expected.preview || JSON.stringify({ ...expected, ordinals }) !== JSON.stringify(fields) ||
+            const keepBoth = ordinals.filter(ordinal => collision(one, ordinal));
+            if (!expected.preview || JSON.stringify({ ...expected, ordinals, keepBoth }) !== JSON.stringify(fields) ||
                 !Array.isArray(ordinals) || !ordinals.length || new Set(ordinals).size !== ordinals.length) {
               throw new Error("wrong preview");
             }
@@ -1142,6 +1152,66 @@ test("opt-in sample preview imports only selected items, once per source and ord
     assert.equal(await page.locator("#import-count").textContent(), "");
     assert.equal(await page.locator("#import-rows li").count(), 0);
     assert.equal(await page.locator("#import-confirm").isDisabled(), true);
+
+    await page.evaluate(() => window.seedMatches());
+    await open.click();
+    await preview.click();
+    const bulk = button("Select non-matches");
+    const keep = dialog.getByRole("checkbox", { name: "Keep both for 5. Card" });
+    const loginKeep = dialog.getByRole("checkbox", { name: "Keep both for 7. Login" });
+    const card = dialog.getByRole("checkbox", { name: "5. Card", exact: true });
+    await bulk.waitFor();
+    assert.equal(await card.isDisabled(), true);
+    assert.equal(await keep.getAttribute("aria-describedby"), "match-warning-5");
+    assert.equal(await loginKeep.getAttribute("aria-describedby"), "match-warning-7 login-warning-7");
+    assert.equal(await dialog.locator("#preview-panel").evaluate(el => el.scrollWidth <= el.clientWidth), true);
+    assert.doesNotMatch(await dialog.textContent(), /sample card|sample_login|Original fictional note/);
+    await bulk.click();
+    assert.equal(await page.locator("#import-count").textContent(), "2 selected");
+    assert.equal(await keep.isChecked(), false);
+    assert.equal(await loginKeep.isChecked(), false);
+    await button("Clear non-matches").click();
+    await keep.focus();
+    await page.keyboard.press("Space");
+    assert.equal(await card.isEnabled(), true);
+    assert.equal(await confirm.isDisabled(), true);
+    await page.keyboard.press("Tab");
+    assert.equal(await card.evaluate(el => el === document.activeElement), true);
+    await page.keyboard.press("Space");
+    assert.equal(await confirm.getAttribute("aria-describedby"), "import-count match-warning-5");
+    assert.equal(await page.locator("#import-limit").isHidden(), true);
+    await keep.uncheck();
+    assert.equal(await card.isChecked(), false);
+    assert.equal(await confirm.isDisabled(), true);
+    await keep.check();
+    await bulk.click();
+    assert.equal(await card.isChecked(), false);
+    await source.selectOption("bitwarden");
+    await source.selectOption("one_password");
+    await bulk.waitFor();
+    assert.equal(await keep.isChecked(), false);
+    assert.equal(await card.isDisabled(), true);
+    await keep.check();
+    await card.check();
+    await confirm.click();
+    await page.getByRole("heading", { name: "1Password sample card" }).waitFor();
+    assert.deepEqual(await page.evaluate(() => window.additions), ["one_password:5"]);
+    assert.equal(await page.locator("#items li").filter({ hasText: "1Password sample card" }).count(), 2);
+    assert.equal(await page.locator("#item-fields").textContent(), "");
+    await button("Reveal card details").click();
+    await page.getByText("Private card").waitFor();
+    await page.locator('#items button[data-item="session-note-' + "0".repeat(32) + '"]').click();
+    await button("Reveal note").click();
+    await page.getByText("Original fictional note").waitFor();
+    await preview.click();
+    await loginKeep.check();
+    await dialog.getByRole("checkbox", { name: "7. Login", exact: true }).check();
+    assert.equal(await page.locator("#import-limit").isVisible(), true);
+    await page.keyboard.press("Escape");
+    await open.waitFor();
+    assert.equal(await page.locator("#import-rows input").count(), 0);
+    assert.equal(await page.locator("#import-confirm").getAttribute("aria-describedby"), null);
+    assert.doesNotMatch(await page.locator("body").textContent(), /Keep both|Original fictional note/);
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

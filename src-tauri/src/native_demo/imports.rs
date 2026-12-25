@@ -18,6 +18,7 @@ pub(super) enum Action {
 /// Fixed codes only. The provider cannot borrow values from decoded records here.
 #[derive(Serialize)]
 pub struct ImportRow {
+    pub collision: bool,
     pub ordinal: usize,
     pub kind: &'static str,
     pub mapping: &'static str,
@@ -123,7 +124,7 @@ struct Status {
 #[derive(Clone, Copy)]
 pub struct ImportBackend {
     pub guide: fn() -> ImportGuide,
-    pub preview: fn(ImportSource) -> Option<Vec<ImportRow>>,
+    pub preview: fn(ImportSource, &dyn Fn(&str) -> bool) -> Option<Vec<ImportRow>>,
     pub item: fn(ImportSource, usize) -> Option<ImportItem>,
 }
 
@@ -143,7 +144,7 @@ pub fn run_sample_import(backend: ImportBackend) -> tauri::Result<()> {
 pub(super) struct Pending {
     source: ImportSource,
     nonce: String,
-    available: BTreeMap<usize, Eligible>,
+    available: BTreeMap<usize, (Eligible, bool)>,
 }
 
 #[derive(Default)]
@@ -168,6 +169,8 @@ struct Confirm<'a> {
     // Inspect the borrowed JSON array after consuming the matching nonce.
     #[serde(rename = "ordinals")]
     _ordinals: serde::de::IgnoredAny,
+    #[serde(rename = "keepBoth", default)]
+    _keep_both: Option<serde::de::IgnoredAny>,
 }
 
 impl DemoOwner {
@@ -188,19 +191,24 @@ impl DemoOwner {
                 let active = self.session.as_mut().filter(|s| s.token == session)?;
                 self.vault.with_session(&active.permit, |_, _| ())?;
                 active.imports.pending = None;
-                let rows = (backend.preview)(source)?;
+                let rows = self.vault.with_session(&active.permit, |_, index| {
+                    let vault = index?;
+                    (backend.preview)(source, &|title| vault.has_matching_title(title))
+                })??;
                 if rows.len() != 7 {
                     return None;
                 }
                 let mut available = BTreeMap::new();
                 let mut statuses = Vec::with_capacity(rows.len());
-                for (index, row) in rows.into_iter().enumerate() {
+                for (index, mut row) in rows.into_iter().enumerate() {
                     if row.ordinal != index + 1 {
                         return None;
                     }
                     let imported = active.imports.imported.contains(&(source, row.ordinal));
                     if !imported && let Some(kind) = row.eligible(source) {
-                        available.insert(row.ordinal, kind);
+                        available.insert(row.ordinal, (kind, row.collision));
+                    } else {
+                        row.collision = false;
                     }
                     statuses.push(Status { row, imported });
                 }
@@ -242,10 +250,39 @@ impl DemoOwner {
                     // Removal rejects duplicates before calling any provider.
                     selection.push((ordinal, pending.available.remove(&ordinal)?));
                 }
+                let consent = body.get("keepBoth")?.as_array()?;
+                if consent.len() > selection.len() {
+                    return None;
+                }
+                let mut required: std::collections::BTreeSet<_> = selection
+                    .iter()
+                    .filter_map(|(ordinal, (_, collision))| collision.then_some(*ordinal))
+                    .collect();
+                for value in consent {
+                    if !required.remove(&usize::try_from(value.as_u64()?).ok()?) {
+                        return None;
+                    }
+                }
+                if !required.is_empty() {
+                    return None;
+                }
                 let mut records = Vec::with_capacity(selection.len());
                 let mut ids = Vec::with_capacity(selection.len());
-                for &(ordinal, expected) in &selection {
-                    let (id, record) = prepare(expected, (backend.item)(source, ordinal)?)?;
+                for &(ordinal, (expected, collision)) in &selection {
+                    let item = (backend.item)(source, ordinal)?;
+                    let title = match &item {
+                        ImportItem::SecureNote { title, .. }
+                        | ImportItem::Login { title, .. }
+                        | ImportItem::Card { title, .. }
+                        | ImportItem::Identity { title, .. } => title,
+                    };
+                    if self.vault.with_session(&active.permit, |_, index| {
+                        Some(index?.has_matching_title(title))
+                    })?? != collision
+                    {
+                        return None;
+                    }
+                    let (id, record) = prepare(expected, item)?;
                     records.push(record);
                     ids.push(id);
                 }
@@ -376,12 +413,12 @@ mod tests {
         assert_eq!(report["preview"].as_str().unwrap().len(), 32);
         assert!(!report.to_string().contains("Private example"));
         assert!(!report.to_string().contains("Sample note"));
-        json!({"session":session,"source":source,"preview":report["preview"],"ordinals":[ordinal]})
+        json!({"session":session,"source":source,"preview":report["preview"],"ordinals":[ordinal],"keepBoth":[]})
     }
 
     fn mixed() -> ImportBackend {
         ImportBackend {
-            preview: |source| {
+            preview: |source, matches| {
                 let mut template = [
                     ("secure_note", "secure_note", vec![]),
                     ("login", "review", vec!["credentials"]),
@@ -401,6 +438,13 @@ mod tests {
                         .enumerate()
                         .map(|(i, (kind, mapping, omissions))| ImportRow {
                             ordinal: i + 1,
+                            collision: match mapping {
+                                "secure_note" => matches("Sample note"),
+                                "card" => matches("Card"),
+                                "identity" => matches("Identity"),
+                                "login" => matches("Private Login"),
+                                _ => false,
+                            },
                             kind,
                             mapping,
                             omissions,
@@ -440,6 +484,147 @@ mod tests {
                 categories: vec![],
                 checks: vec![],
             },
+        }
+    }
+
+    #[test]
+    fn collisions_require_exact_consent_and_never_replace_existing_items() {
+        let (mut owner, session) = opened();
+        let old = owner
+            .insert_note(&session, "  cArD  ", "original content")
+            .unwrap();
+        owner
+            .insert_note(&session, "PRIVATE LOGIN", "other content")
+            .unwrap();
+        let before = owner.search(&session, "").unwrap();
+        let query = json!({"session":session,"source":"one_password"});
+        let request = |owner: &mut DemoOwner| {
+            owner.search(&session, "no visible records").unwrap();
+            let report = run(owner, PREVIEW, query.clone()).unwrap();
+            for row in report["rows"].as_array().unwrap() {
+                assert_eq!(
+                    row["collision"],
+                    matches!(row["ordinal"].as_u64(), Some(5 | 7))
+                );
+            }
+            for hidden in [
+                "original content",
+                "PRIVATE LOGIN",
+                "cArD",
+                old.as_str().unwrap(),
+            ] {
+                assert!(!report.to_string().contains(hidden));
+            }
+            json!({"session":session,"source":"one_password","preview":report["preview"],"ordinals":[1,5,7]})
+        };
+        for invalid in [
+            None,
+            Some(json!([])),
+            Some(json!([5])),
+            Some(json!([5, 5, 7])),
+            Some(json!([5, 7, 1])),
+            Some(json!([5, 7, 6])),
+            Some(json!([5, "7"])),
+            Some(json!(true)),
+            Some(json!(null)),
+        ] {
+            let mut args = request(&mut owner);
+            if let Some(value) = invalid {
+                args["keepBoth"] = value;
+            }
+            assert!(run(&mut owner, NOTE, args.clone()).is_none());
+            args["keepBoth"] = json!([7, 5]);
+            assert!(run(&mut owner, NOTE, args).is_none());
+            assert_eq!(owner.search(&session, "").unwrap(), before);
+            assert!(owner.session.as_ref().unwrap().imports.imported.is_empty());
+        }
+        let mut args = request(&mut owner);
+        args["ordinals"] = json!([1, 5]);
+        args["keepBoth"] = json!([7, 5]);
+        assert!(run(&mut owner, NOTE, args).is_none());
+        let mut args = request(&mut owner);
+        args["keepBoth"] = json!([7, 5]);
+        let added = run(&mut owner, NOTE, args.clone()).unwrap();
+        assert_eq!(added.as_array().unwrap().len(), 3);
+        assert!(run(&mut owner, NOTE, args).is_none());
+        assert_eq!(
+            owner
+                .search(&session, "")
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .len(),
+            before.as_array().unwrap().len() + 3
+        );
+        owner.select(&session, old.as_str().unwrap()).unwrap();
+        assert_eq!(
+            owner.reveal(&session, old.as_str().unwrap()).unwrap()["note"],
+            "original content"
+        );
+        let report = run(&mut owner, PREVIEW, query).unwrap();
+        assert!(
+            report["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|r| r["collision"] == false)
+        );
+        owner.lock();
+        let next = owner.unlock().unwrap()["session"].clone();
+        let fresh = run(
+            &mut owner,
+            PREVIEW,
+            json!({"session":next,"source":"one_password"}),
+        )
+        .unwrap();
+        assert!(
+            fresh["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|r| r["collision"] == false && r["imported"] == false)
+        );
+    }
+
+    #[test]
+    fn conflict_recheck_rejects_both_directions_even_if_preview_survived_snapshot_replacement() {
+        for existed in [false, true] {
+            let (mut owner, session) = opened();
+            let active = owner.session.as_ref().unwrap();
+            let original = owner
+                .vault
+                .with_session(&active.permit, |_, index| {
+                    index.unwrap().with_added_note(
+                        "isolated".into(),
+                        "Other".into(),
+                        "Body".into(),
+                        25,
+                    )
+                })
+                .unwrap()
+                .unwrap();
+            if existed {
+                owner.insert_note(&session, "card", "Existing").unwrap();
+            }
+            let mut args = preview(&mut owner, &session, "one_password");
+            args["ordinals"] = json!([1, 5]);
+            if existed {
+                args["keepBoth"] = json!([5]);
+            }
+            // Bypass normal mutation invalidation to exercise the independent recheck.
+            let active = owner.session.as_ref().unwrap();
+            let replacement = if existed {
+                original
+            } else {
+                original
+                    .with_added_note("late".into(), "CARD".into(), "Body".into(), 25)
+                    .unwrap()
+            };
+            assert!(owner.vault.complete_sync(&active.permit, replacement));
+            let before = owner.search(&session, "").unwrap();
+            assert!(run(&mut owner, NOTE, args).is_none());
+            assert_eq!(owner.search(&session, "").unwrap(), before);
+            assert!(owner.session.as_ref().unwrap().imports.imported.is_empty());
         }
     }
 
@@ -626,10 +811,15 @@ mod tests {
                     assert!(!report.to_string().contains(marker));
                 }
                 for row in report["rows"].as_array().unwrap() {
-                    assert_eq!(row.as_object().unwrap().len(), 5);
+                    assert_eq!(row.as_object().unwrap().len(), 6);
                     assert_eq!(row["imported"], added.contains(&row["ordinal"]));
                 }
-                let request = json!({"session":session,"source":source,"ordinals":[ordinal],"preview":report["preview"]});
+                let keep = if source == "bitwarden" {
+                    vec![ordinal]
+                } else {
+                    vec![]
+                };
+                let request = json!({"session":session,"source":source,"ordinals":[ordinal],"keepBoth":keep,"preview":report["preview"]});
                 let id = run(&mut owner, NOTE, request.clone()).unwrap()[0].clone();
                 let id = id.as_str().unwrap();
                 assert!(!id.is_empty());
@@ -705,6 +895,9 @@ mod tests {
         for source in ["one_password", "bitwarden"] {
             let mut args = preview(&mut owner, &session, source);
             args["ordinals"] = json!([7]);
+            if source == "bitwarden" {
+                args["keepBoth"] = json!([7]);
+            }
             let id = run(&mut owner, NOTE, args).unwrap()[0].clone();
             for query in ["demo-site", "alias.demo", "synthetic-only"] {
                 assert_eq!(owner.search(&session, query).unwrap(), json!([]));
@@ -743,6 +936,7 @@ mod tests {
                 (7, "login", vec!["credentials"]),
             ] {
                 let row = ImportRow {
+                    collision: false,
                     ordinal,
                     kind: "login",
                     mapping,
@@ -891,7 +1085,7 @@ mod tests {
             run(
                 &mut owner,
                 NOTE,
-                json!({"session":session,"source":"bitwarden","preview":"","ordinals":[1]})
+                json!({"session":session,"source":"bitwarden","preview":"","ordinals":[1],"keepBoth":[]})
             )
             .is_none()
         );
@@ -904,7 +1098,8 @@ mod tests {
             owner.reveal(&session, id).unwrap()["note"],
             "Private example"
         );
-        let other = preview(&mut owner, &session, "one_password");
+        let mut other = preview(&mut owner, &session, "one_password");
+        other["keepBoth"] = json!([1]);
         assert!(run(&mut owner, NOTE, other).is_some());
         assert!(owner.reveal(&session, id).is_none());
         assert_eq!(

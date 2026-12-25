@@ -130,7 +130,6 @@ pub(super) fn document_title_changed(window: WebviewWindow, title: String) {
         "DeepHatch native demo smoke: failed search" => finish(app, false, "search"),
         "DeepHatch native demo smoke: failed reveal" => finish(app, false, "reveal"),
         "DeepHatch native demo smoke: failed create" => finish(app, false, "create"),
-        "DeepHatch native demo smoke: failed edit" => finish(app, false, "edit"),
         "DeepHatch native demo smoke: failed delete" => finish(app, false, "delete"),
         "DeepHatch native demo smoke: failed import" => finish(app, false, "import"),
         "DeepHatch native demo smoke: failed otp" => finish(app, false, "otp"),
@@ -141,6 +140,28 @@ pub(super) fn document_title_changed(window: WebviewWindow, title: String) {
         "DeepHatch native demo smoke: failed stale lock" => finish(app, false, "stale lock"),
         "DeepHatch native demo smoke: failed stale access" => finish(app, false, "stale access"),
         "DeepHatch native demo smoke: failed focus loss" => finish(app, false, "focus loss"),
+        "DeepHatch native demo smoke: failed edit begin" => finish(app, false, "edit begin"),
+        "DeepHatch native demo smoke: failed edit cancel" => finish(app, false, "edit cancel"),
+        "DeepHatch native demo smoke: failed edit draft" => finish(app, false, "edit draft"),
+        "DeepHatch native demo smoke: failed edit focus" => finish(app, false, "edit focus"),
+        "DeepHatch native demo smoke: failed edit generator" => {
+            finish(app, false, "edit generator")
+        }
+        "DeepHatch native demo smoke: failed edit refresh" => finish(app, false, "edit refresh"),
+        "DeepHatch native demo smoke: failed edit reveal" => finish(app, false, "edit reveal"),
+        "DeepHatch native demo smoke: failed edit save" => finish(app, false, "edit save"),
+        "DeepHatch native demo smoke: failed idle reopen" => finish(app, false, "idle reopen"),
+        "DeepHatch native demo smoke: failed stale reopen" => finish(app, false, "stale reopen"),
+        "DeepHatch native demo smoke: failed unexpected blur" => {
+            finish(app, false, "unexpected blur")
+        }
+        "DeepHatch native demo smoke: failed unexpected lock" => {
+            finish(app, false, "unexpected lock")
+        }
+        "DeepHatch native demo smoke: failed unlock focus" => finish(app, false, "unlock focus"),
+        "DeepHatch native demo smoke: failed unlock results" => {
+            finish(app, false, "unlock results")
+        }
         _ => {}
     }
 }

@@ -36,7 +36,13 @@
     byId("revealed-content").hidden && !byId("item-fields").childElementCount &&
     byId("otp-card").hidden && !byId("otp-code").textContent && !byId("otp-countdown").textContent &&
     (!live || byId("password").value === "");
+  let stage = "required DOM";
+  let lockEvents = 0;
+  let expectedLocks;
+  const focused = () => !document.hidden && document.hasFocus();
   const open = async () => {
+    assert(focused() && locked() && !byId("unlock").disabled);
+    expectedLocks = lockEvents;
     if (live) {
       const password = byId("password");
       assert(password.type === "password" && !password.value);
@@ -46,9 +52,14 @@
     } else {
       byId("unlock").click();
     }
-    await waitFor(() => !byId("workspace").hidden && rows().length === initialCount);
+    await waitFor(() => {
+      if (byId("workspace").hidden) return false;
+      stage = "unlock results";
+      if (rows().length !== initialCount) return false;
+      stage = "unlock focus";
+      return focused() && document.activeElement === byId("search");
+    });
   };
-  let stage = "required DOM";
   try {
     const controls = [
       "gate", "workspace", "lock", "unlock", "items", "search", "item-id",
@@ -62,7 +73,6 @@
     assert(typeof ipc?.core?.invoke === "function" && typeof ipc?.event?.listen === "function");
     const { core } = ipc;
     let focusLost = false;
-    let lockEvents = 0;
     await within(Promise.all([
       ipc.event.listen("demo-locked", () => { lockEvents++; }),
       ipc.event.listen("demo-smoke-focus-lost", () => { focusLost = true; }),
@@ -74,7 +84,10 @@
     assert(locked());
 
     stage = "document focus";
-    await waitFor(() => document.hasFocus());
+    // Let WebKit finish its initial keyboard responder and visibility transitions.
+    let painted = false;
+    requestAnimationFrame(() => { painted = true; });
+    await waitFor(() => painted && focused() && !byId("unlock").disabled);
     stage = "unlock";
     await open();
     assert(document.activeElement === byId("search"));
@@ -167,8 +180,11 @@
 
     if (live) {
       stage = "lock";
+      expectedLocks = undefined;
       await waitFor(() => locked() && byId("gate-status").textContent === "Vault locked after inactivity.");
+      stage = "idle reopen";
       await open();
+      stage = "search";
       search.value = "Shared";
       search.dispatchEvent(new InputEvent("input", { bubbles: true, data: "Shared" }));
       await waitFor(() => rows().length === 2);
@@ -216,20 +232,36 @@
       await waitFor(() => !byId("note-card").hidden);
       byId("reveal").click();
       await waitFor(() => byId("note-body").textContent === "Synthetic ephemeral body");
-      stage = "edit";
       const edit = async () => {
+        stage = "edit begin";
         assert(!byId("edit-item").hidden);
+        const title = byId("detail-title").textContent;
         byId("edit-item").click();
-        await waitFor(() => byId("composer").open && !byId("remove-item").hidden);
+        // Opening the dialog precedes the native revision and editable draft.
+        await waitFor(() => {
+          if (!byId("composer").open || byId("remove-item").hidden) return false;
+          stage = "edit draft";
+          return !byId("save-note").disabled && byId("draft-title").value === title &&
+            focused() && document.activeElement === byId("draft-title");
+        });
         assert(byId("draft-kind").disabled && document.activeElement === byId("draft-title"));
         assert(!fields.childElementCount && byId("note-body").hidden && !byId("note-body").textContent);
       };
       const update = async (id, value) => {
+        stage = "edit save";
         byId("draft-title").value = value;
         byId("save-note").click();
-        await waitFor(() => !byId("composer").open && byId("detail-title").textContent === value);
+        // A save closes the dialog, refreshes the list and selects the updated ID.
+        await waitFor(() => {
+          if (byId("composer").open) return false;
+          stage = "edit refresh";
+          if (byId("detail-title").textContent !== value || byId("item-id").textContent !== id) return false;
+          stage = "edit focus";
+          return focused() && document.activeElement?.dataset.item === id;
+        });
         assert(draftEmpty() && byId("item-id").textContent === id && document.activeElement.dataset.item === id);
         assert(!fields.childElementCount && byId("note-body").hidden && !search.value);
+        stage = "edit reveal";
       };
       await edit();
       assert(byId("draft-note").value === "Synthetic ephemeral body");
@@ -238,6 +270,7 @@
       reveal.click();
       await waitFor(() => byId("note-body").textContent === "Updated example");
       await edit();
+      stage = "edit cancel";
       byId("cancel-note").click();
       await waitFor(() => !byId("composer").open && document.activeElement === byId("edit-item"));
       assert(draftEmpty() && byId("note-body").hidden);
@@ -270,7 +303,6 @@
         const values = [...fields.querySelectorAll("dd")].map(node => node.textContent);
         assert(!fields.hidden && values.length === expected.length && expected.every(value => values.includes(value)));
         assert(byId("note-body").hidden && !byId("note-body").textContent);
-        stage = "edit";
         await edit();
         for (const [key, value] of Object.entries(draft)) assert(byId("draft-" + key).value === value);
         const card = kind === "card";
@@ -279,8 +311,8 @@
         reveal.click();
         await waitFor(() => fields.textContent.includes(card ? "0000000000003210" : "revised@example.invalid"));
       }
-      stage = "delete";
       await edit();
+      stage = "delete";
       byId("remove-item").click();
       assert(document.activeElement === byId("keep-item") && byId("note-form").hidden);
       byId("keep-item").click();
@@ -322,9 +354,9 @@
       await waitFor(() => fields.childElementCount === 6);
       assert(!fields.querySelector("a, input") && fields.textContent.includes("https://practice-site.example.invalid") &&
         fields.textContent.includes("practice.user") && fields.lastElementChild.textContent === " example only ");
-      stage = "edit";
       await edit();
       assert(secret.value === " example only " && secret.type === "password");
+      stage = "edit generator";
       openGenerator.click();
       generate.click();
       await waitFor(() => !use.disabled);
@@ -342,14 +374,20 @@
       assert(!byId("login-mask").hidden && byId("otp-card").hidden);
       reveal.click();
       await waitFor(() => fields.lastElementChild?.textContent.split("-").length === 10);
-      stage = "delete";
       await edit();
+      stage = "delete";
       byId("remove-item").click();
       byId("confirm-remove").click();
       await waitFor(() => !byId("composer").open && rows().length === initialCount + 2 && document.activeElement === search);
       assert(draftEmpty() && rows().every(row => row.dataset.item !== loginId));
       if (importing) {
         stage = "import";
+        byId("new-note").click();
+        byId("draft-title").value = "1PASSWORD SAMPLE CARD";
+        byId("draft-note").value = "Original fictional note";
+        byId("save-note").click();
+        await waitFor(() => !byId("composer").open && byId("detail-title").textContent === "1PASSWORD SAMPLE CARD");
+        const original = byId("item-id").textContent;
         const source = byId("import-source");
         const confirm = byId("import-confirm");
         const openPreview = async (key) => {
@@ -364,8 +402,9 @@
         for (const [key, name] of [["one_password", "1Password"], ["bitwarden", "Bitwarden"]]) {
           await openPreview(key);
           assert(confirm.disabled && byId("import-status").textContent.includes("3 omitted"));
-          const choices = () => [...byId("import-rows").querySelectorAll("input[type=checkbox]")];
-          const note = key === "one_password" ? "1" : "2";
+          const choices = () => [...byId("import-rows").querySelectorAll("input[name=sample-item]")];
+          const one = key === "one_password";
+          const note = one ? "1" : "2";
           assert(choices().map(input => input.value).join() === [note, "5", "6", "7"].join());
           byId("open-guide").click();
           const picker = byId("guide-category");
@@ -405,7 +444,8 @@
           const all = byId("import-all");
           assert(count.textContent === "0 selected" && !all.hidden);
           all.click();
-          assert(count.textContent === "4 selected" && choices().every(input => input.checked) &&
+          assert(count.textContent === (one ? "3 selected" : "4 selected") &&
+            choices().every(input => input.checked === (!one || input.value !== "5")) &&
             confirm.getAttribute("aria-describedby").includes("login-warning-7"));
           all.click();
           assert(confirm.disabled && choices().every(input => !input.checked));
@@ -418,8 +458,13 @@
           byId("reveal").click();
           await waitFor(() => byId("note-body").textContent === "Synthetic " + name + " note for this session only.");
           await openPreview(key);
-          const one = key === "one_password";
           assert(confirm.disabled && choices().map(input => input.value).join() === "5,6,7");
+          if (one) {
+            const keep = byId("import-rows").querySelector("input[name=keep-both]");
+            assert(choices()[0].disabled && !keep.checked && !byId("import-rows").textContent.includes("SAMPLE CARD"));
+            keep.click();
+            assert(!choices()[0].disabled && !choices()[0].checked && confirm.disabled);
+          }
           choices()[1].click();
           choices()[0].click();
           assert(count.textContent === "2 selected" && !confirm.disabled);
@@ -428,6 +473,13 @@
           assert(!fields.childElementCount && document.activeElement.dataset.item === byId("item-id").textContent);
           reveal.click();
           await waitFor(() => fields.textContent.includes("000000000000" + (one ? "1405" : "2607")));
+          if (one) {
+            assert(byId("item-id").textContent !== original);
+            rows().find(row => row.dataset.item === original).click();
+            await waitFor(() => reveal.textContent === "Reveal note");
+            reveal.click();
+            await waitFor(() => byId("note-body").textContent === "Original fictional note");
+          }
           const identity = rows().find(row => row.textContent.includes(name + " sample identity"));
           identity.click();
           await waitFor(() => byId("detail-title").textContent === name + " sample identity" && !reveal.hidden &&
@@ -472,8 +524,12 @@
     }
 
     stage = "lock";
+    // The IPC resolution can enable Unlock before demo-locked is delivered.
+    // Consume this event before taking the later stale-token event baseline.
+    const beforeEscape = lockEvents;
+    expectedLocks = undefined;
     key(document.activeElement, "Escape");
-    await waitFor(() => locked() && !byId("unlock").disabled);
+    await waitFor(() => locked() && !byId("unlock").disabled && lockEvents > beforeEscape);
 
     assert(!byId("composer").open && draftEmpty());
     if (!live) assert(byId("generator").hidden && byId("use-generated").disabled && !byId("generation-status").textContent);
@@ -515,16 +571,21 @@
     };
     await expectDenied();
 
-    stage = "unlock";
+    stage = "stale reopen";
     await open();
     stage = "stale access";
     await expectDenied();
 
     stage = "focus loss";
+    expectedLocks = undefined;
     report("hide");
     await waitFor(() => focusLost && locked());
     report("passed");
   } catch {
+    if (expectedLocks !== undefined) {
+      if (!focused()) stage = "unexpected blur";
+      else if (lockEvents !== expectedLocks) stage = "unexpected lock";
+    }
     report(`failed ${stage}`);
   }
 })();

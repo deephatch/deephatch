@@ -139,6 +139,32 @@ pub fn preview(source: Source) -> Result<Vec<Row>, PreviewError> {
     Ok(plan(source)?.rows)
 }
 
+/// Compare only eligible titles in the native caller. The result retains no
+/// titles or values, and the comparison never sees credentials or record IDs.
+pub fn preview_with_matches(
+    source: Source,
+    matches: impl Fn(&str) -> bool,
+) -> Result<Vec<(Row, bool)>, PreviewError> {
+    let Plan { rows, eligible } = plan(source)?;
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            let collision = eligible.iter().any(|(ordinal, item)| {
+                if *ordinal != row.ordinal {
+                    return false;
+                }
+                matches(match item {
+                    SessionItem::SecureNote(note) => &note.title,
+                    SessionItem::Login { title, .. }
+                    | SessionItem::Identity { title, .. }
+                    | SessionItem::Card { title, .. } => title,
+                })
+            });
+            (row, collision)
+        })
+        .collect())
+}
+
 /// Revalidate the same built-in fixture. Require exactly one unambiguous note.
 pub fn session_note(source: Source) -> Result<SessionNote, PreviewError> {
     plan(source)?

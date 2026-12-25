@@ -74,11 +74,12 @@ function validPreview(plan, source) {
   // promoted by a mismatched or malformed preview.
   const noteOrdinal = source === "one_password" ? 1 : 2;
   for (const [index, row] of plan.rows.entries()) {
-    if (!row || Object.keys(row).length !== 5 || row.ordinal !== index + 1 ||
+    if (!row || Object.keys(row).length !== 6 || typeof row.collision !== "boolean" || row.ordinal !== index + 1 ||
         typeof row.imported !== "boolean" || typeof row.kind !== "string" || !Object.hasOwn(importKinds, row.kind) ||
         !Array.isArray(row.omissions) || row.omissions.length > 6 ||
         !row.omissions.every(code => typeof code === "string" && Object.hasOwn(omissions, code)) ||
         new Set(row.omissions).size !== row.omissions.length) return false;
+    if (row.collision && !selectable(row)) return false;
     if (row.ordinal === (source === "one_password" ? 2 : 1) &&
         (row.kind !== "login" || !row.omissions.includes("credentials"))) return false;
     const expected = row.ordinal === noteOrdinal ? "secure_note" :
@@ -427,15 +428,18 @@ export function createDemoSession(bridge, view, now = Date.now) {
     view.focus("sample-import");
   }
 
-  async function confirmImport(ordinals) {
+  async function confirmImport(ordinals, keepBoth = []) {
     const plan = state.importPlan;
     if (!pulse() || !previewToken || plan?.guide || plan?.phase !== "ready") return;
     if (!Array.isArray(ordinals) || !ordinals.length || ordinals.length > 4 ||
         new Set(ordinals).size !== ordinals.length) return;
     const selected = Array.from(ordinals, ordinal => plan.rows.find(row => row.ordinal === ordinal));
     if (!selected.every(selectable)) return;
+    const matches = selected.filter(row => row.collision);
+    if (!Array.isArray(keepBoth) || keepBoth.length !== matches.length ||
+        !matches.every(row => keepBoth.includes(row.ordinal))) return;
     const started = epoch;
-    const args = { session, source: plan.source, preview: previewToken, ordinals: [...ordinals] };
+    const args = { session, source: plan.source, preview: previewToken, ordinals: [...ordinals], keepBoth: [...keepBoth] };
     pendingImport = args;
     previewToken = undefined;
     plan.phase = "adding";
@@ -880,8 +884,8 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
     element("import-limit").hidden = true;
     element("import-confirm").removeAttribute("aria-describedby");
     const canSelect = !plan?.guide && plan?.phase === "ready";
-    element("import-all").hidden = !canSelect;
-    element("import-all").textContent = "Select all eligible";
+    element("import-all").hidden = !canSelect || !plan.rows.some(row => selectable(row) && !row.collision);
+    element("import-all").textContent = plan?.rows?.some(row => row.collision) ? "Select non-matches" : "Select all eligible";
     element("import-count").textContent = canSelect ? "0 selected" : "";
     const status = element("import-status");
     status.textContent = "";
@@ -904,11 +908,34 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
           choice.type = "checkbox";
           choice.name = "sample-item";
           choice.value = String(row.ordinal);
-          choice.disabled = !canSelect;
+          choice.disabled = !canSelect || row.collision;
           label.append(choice, name);
-          action.textContent = "Eligible";
           item.className = "eligible";
-          item.append(label, action);
+          if (row.collision) {
+            item.classList.add("collision");
+            const warning = doc.createElement("span");
+            warning.id = "match-warning-" + row.ordinal;
+            warning.className = "match-warning";
+            warning.textContent = "A vault item has the same title. To add a separate copy, check Keep both, then select this row. The original stays unchanged.";
+            const consent = doc.createElement("label");
+            const keep = doc.createElement("input");
+            keep.type = "checkbox";
+            keep.name = "keep-both";
+            keep.disabled = !canSelect;
+            keep.value = choice.value;
+            keep.setAttribute("aria-label", "Keep both for " + name.textContent);
+            keep.setAttribute("aria-describedby", warning.id);
+            consent.append(keep, "Keep both");
+            choice.setAttribute("aria-describedby", warning.id);
+            keep.addEventListener("change", () => {
+              choice.disabled = !canSelect || !keep.checked;
+              choice.checked = false;
+            });
+            item.append(warning, consent, label);
+          } else {
+            action.textContent = "Eligible";
+            item.append(label, action);
+          }
         } else {
           const unsupported = row.mapping === "unsupported";
           const decision = unsupported ? "Unsupported record" : "Review separately";
@@ -922,7 +949,10 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
           warning.id = "login-warning-" + row.ordinal;
           warning.className = "login-warning";
           warning.textContent = "This import cannot transfer one-time password (OTP) setup or passkeys. If you use either, check access separately.";
-          item.querySelector("input")?.setAttribute("aria-describedby", warning.id);
+          for (const input of item.querySelectorAll("input")) {
+            const previous = input.getAttribute("aria-describedby");
+            input.setAttribute("aria-describedby", previous ? previous + " " + warning.id : warning.id);
+          }
           item.append(warning);
         }
         rows.append(item);
@@ -1301,21 +1331,23 @@ function mount(win) {
   button("open-guide").addEventListener("click", () => { void demo.showGuide(); });
   button("guide-back").addEventListener("click", demo.backToPreview);
   button("import-close").addEventListener("click", demo.closeImport);
-  const choices = () => [...button("import-rows").querySelectorAll("input:enabled")];
+  const choices = () => [...button("import-rows").querySelectorAll('input[name="sample-item"]:enabled')];
+  const bulkChoices = () => choices().filter(input => !input.closest(".collision"));
   function updateSelection() {
-    const inputs = choices();
-    if (!inputs.length) return;
-    const selected = inputs.filter(input => input.checked);
-    button("import-all").textContent = selected.length === inputs.length ? "Clear selection" : "Select all eligible";
+    const selected = choices().filter(input => input.checked);
+    const hasMatches = button("import-rows").querySelector(".collision");
+    const all = bulkChoices().every(input => input.checked);
+    button("import-all").textContent = hasMatches ? (all ? "Clear non-matches" : "Select non-matches") :
+      (all ? "Clear selection" : "Select all eligible");
     button("import-count").textContent = selected.length + " selected";
     const confirm = button("import-confirm");
     confirm.disabled = !selected.length;
-    const warning = selected.find(input => input.hasAttribute("aria-describedby"));
-    button("import-limit").hidden = !warning;
-    confirm.setAttribute("aria-describedby", "import-count" + (warning ? " " + warning.getAttribute("aria-describedby") : ""));
+    const warnings = selected.map(input => input.getAttribute("aria-describedby")).filter(Boolean);
+    button("import-limit").hidden = !warnings.some(ids => ids.includes("login-warning-"));
+    confirm.setAttribute("aria-describedby", ["import-count", ...warnings].join(" "));
   }
   button("import-all").addEventListener("click", () => {
-    const inputs = choices();
+    const inputs = bulkChoices();
     const check = inputs.some(input => !input.checked);
     for (const input of inputs) input.checked = check;
     updateSelection();
@@ -1323,7 +1355,8 @@ function mount(win) {
   button("import-rows").addEventListener("change", updateSelection);
   button("import-confirm").addEventListener("click", () => {
     const selected = choices().filter(input => input.checked);
-    void demo.confirmImport(selected.map(input => Number(input.value)));
+    const keepBoth = selected.filter(input => input.closest("li").querySelector('input[name="keep-both"]:checked:enabled'));
+    void demo.confirmImport(selected.map(input => Number(input.value)), keepBoth.map(input => Number(input.value)));
   });
   button("edit-item").addEventListener("click", () => { void demo.beginEdit(); });
   button("remove-item").addEventListener("click", () => demo.requestRemoval(true));
