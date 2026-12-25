@@ -68,10 +68,11 @@ pub enum LossCode {
     ConcealedFieldDeferred,
     OtpDeferred,
     RecoveryCodesDeferred,
+    HotpDeferred,
 }
 
 impl LossCode {
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 21] = [
         Self::NonActiveItem,
         Self::UnsupportedCategory,
         Self::UnmappedItemField,
@@ -92,6 +93,7 @@ impl LossCode {
         Self::ConcealedFieldDeferred,
         Self::OtpDeferred,
         Self::RecoveryCodesDeferred,
+        Self::HotpDeferred,
     ];
 
     pub fn action(self) -> &'static str {
@@ -135,6 +137,7 @@ impl LossCode {
             }
             Self::PasskeyDeferred => crate::coverage::PASSKEY_ACTION,
             Self::OtpDeferred => crate::coverage::OTP_ACTION,
+            Self::HotpDeferred => crate::coverage::HOTP_ACTION,
             Self::RecoveryCodesDeferred => crate::coverage::RECOVERY_ACTION,
             Self::DocumentMetadataDeferred => {
                 "Review the document metadata and retain the original document."
@@ -516,11 +519,15 @@ impl LossItem {
             for (key, code) in [
                 ("concealed", L::ConcealedFieldDeferred),
                 ("passkey", L::PasskeyDeferred),
-                ("totp", L::OtpDeferred),
-                ("otp", L::OtpDeferred),
                 ("recoveryCodes", L::RecoveryCodesDeferred),
             ] {
                 markers.add(code, value.get(key).len());
+            }
+            for otp in value.get("totp").iter().chain(value.get("otp")) {
+                markers.add(L::OtpDeferred, 1);
+                if text_matches(otp, hotp_marker) == Some(true) {
+                    markers.add(L::HotpDeferred, 1);
+                }
             }
             for key in value.get("sshKey") {
                 let code = if empty_key_marker(key) {
@@ -620,9 +627,26 @@ fn valid_text(raw: &RawValue) -> bool {
     blank_text(raw).is_some()
 }
 
-// Check for blank text without retaining a decoded copy of a secret.
+// An explicit type warrants review even when the remaining URI is unusable.
+// Never parse its label, seed or counter, or search inside unrelated values.
+fn hotp_marker(value: &str) -> bool {
+    const PREFIX: &str = "otpauth://hotp";
+    let text = value.trim();
+    text.get(..PREFIX.len())
+        .is_some_and(|s| s.eq_ignore_ascii_case(PREFIX))
+        && matches!(
+            text.as_bytes().get(PREFIX.len()),
+            None | Some(b'/' | b'?' | b'#')
+        )
+}
+
 fn blank_text(raw: &RawValue) -> Option<bool> {
-    struct DiscardText;
+    text_matches(raw, |value| value.trim().is_empty())
+}
+
+// Only the predicate result survives the JSON visitor.
+fn text_matches(raw: &RawValue, predicate: fn(&str) -> bool) -> Option<bool> {
+    struct DiscardText(fn(&str) -> bool);
 
     impl Visitor<'_> for DiscardText {
         type Value = bool;
@@ -632,12 +656,12 @@ fn blank_text(raw: &RawValue) -> Option<bool> {
         }
 
         fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<bool, E> {
-            Ok(value.trim().is_empty())
+            Ok((self.0)(value))
         }
     }
 
     serde_json::Deserializer::from_str(raw.get())
-        .deserialize_str(DiscardText)
+        .deserialize_str(DiscardText(predicate))
         .ok()
 }
 

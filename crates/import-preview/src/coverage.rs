@@ -286,7 +286,8 @@ pub struct Guide {
 }
 
 pub const PASSKEY_ACTION: &str = "Desktop 1PUX cannot establish passkey access. Use Credential Exchange on supported iOS or Android apps, or register a new passkey at each site. Test sign-in before removing the original. DeepHatch cannot sign in with passkeys.";
-pub const OTP_ACTION: &str = "Keep your authenticator until you verify a fresh one-time code at the service. Never copy seeds into visible fields.";
+pub const OTP_ACTION: &str = "Keep your authenticator. Verify a fresh time-based code at the service. Never copy seeds into visible fields. Counter-based HOTP is unsupported. Keep the original counter synchronized with the service or re-enroll.";
+pub const HOTP_ACTION: &str = "Counter-based HOTP is unsupported. Keep the original authenticator. Preserve the authoritative counter and verify safe synchronization with the service before switching, or re-enroll at the service. Never guess or advance a counter to test it.";
 pub const RECOVERY_ACTION: &str = "Check recovery codes separately, including hidden or free-text fields. Keep a secure backup until replacement codes are verified.";
 
 /// Show these even if there are no findings. Missing markers do not prove absence.
