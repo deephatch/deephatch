@@ -333,7 +333,7 @@ function importPlan({ source = "one_password" } = {}) {
     omissions: one ? ["inactive", "unsupported_type"] : ["unsupported_type"] };
   const review = { kind: "secure_note", mapping: "review", omissions: [one ? "files" : "custom_fields"] };
   const rows = one ? [note, login, unsupported, review] : [login, note, review, unsupported];
-  for (const kind of ["card", "identity"]) rows.push({ kind, mapping: kind, omissions: [] });
+  for (const kind of ["card", "identity", "login"]) rows.push({ kind, mapping: kind, omissions: [] });
   return {
     preview: "a".repeat(32),
     rows: rows.map((row, i) => ({ ...row, ordinal: i + 1, imported: false })),
@@ -358,6 +358,10 @@ test("ordinary sample cannot preview and malformed decisions cannot enable impor
     plan => { plan.rows[3].imported = true; },
     plan => { plan.rows[4].kind = "identity"; },
     plan => { plan.rows[5].mapping = "review"; },
+    plan => { plan.rows[1].mapping = "login"; plan.rows[1].omissions = []; },
+    plan => { plan.rows[6].mapping = "review"; },
+    plan => { plan.rows[6].omissions = ["credentials"]; },
+    plan => { plan.rows[6].password = "private"; },
     plan => { plan.rows[3].mapping = "secure_note"; plan.rows[3].omissions = []; },
   ]) {
     const plan = importPlan();
@@ -696,7 +700,7 @@ test("only the selected source and an available ordinal can be confirmed", async
     await f.started;
     await f.client.unlock();
     await f.client.previewImport(source);
-    for (const ordinal of [undefined, null, "6", 0, 3, 4, 5, 7, NaN, source === "one_password" ? 2 : 1]) {
+    for (const ordinal of [undefined, null, "6", 0, 3, 4, 5, 8, "7", NaN, source === "one_password" ? 2 : 1]) {
       await f.client.confirmImport(ordinal);
     }
     assert.deepEqual(sent, []);

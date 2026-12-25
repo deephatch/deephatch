@@ -85,9 +85,7 @@ const fn row(
         "Unavailable"
     };
     let preservation = match category {
-        Category::Login => {
-            "Preview title, notes and unambiguous username and password candidates only"
-        }
+        Category::Login => "Built-in example only · title, inert site, username and password",
         Category::SecureNote => {
             "Preview title and note candidates. Only a built-in example can be added"
         }

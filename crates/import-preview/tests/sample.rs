@@ -19,6 +19,7 @@ fn sample_preview_has_one_value_free_row_per_item_and_exact_loss_reasons() {
                 (Kind::SecureNote, Mapping::Review, vec![Files]),
                 (Kind::Card, Mapping::Card, vec![]),
                 (Kind::Identity, Mapping::Identity, vec![]),
+                (Kind::Login, Mapping::Login, vec![]),
             ],
         ),
         (
@@ -30,6 +31,7 @@ fn sample_preview_has_one_value_free_row_per_item_and_exact_loss_reasons() {
                 (Kind::Identity, Mapping::Unsupported, vec![UnsupportedType]),
                 (Kind::Card, Mapping::Card, vec![]),
                 (Kind::Identity, Mapping::Identity, vec![]),
+                (Kind::Login, Mapping::Login, vec![]),
             ],
         ),
     ] {
@@ -44,6 +46,10 @@ fn sample_preview_has_one_value_free_row_per_item_and_exact_loss_reasons() {
             "Example",
             "000000000000",
             "example.invalid",
+            "gallery",
+            "garden",
+            ".sample",
+            "-demo-only",
         ] {
             assert!(!text.contains(marker));
         }
@@ -98,7 +104,7 @@ fn only_eligible_ordinals_round_trip_the_exact_synthetic_fields() {
             "robin-sample@example.invalid",
         ),
     ] {
-        for index in [0, 1, 2, 3, 4, 7, usize::MAX] {
+        for index in [0, 1, 2, 3, 4, 8, usize::MAX] {
             if index != note {
                 assert!(session_item(source, index).is_err());
             }
@@ -134,5 +140,27 @@ fn only_eligible_ordinals_round_trip_the_exact_synthetic_fields() {
         assert_eq!(first, person);
         assert_eq!(last, "Example");
         assert_eq!(format!("{alias}@example.invalid"), email);
+    }
+}
+
+#[test]
+fn only_the_new_login_reconstructs_all_four_fields() {
+    for (source, site, name) in [
+        (Source::OnePassword, "gallery", "ada.sample"),
+        (Source::Bitwarden, "garden", "robin.sample"),
+    ] {
+        let SessionItem::Login {
+            title,
+            website,
+            username,
+            password,
+        } = session_item(source, 7).unwrap()
+        else {
+            panic!("expected Login")
+        };
+        assert!(title == format!("Sample {site} login"));
+        assert!(website == site);
+        assert!(username == name);
+        assert!(password == format!("{site}-demo-only"));
     }
 }

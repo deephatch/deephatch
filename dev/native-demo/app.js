@@ -48,13 +48,13 @@ function validGuide(data) {
 }
 
 function selectable(row) {
-  return row && !row.imported && row.kind === row.mapping && Object.hasOwn(commonKinds, row.kind) &&
+  return row && !row.imported && row.kind === row.mapping && (Object.hasOwn(commonKinds, row.kind) || row.kind === "login") &&
     row.omissions.length === 0;
 }
 
 function validPreview(plan, source) {
   if (!plan || Object.keys(plan).length !== 2 || typeof plan.preview !== "string" ||
-      !Array.isArray(plan.rows) || plan.rows.length !== 6) return false;
+      !Array.isArray(plan.rows) || plan.rows.length !== 7) return false;
   // Only these fixed source ordinals are eligible. A review row cannot be
   // promoted by a mismatched or malformed preview.
   const noteOrdinal = source === "one_password" ? 1 : 2;
@@ -64,8 +64,10 @@ function validPreview(plan, source) {
         !Array.isArray(row.omissions) || row.omissions.length > 6 ||
         !row.omissions.every(code => typeof code === "string" && Object.hasOwn(omissions, code)) ||
         new Set(row.omissions).size !== row.omissions.length) return false;
+    if (row.ordinal === (source === "one_password" ? 2 : 1) &&
+        (row.kind !== "login" || !row.omissions.includes("credentials"))) return false;
     const expected = row.ordinal === noteOrdinal ? "secure_note" :
-      row.ordinal === 5 ? "card" : row.ordinal === 6 ? "identity" : null;
+      row.ordinal === 5 ? "card" : row.ordinal === 6 ? "identity" : row.ordinal === 7 ? "login" : null;
     if (expected) {
       if (row.kind !== expected || row.mapping !== expected || row.omissions.length) return false;
     } else if (row.imported || !row.omissions.length || row.mapping !==
@@ -805,6 +807,14 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
           action.textContent = row.imported ? "Already added" : decision + (reasons ? " · " + reasons : "");
           item.append(name, action);
         }
+        if (row.kind === "login") {
+          const warning = doc.createElement("span");
+          warning.id = "login-warning-" + row.ordinal;
+          warning.className = "login-warning";
+          warning.textContent = "This import cannot transfer one-time password (OTP) setup or passkeys. If you use either, check access separately.";
+          item.querySelector("input")?.setAttribute("aria-describedby", warning.id);
+          item.append(warning);
+        }
         rows.append(item);
       }
       const added = plan.rows.filter(row => row.imported).length;
@@ -813,7 +823,7 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
     }
     const message = {
       loading: "Checking the sample…", adding: "Adding the selected item…",
-      imported: "All 3 eligible items added in this session. Choose another sample or close.",
+      imported: "All 4 eligible items added in this session. Choose another sample or close.",
       error: "Couldn’t preview this sample. Choose another source or close.",
       unconfirmed: "Couldn’t confirm the import. Check the list before trying again.",
     }[plan.phase];

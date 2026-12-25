@@ -769,6 +769,7 @@ test("opt-in sample preview imports only selected items, once per source and ord
     await page.addInitScript(() => {
       window.__DEEPHATCH_SAMPLE_NOTES__ = true;
       window.__DEEPHATCH_IMPORT__ = true;
+      window.__DEEPHATCH_OTP__ = true;
       window.additions = [];
       let rows = [];
       let expected;
@@ -790,7 +791,7 @@ test("opt-in sample preview imports only selected items, once per source and ord
             };
           }
           if (command === "demo_import_preview") {
-            const imported = window.additions.filter(key => key.startsWith(fields.source + ":")).length === 3;
+            const imported = window.additions.filter(key => key.startsWith(fields.source + ":")).length === 4;
             const preview = imported ? "" : (one ? "a" : "b").repeat(32);
             expected = { session: "synthetic", source: fields.source, preview };
             const note = { kind: "secure_note", mapping: "secure_note", omissions: [] };
@@ -799,19 +800,24 @@ test("opt-in sample preview imports only selected items, once per source and ord
               omissions: one ? ["inactive", "unsupported_type"] : ["unsupported_type"] };
             const review = { kind: "secure_note", mapping: "review", omissions: [one ? "files" : "custom_fields"] };
             const decisions = one ? [note, login, unsupported, review] : [login, note, review, unsupported];
-            for (const kind of ["card", "identity"]) decisions.push({ kind, mapping: kind, omissions: [] });
+            for (const kind of ["card", "identity", "login"]) decisions.push({ kind, mapping: kind, omissions: [] });
             return { preview, rows: decisions.map((row, i) => ({
               ordinal: i + 1, ...row, imported: window.additions.includes(fields.source + ":" + (i + 1)),
             })) };
           }
           if (command === "demo_reveal") {
             const row = rows.find(row => row.id === fields.id);
+            if (row.kind === "sample_login") return { ...row, note: "", fields: [
+              { label: "Website", value: "https://mock.example.invalid" },
+              { label: "Username", value: "Private alias" },
+              { label: "Password", value: "Private sample_login" },
+            ] };
             return { ...row, note: "", fields: [{ label: "Name", value: "Private " + row.kind }] };
           }
           if (command === "demo_import_note") {
             const { ordinal } = fields;
             const key = fields.source + ":" + ordinal;
-            const kind = { [one ? 1 : 2]: "secure_note", 5: "card", 6: "identity" }[ordinal];
+            const kind = { [one ? 1 : 2]: "secure_note", 5: "card", 6: "identity", 7: "sample_login" }[ordinal];
             if (!kind || window.additions.includes(key) || !expected.preview ||
                 JSON.stringify({ ...expected, ordinal }) !== JSON.stringify(fields)) throw new Error("wrong preview");
             window.additions.push(key);
@@ -856,10 +862,18 @@ test("opt-in sample preview imports only selected items, once per source and ord
       await source.waitFor();
       assert.equal(await source.evaluate(el => el === document.activeElement), true);
       await source.selectOption(key);
-      await page.getByText("6 items · 3 eligible · 0 added · 3 omitted").waitFor();
-      assert.equal(await dialog.getByRole("listitem").count(), 6);
+      await page.getByText("7 items · 4 eligible · 0 added · 3 omitted").waitFor();
+      assert.equal(await dialog.getByRole("listitem").count(), 7);
       const choices = dialog.getByRole("radio");
-      assert.equal(await choices.count(), 3);
+      assert.equal(await choices.count(), 4);
+      const warning = "This import cannot transfer one-time password (OTP) setup or passkeys. If you use either, check access separately.";
+      const loginChoice = dialog.getByRole("radio", { name: "7. Login" });
+      assert.equal(await dialog.getByText(warning, { exact: true }).count(), 2);
+      assert.equal(await loginChoice.getAttribute("aria-describedby"), "login-warning-7");
+      const reviewLogin = dialog.getByRole("listitem").filter({ hasText: /Login.*Review separately/ });
+      assert.equal(await reviewLogin.getByRole("radio").count(), 0);
+      assert.match(await reviewLogin.textContent(), /credentials.*OTP.*passkeys/);
+      assert.doesNotMatch(await dialog.textContent(), /Private|mock.example.invalid/);
       assert.equal(await dialog.getByRole("radio", { checked: true }).count(), 0);
       assert.equal(await confirm.isDisabled(), true);
       const unsupported = dialog.locator("li span").filter({ hasText: "Unsupported record" });
@@ -914,17 +928,21 @@ test("opt-in sample preview imports only selected items, once per source and ord
       const selected = page.locator('#items button[aria-pressed="true"]');
       assert.equal(await selected.evaluate(el => el === document.activeElement), true);
       assert.equal(await page.locator("#note-body").isHidden(), true);
-      for (const [kind, left] of [["identity", 2], ["card", 1]]) {
+      for (const [kind, left] of [["identity", 3], ["card", 2], ["sample_login", 1]]) {
         await preview.click();
         await source.selectOption(key);
-        const summary = page.getByText("6 items · " + left + " eligible · " + (3 - left) + " added · 3 omitted");
+        const summary = page.getByText("7 items · " + left + " eligible · " + (4 - left) + " added · 3 omitted");
         await summary.waitFor();
         assert.equal(await choices.count(), left);
         assert.equal(await confirm.isDisabled(), true);
         assert.doesNotMatch(await page.locator("body").textContent(), /Private/);
         const card = dialog.getByRole("radio", { name: "5. Card" });
-        await card.check();
-        if (left === 2) {
+        const login = kind === "sample_login";
+        if (login) {
+          await loginChoice.focus();
+          await page.keyboard.press("Space");
+        } else await card.check();
+        if (kind === "identity") {
           await source.selectOption(key === "one_password" ? "bitwarden" : "one_password");
           await source.selectOption(key);
           await summary.waitFor();
@@ -938,19 +956,27 @@ test("opt-in sample preview imports only selected items, once per source and ord
         await page.getByRole("heading", { name: name + " sample " + kind }).waitFor();
         assert.equal(await selected.evaluate(el => el === document.activeElement), true);
         assert.equal(await page.locator("#item-fields").textContent(), "");
-        await button("Reveal " + kind + " details").click();
+        if (login) {
+          assert.equal(await page.locator("#login-mask").isVisible(), true);
+          assert.equal(await page.locator("#otp-card").isHidden(), true);
+          assert.equal(await button("Edit item").isVisible(), true);
+        }
+        await button(login ? "Reveal login and password" : "Reveal " + kind + " details").click();
         await page.getByText("Private " + kind).waitFor();
       }
       await preview.click();
       await source.selectOption(key);
-      await page.getByText(/All 3 eligible items added/).waitFor();
+      await page.getByText(/All 4 eligible items added/).waitFor();
       assert.equal(await choices.count(), 0);
-      assert.equal(await dialog.getByText("Already added", { exact: true }).count(), 3);
+      assert.equal(await dialog.getByText("Already added", { exact: true }).count(), 4);
+      assert.equal(await dialog.getByText(warning, { exact: true }).count(), 2);
+      assert.doesNotMatch(await page.locator("body").textContent(), /Private|mock.example.invalid/);
       assert.equal(await confirm.isDisabled(), true);
       await button("Close").click();
     }
     assert.deepEqual(await page.evaluate(() => window.additions), [
-      "one_password:1", "one_password:6", "one_password:5", "bitwarden:2", "bitwarden:6", "bitwarden:5",
+      "one_password:1", "one_password:6", "one_password:5", "one_password:7",
+      "bitwarden:2", "bitwarden:6", "bitwarden:5", "bitwarden:7",
     ]);
     await preview.click();
     await status.waitFor();

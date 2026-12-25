@@ -33,6 +33,7 @@ pub enum Kind {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mapping {
+    Login,
     SecureNote,
     Card,
     Identity,
@@ -96,6 +97,7 @@ impl Plan {
                 {
                     Mapping::SecureNote
                 }
+                (SessionItem::Login { .. }, Kind::Login) if self.rows.len() == 6 => Mapping::Login,
                 (SessionItem::Card { .. }, Kind::Card) => Mapping::Card,
                 (SessionItem::Identity { .. }, Kind::Identity) => Mapping::Identity,
                 _ => return Err(INVALID),
@@ -181,7 +183,7 @@ struct Item {
     name: String,
     notes: Option<String>,
     secure_note: Option<Object<NoteType>>,
-    login: Option<Object<IgnoredAny>>,
+    login: Option<Object<records::BitwardenLogin>>,
     identity: Option<Object<records::Identity>>,
     card: Option<Object<records::Card>>,
     #[serde(default)]
@@ -225,10 +227,7 @@ fn bitwarden(bytes: &[u8]) -> Result<Plan, PreviewError> {
             item.identity.is_some(),
         );
         let kind = match shape {
-            (1, true, None, false, false) => {
-                omissions.push(Omission::Credentials);
-                Kind::Login
-            }
+            (1, true, None, false, false) => Kind::Login,
             (2, false, Some(0), false, false) => Kind::SecureNote,
             (3, false, None, true, false) => Kind::Card,
             (4, false, None, false, true) => Kind::Identity,
@@ -236,6 +235,14 @@ fn bitwarden(bytes: &[u8]) -> Result<Plan, PreviewError> {
         };
         if kind != Kind::SecureNote && item.notes.is_some() {
             return Err(INVALID);
+        }
+        if let Some(Object(login)) = item.login {
+            let candidate = login.validate(item.name)?;
+            if candidate.is_none() {
+                omissions.push(Omission::Credentials);
+            }
+            result.add(kind, omissions, candidate)?;
+            continue;
         }
         let candidate = match (item.card, item.identity) {
             (Some(Object(card)), None) => Some(card.validate(item.name)?),
@@ -283,6 +290,7 @@ struct OneItem {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Overview {
+    urls: Option<[Object<records::Url>; 1]>,
     title: String,
 }
 #[derive(Deserialize)]
@@ -291,7 +299,7 @@ struct Details {
     notes_plain: Option<String>,
     sections: Option<[Object<records::Section>; 1]>,
     #[serde(default)]
-    login_fields: Vec<Object<IgnoredAny>>,
+    login_fields: Vec<Object<records::LoginField>>,
     #[serde(default)]
     password_history: Vec<Object<IgnoredAny>>,
     document_attributes: Option<Object<IgnoredAny>>,
@@ -336,6 +344,38 @@ fn onepassword(bytes: &[u8]) -> Result<Plan, PreviewError> {
         };
         let Object(details) = item.details;
         let mut omissions = vec![];
+        if item
+            .overview
+            .as_ref()
+            .is_some_and(|overview| overview.0.urls.is_some())
+        {
+            // The general planner defers the URL. Only the closed sample
+            // decoder accounts for it, and no other loss is allowed.
+            if kind != Kind::Login
+                || item.state != "active"
+                || details.notes_plain.is_some()
+                || details.sections.is_some()
+                || !details.password_history.is_empty()
+                || details.document_attributes.is_some()
+                || row.target != Some(CandidateTarget::Login)
+                || [
+                    FieldCandidate::Title,
+                    FieldCandidate::LoginUsername,
+                    FieldCandidate::LoginPassword,
+                ]
+                .iter()
+                .any(|&c| row.candidates.count(c) != 1)
+                || row.losses.iter().count() != 1
+                || row.losses.count(LossCode::UnmappedOverviewField) != 1
+            {
+                return Err(INVALID);
+            }
+            let overview = item.overview.ok_or(INVALID)?.0;
+            let [Object(url)] = overview.urls.ok_or(INVALID)?;
+            let candidate = url.validate(overview.title, details.login_fields)?;
+            result.add(kind, omissions, Some(candidate))?;
+            continue;
+        }
         if kind == Kind::Login {
             if details.notes_plain.is_some() {
                 return Err(INVALID);
@@ -483,6 +523,78 @@ mod tests {
                 bitwarden(&altered(BITWARDEN, from, to)).err(),
                 Some(INVALID)
             );
+        }
+    }
+
+    #[test]
+    fn login_handoff_is_closed_and_reversible() {
+        for (from, to) in [
+            ("gallery.example.invalid", "gallery.example.com"),
+            ("gallery.example.invalid", "gallery.example.invalid/path"),
+            ("gallery.example.invalid", "a.b.example.invalid"),
+            ("gallery.example.invalid", "-gallery.example.invalid"),
+            ("https://", "http://"),
+            ("ada.sample", "ada@example.invalid"),
+            ("gallery-demo-only", " "),
+            ("Sample gallery login", ""),
+            (
+                r#""urls":["#,
+                r#""urls":[{"url":"https://other.example.invalid"},"#,
+            ),
+            (r#""url":"https"#, r#""url":"x","url":"https"#),
+            (
+                r#""value":"ada.sample""#,
+                r#""value":"ada.sample","extra":1"#,
+            ),
+            (
+                r#""designation":"password","value":"gallery"#,
+                r#""designation":"username","value":"gallery"#,
+            ),
+            (
+                r#""details":{"loginFields":[{"designation":"username","value":"ada.sample""#,
+                r#""details":{"passwordHistory":[{}],"loginFields":[{"designation":"username","value":"ada.sample""#,
+            ),
+        ] {
+            assert!(onepassword(&altered(ONE, from, to)).is_err());
+        }
+        for (from, to) in [
+            (
+                "garden.example.invalid",
+                "garden.example.invalid@other.example.invalid",
+            ),
+            ("garden.example.invalid", "Garden.example.invalid"),
+            ("garden.example.invalid", "garden.example.invalid."),
+            ("garden.example.invalid", "garden-.example.invalid"),
+            (
+                "garden.example.invalid",
+                "abcdefghijklmnopqrstuvwxyz1234567.example.invalid",
+            ),
+            ("robin.sample", "robin+sample"),
+            ("robin.sample", &"u".repeat(33)),
+            ("garden-demo-only", "x\\n"),
+            ("garden-demo-only", &"p".repeat(129)),
+            (
+                r#""uris":["#,
+                r#""uris":[{"uri":"https://other.example.invalid"},"#,
+            ),
+            (r#""uris":"#, r#""password":"other","uris":"#),
+            (r#""uris":"#, r#""totp":"other","uris":"#),
+            (r#""uris":"#, r#""fido2Credentials":[],"uris":"#),
+            (r#""uri":"#, r#""match":0,"uri":"#),
+            (
+                r#""name": "Sample garden"#,
+                r#""fields":[{}],"name": "Sample garden"#,
+            ),
+            (
+                r#""name": "Sample garden"#,
+                r#""passwordHistory":[{}],"name": "Sample garden"#,
+            ),
+            (
+                r#""name": "Sample garden"#,
+                r#""notes":"extra","name": "Sample garden"#,
+            ),
+        ] {
+            assert!(bitwarden(&altered(BITWARDEN, from, to)).is_err());
         }
     }
 

@@ -493,6 +493,7 @@ h1, h2, p { margin: 0; }
 #import-rows label { display: flex; gap: 8px; align-items: center; cursor: pointer; }
 #import-rows label::after { content: ""; position: absolute; inset: 0; }
 #import-rows input { position: relative; z-index: 1; width: 17px; height: 17px; margin: 0; accent-color: var(--accent); }
+#import-rows .login-warning { grid-column: 1 / -1; border-left: 3px solid #b6812d; padding-left: 9px; color: #654509; }
 #import-rows span { font-size: 13px; line-height: 1.45; }
 @media (max-width: 820px) {
   .masthead:has(#sample-import:not([hidden])) :is(.workspace-name, #quick-hint) { display: none; }

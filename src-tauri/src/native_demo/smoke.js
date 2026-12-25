@@ -333,7 +333,7 @@
             source.value = key;
             source.dispatchEvent(new Event("change"));
           }
-          await waitFor(() => byId("import-rows").childElementCount === 6);
+          await waitFor(() => byId("import-rows").childElementCount === 7);
           assert(byId("note-body").hidden && !byId("note-body").textContent && !fields.childElementCount);
         };
         for (const [key, name] of [["one_password", "1Password"], ["bitwarden", "Bitwarden"]]) {
@@ -341,7 +341,7 @@
           assert(confirm.disabled && byId("import-status").textContent.includes("3 omitted"));
           const choices = () => [...byId("import-rows").querySelectorAll("input[type=radio]")];
           const note = key === "one_password" ? "1" : "2";
-          assert(choices().map(input => input.value).join() === [note, "5", "6"].join());
+          assert(choices().map(input => input.value).join() === [note, "5", "6", "7"].join());
           byId("open-guide").click();
           const picker = byId("guide-category");
           await waitFor(() => picker.options.length === 24 && document.activeElement === picker);
@@ -377,7 +377,24 @@
             await waitFor(() => fields.textContent.includes(value));
             await openPreview(key);
           }
-          assert(confirm.disabled && !choices().length && byId("import-status").textContent.includes("All 3"));
+          const site = one ? "gallery" : "garden";
+          const user = one ? "ada.sample" : "robin.sample";
+          const warnings = byId("import-rows").querySelectorAll(".login-warning");
+          assert(warnings.length === 2 && [...warnings].every(node =>
+            node.textContent.includes("OTP") && node.textContent.includes("passkeys")));
+          assert(confirm.disabled && choices().length === 1 && choices()[0].value === "7");
+          assert(!byId("import-rows").textContent.includes(site) && !byId("import-rows").textContent.includes(user));
+          choices()[0].click();
+          confirm.click();
+          await waitFor(() => byId("detail-title").textContent === "Sample " + site + " login");
+          assert(!fields.childElementCount && !byId("login-mask").hidden && byId("otp-card").hidden &&
+            !byId("edit-item").hidden && document.activeElement.dataset.item === byId("item-id").textContent);
+          reveal.click();
+          await waitFor(() => fields.childElementCount === 6);
+          assert(!fields.querySelector("a, input") && fields.textContent.includes("https://" + site + ".example.invalid") &&
+            fields.textContent.includes(user) && fields.lastElementChild.textContent === site + "-demo-only");
+          await openPreview(key);
+          assert(confirm.disabled && !choices().length && byId("import-status").textContent.includes("All 4"));
           byId("import-close").click();
         }
       }
@@ -411,7 +428,7 @@
         assert((await core.invoke("demo_search", { session, query: "sample note" })).length === 0);
         for (const source of ["one_password", "bitwarden"]) {
           const preview = await core.invoke("demo_import_preview", { session, source });
-          assert(preview.rows.length === 6 && preview.rows.every(row => row.imported === false));
+          assert(preview.rows.length === 7 && preview.rows.every(row => row.imported === false));
         }
       }
     }

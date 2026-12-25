@@ -157,10 +157,12 @@ This separate debug build includes two built-in examples. It opens no personal e
 cargo run --locked --manifest-path src-tauri/sample-import/Cargo.toml --features sample-import
 ```
 
-1. Unlock the sample vault and choose **Import sample**. Switch between 1Password 1PUX and Bitwarden JSON. Adding any item invalidates a pending preview. Each preview shows six numbered rows with item types, proposed actions and omissions. Titles and field values stay hidden.
+1. Unlock the sample vault and choose **Import sample**. Switch between 1Password 1PUX and Bitwarden JSON. Adding any item invalidates a pending preview. Each preview shows seven numbered rows with item types, proposed actions and omissions. Titles and field values stay hidden.
 2. Open **Migration guide** from either preview. Choose any of the 22 [1Password categories](https://support.1password.com/item-categories/), Custom category or Unknown category. Check what the sample can display or create and what needs separate handling. Tab to the details and scroll through all six migration checks. **Back to preview** keeps the selected source and adds nothing.
-3. Select one eligible row using the radio buttons, then choose **Add selected**. Each source offers a Secure Note, a card and an identity. The other three rows stay out of the vault. The selected copy opens with its details hidden. Search for it by title and use the reveal button to inspect its details.
+3. Select one eligible row using the radio buttons, then choose **Add selected**. Each source offers a Secure Note, a card, an identity and a Login. Row 7 is a complete fictional Login. The earlier Login still needs review and stays out of the vault along with the other two omitted rows. The selected copy opens with its details hidden. Search for it by title and use the reveal button to inspect its details.
 4. Reopen **Import sample** to add another row. You can add each numbered row once per source per unlock. Lock or leave the window to discard the copies and restore the six original items on the next unlock.
+
+The sample Login copies only a title, example website, fictional username and password. No one-time codes, seeds or passkeys transfer. Even in the optional code demo, only the built-in **Sample login** offers **Reveal code**.
 
 Keep your original sign-in methods until you have verified replacements. A desktop 1PUX cannot establish passkey access. Use [supported mobile Credential Exchange](https://support.1password.com/export/) or register a replacement passkey at the service and test it. Verify fresh one-time codes separately. The [category guide design](openspec/changes/import-category-coverage/design.md) describes the evidence and limits.
 
