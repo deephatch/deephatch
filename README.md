@@ -16,6 +16,8 @@ The first planned production target is an explicitly matched DeepHatch client an
 
 Run `cargo test --locked --offline --test matched_pair` to exercise the synthetic policy without an account or server.
 
+Run `cargo test --locked --offline --test note_editor` to check the [offline Secure Note draft model](openspec/changes/guard-note-drafts/design.md). It retains a conflicting draft for review while unlocked and blocks another save after an uncertain outcome, even across lock. The model is in memory only and never contacts a server.
+
 ## Specifications and design changes
 
 Use [OpenSpec](https://openspec.dev/) for new and substantively revised specifications and designs. The [native vault lifecycle](openspec/specs/native-vault-lifecycle/spec.md) is the first baseline in `openspec/specs/`. Review proposed changes in [openspec/changes/](openspec/changes/). The existing architecture remains the reference for hardening and release criteria. Record future changes to its design in OpenSpec.

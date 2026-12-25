@@ -1,0 +1,266 @@
+//! Serialized, offline synthetic draft model. No transport or write authority.
+//! Keep one owner across unlocks. Call revoke on every lock, selection or
+//! context change. A trusted driver supplies current selections and fresh
+//! observations. Never accept those assertions from a renderer.
+
+use crate::{SessionPermit, vault_browse::is_valid_item_id};
+use std::sync::Arc;
+
+#[derive(Clone, Copy)]
+pub struct Selection<'a> {
+    pub session: &'a SessionPermit,
+    /// Nonzero, never reused for another selection, account or pair context.
+    pub generation: u64,
+    pub id: &'a str,
+}
+
+#[derive(Clone, Copy)]
+pub struct Snapshot<'a> {
+    pub id: &'a str,
+    pub revision: &'a str,
+    pub body: &'a str,
+    pub personal_secure_note: bool,
+}
+
+fn valid_text(text: &str) -> bool {
+    text.len() <= 4096 && !text.trim().is_empty() && !text.contains('\0')
+}
+
+impl Snapshot<'_> {
+    fn matches(self, s: Selection<'_>) -> bool {
+        !s.session.0.is_cancelled()
+            && s.generation != 0
+            && self.id == s.id
+            && is_valid_item_id(self.id)
+            && self.personal_secure_note
+            && is_valid_item_id(self.revision)
+            && valid_text(self.body)
+    }
+}
+
+/// Native, single-use completion handles. Opaque allocation identity binds
+/// callbacks to one attempt even across editor instances and unlocks.
+pub struct Attempt(Arc<()>);
+pub struct Readback {
+    attempt: Attempt,
+    revision: String,
+}
+pub struct Case(Arc<()>);
+
+/// Trusted driver attestation after independent resolution of this case.
+/// A timeout, absence or matching text alone cannot establish either outcome.
+pub enum Resolution {
+    ConfirmedNoCommit,
+    CommitReconciled,
+}
+
+pub struct Dispatch<'a> {
+    pub id: &'a str,
+    pub expected_revision: &'a str,
+    pub body: &'a str,
+    pub attempt: Attempt,
+}
+
+enum Phase {
+    Editing,
+    Sent,
+    Checking,
+    Conflict,
+}
+
+struct Draft {
+    session: SessionPermit,
+    generation: u64,
+    id: String,
+    revision: String,
+    original: String,
+    changed: Option<String>,
+    phase: Phase,
+}
+
+/// One active note at most. Only the opaque pending marker survives revocation.
+#[derive(Default)]
+pub struct Editor {
+    active: Option<Draft>,
+    pending: Option<Arc<()>>,
+}
+
+impl Editor {
+    pub fn revoke(&mut self) {
+        self.active = None;
+    }
+
+    fn current(&mut self, s: Selection<'_>) -> Option<&mut Draft> {
+        let d = self.active.as_ref()?;
+        if d.session.0.is_cancelled()
+            || !d.session.0.same_operation(&s.session.0)
+            || s.generation != d.generation
+            || s.id != d.id
+        {
+            self.revoke();
+            return None;
+        }
+        self.active.as_mut()
+    }
+
+    pub fn begin(&mut self, s: Selection<'_>, base: Snapshot<'_>) -> bool {
+        if self.active.is_some() {
+            self.current(s);
+            return false;
+        }
+        if self.pending.is_some() || !base.matches(s) {
+            return false;
+        }
+        self.active = Some(Draft {
+            session: s.session.clone(),
+            generation: s.generation,
+            id: s.id.into(),
+            revision: base.revision.into(),
+            original: base.body.into(),
+            changed: None,
+            phase: Phase::Editing,
+        });
+        true
+    }
+
+    pub fn draft(&mut self, s: Selection<'_>) -> Option<&str> {
+        self.current(s)?.changed.as_deref()
+    }
+
+    /// Invalid input clears any previous dispatchable change.
+    pub fn change(&mut self, s: Selection<'_>, body: &str) -> bool {
+        let Some(d) = self.current(s) else {
+            return false;
+        };
+        if !matches!(d.phase, Phase::Editing) {
+            return false;
+        }
+        d.changed = (valid_text(body) && d.original != body).then(|| body.into());
+        d.changed.is_some()
+    }
+
+    /// The caller must consume the borrowed request synchronously, once.
+    pub fn dispatch(&mut self, s: Selection<'_>) -> Option<Dispatch<'_>> {
+        let d = self.current(s)?;
+        if !matches!(d.phase, Phase::Editing) {
+            return None;
+        }
+        d.changed.as_ref()?;
+        d.phase = Phase::Sent;
+        let marker = Arc::new(());
+        self.pending = Some(marker.clone());
+        let d = self.active.as_ref()?;
+        Some(Dispatch {
+            id: &d.id,
+            expected_revision: &d.revision,
+            body: d.changed.as_deref()?,
+            attempt: Attempt(marker),
+        })
+    }
+
+    fn owns(&self, a: &Attempt) -> bool {
+        self.pending.as_ref().is_some_and(|p| Arc::ptr_eq(p, &a.0))
+    }
+
+    /// Only an explicit, definitive rejection qualifies as conflict.
+    pub fn conflict(&mut self, s: Selection<'_>, attempt: Attempt) -> bool {
+        if !self.owns(&attempt) {
+            return false;
+        }
+        let Some(d) = self.current(s) else {
+            return false;
+        };
+        d.phase = Phase::Conflict;
+        self.pending = None;
+        true
+    }
+
+    /// User accepted a fresh baseline after comparing the retained draft.
+    /// Never carry the old change into the next dispatch automatically.
+    pub fn reconcile(&mut self, s: Selection<'_>, fresh: Snapshot<'_>) -> bool {
+        let Some(d) = self.current(s) else {
+            return false;
+        };
+        if !matches!(d.phase, Phase::Conflict) || !fresh.matches(s) || fresh.revision == d.revision
+        {
+            return false;
+        }
+        self.revoke();
+        self.begin(s, fresh)
+    }
+
+    pub fn unknown(&mut self, attempt: Attempt) {
+        if self.owns(&attempt) {
+            self.revoke();
+        }
+    }
+
+    /// Acknowledgement only starts a new observation, never marks success.
+    pub fn acknowledge(
+        &mut self,
+        s: Selection<'_>,
+        attempt: Attempt,
+        revision: &str,
+    ) -> Option<Readback> {
+        if !self.owns(&attempt) {
+            return None;
+        }
+        let d = self.current(s)?;
+        if !is_valid_item_id(revision) || d.revision == revision {
+            self.revoke();
+            return None;
+        }
+        d.phase = Phase::Checking;
+        Some(Readback {
+            attempt,
+            revision: revision.into(),
+        })
+    }
+
+    /// Supply a fresh observation obtained specifically for this handle.
+    /// On read failure or interruption call revoke, retaining the pending case.
+    pub fn verify(&mut self, s: Selection<'_>, check: Readback, fresh: Snapshot<'_>) -> bool {
+        if !self.owns(&check.attempt) {
+            return false;
+        }
+        let Some(d) = self.current(s) else {
+            return false;
+        };
+        let success = matches!(d.phase, Phase::Checking)
+            && fresh.matches(s)
+            && fresh.revision == check.revision
+            && Some(fresh.body) == d.changed.as_deref();
+        self.revoke();
+        if success {
+            self.pending = None;
+        }
+        success
+    }
+
+    pub fn unresolved(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    pub fn pending_case(&self) -> Option<Case> {
+        if self.active.is_some() {
+            return None;
+        }
+        self.pending.clone().map(Case)
+    }
+
+    /// Explicit operator decision only. Clears a block, never publishes a
+    /// successful save or reconstructs a draft.
+    pub fn resolve(&mut self, session: &SessionPermit, case: &Case, _evidence: Resolution) -> bool {
+        if session.0.is_cancelled()
+            || self.active.is_some()
+            || !self
+                .pending
+                .as_ref()
+                .is_some_and(|p| Arc::ptr_eq(&case.0, p))
+        {
+            return false;
+        }
+        self.pending = None;
+        true
+    }
+}
