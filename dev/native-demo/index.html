@@ -93,7 +93,7 @@
     <dialog id="import-dialog" aria-labelledby="import-title" aria-describedby="import-help">
       <div class="dialog-content" id="preview-panel">
         <h2 id="import-title">Import a sample</h2>
-        <p id="import-help">Choose one eligible item to add to this session. No files are opened. Locking removes added items.</p>
+        <p id="import-help">Choose one or more eligible items to add to this session. No files are opened. Locking removes added items.</p>
         <label for="import-source">Sample source</label>
         <select id="import-source" autofocus>
           <option value="one_password">1Password · 1PUX</option>
@@ -101,6 +101,7 @@
         </select>
         <button type="button" class="button button-quiet" id="open-guide">Migration guide</button>
         <p id="import-status" role="status"></p>
+        <button id="import-all" type="button" class="button button-quiet" aria-controls="import-rows" hidden>Select all eligible</button>
         <ol id="import-rows" aria-label="Import decisions"></ol>
       </div>
       <section class="dialog-content" id="guide-panel" aria-labelledby="guide-title" hidden>
@@ -129,6 +130,8 @@
         <button id="guide-back" type="button" class="button button-primary">Back to preview</button>
       </div>
       <div class="compose-actions" id="preview-actions">
+        <span id="import-limit" hidden>OTP setup and passkeys cannot transfer.</span>
+        <span id="import-count" role="status" aria-atomic="true"></span>
         <button id="import-close" type="button" class="button button-quiet">Close</button>
         <button id="import-confirm" type="button" class="button button-primary" disabled>Add selected</button>
       </div>
@@ -158,6 +161,30 @@
               <label>Site name<input id="draft-website" required maxlength="33" autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="off" aria-describedby="login-hint compose-error"></label>
               <label>Fictional username<input id="draft-username" required maxlength="33" autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="off" aria-describedby="login-hint compose-error"></label>
               <label>Fictional password<input id="draft-password" type="password" required maxlength="129" autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="off" aria-describedby="login-hint compose-error"></label>
+              <button type="button" class="button button-quiet" id="open-generator" aria-controls="generator" aria-expanded="false">Generate password</button>
+              <section id="generator" hidden aria-label="Password generator">
+                <label>Style
+                  <select id="generation-mode" autocomplete="off">
+                    <option value="password">Random password</option>
+                    <option value="passphrase">Passphrase</option>
+                  </select>
+                </label>
+                <div id="random-options">
+                  <label>Length<select id="generation-length" autocomplete="off"></select></label>
+                  <label><input id="generation-digits" type="checkbox" autocomplete="off" checked>Digits</label>
+                  <label><input id="generation-symbols" type="checkbox" autocomplete="off" checked>Symbols</label>
+                </div>
+                <label id="phrase-options" hidden>Words
+                  <select id="generation-words" autocomplete="off"><option>10</option><option>11</option><option>12</option></select>
+                </label>
+                <p id="generation-help">Use replaces the draft password. Save the item separately. For practice only.</p>
+                <div id="generation-status" role="status"></div>
+                <div class="generation-actions">
+                  <button type="button" class="button button-quiet" id="generate">Generate</button>
+                  <button type="button" class="button button-primary" id="use-generated" aria-describedby="generation-help" disabled>Use</button>
+                  <button type="button" class="button button-quiet" id="discard-generated">Discard</button>
+                </div>
+              </section>
             </div>
           </template>
           <div class="draft-fields card-draft" data-kind="card" hidden>

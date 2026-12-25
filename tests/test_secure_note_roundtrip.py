@@ -119,6 +119,12 @@ class Intent:
     raw: bytes
 
 
+@dataclass(frozen=True, repr=False)
+class Review:
+    attempt: object
+    requested_id: str
+
+
 class Owner:
     """One approved operation. Terminal states never issue another intent."""
 
@@ -188,6 +194,23 @@ class Owner:
         if result == "stale":
             self.finish("conflict")
             return
+        self._accept_ack(request, result)
+
+    def resume_review(self, initial, notes, receipt, *, target=None, title=None):
+        """Reconstruct the expected change, returning only a fresh read handle."""
+        if self.status != "idle":
+            return None
+        self.prepare(initial, notes, target=target, title=title)
+        if self.status != "prepared":
+            self.finish("manual-review")
+            return None
+        self._accept_ack(self._intent, receipt)
+        if self.status != "awaiting-sync":
+            return None
+        self._intent = Review(object(), self._ack.identifier)
+        return self._intent
+
+    def _accept_ack(self, request, result):
         try:
             require(type(result) is Row)
             ack = result.checked()

@@ -194,7 +194,7 @@
     const importing = window.__DEEPHATCH_IMPORT__ === true && !live;
     assert(byId("sample-import").hidden === !importing);
     if (live) {
-      assert(byId("new-note").hidden && !byId("draft-password"));
+      assert(byId("new-note").hidden && !byId("draft-password") && !byId("generator"));
     } else {
       stage = "create";
       byId("new-note").click();
@@ -299,6 +299,19 @@
       byId("draft-website").value = "practice-site";
       byId("draft-username").value = "practice.user";
       secret.value = " example only ";
+      const openGenerator = byId("open-generator");
+      const generate = byId("generate");
+      const use = byId("use-generated");
+      openGenerator.click();
+      assert(use.disabled && byId("generation-length").value === "24" &&
+        byId("generation-digits").checked && byId("generation-symbols").checked);
+      generate.click();
+      await waitFor(() => !use.disabled);
+      assert(secret.value === " example only " && generate.textContent === "Regenerate");
+      generate.click();
+      await waitFor(() => !use.disabled);
+      byId("discard-generated").click();
+      assert(byId("generator").hidden && secret.value === " example only " && use.disabled);
       byId("save-note").click();
       await waitFor(() => !byId("composer").open && byId("detail-title").textContent === "Session practice");
       const loginId = byId("item-id").textContent;
@@ -312,11 +325,23 @@
       stage = "edit";
       await edit();
       assert(secret.value === " example only " && secret.type === "password");
-      secret.value = "revised example";
+      openGenerator.click();
+      generate.click();
+      await waitFor(() => !use.disabled);
+      const mode = byId("generation-mode");
+      mode.value = "passphrase";
+      mode.dispatchEvent(new Event("change", { bubbles: true }));
+      assert(use.disabled && byId("generation-words").value === "10");
+      generate.click();
+      await waitFor(() => !use.disabled);
+      assert(secret.value === " example only ");
+      use.click();
+      assert(secret.type === "password" && secret.value.split("-").length === 10 &&
+        byId("generator").hidden && use.disabled && !byId("generation-status").textContent);
       await update(loginId, "Updated practice");
       assert(!byId("login-mask").hidden && byId("otp-card").hidden);
       reveal.click();
-      await waitFor(() => fields.lastElementChild?.textContent === "revised example");
+      await waitFor(() => fields.lastElementChild?.textContent.split("-").length === 10);
       stage = "delete";
       await edit();
       byId("remove-item").click();
@@ -339,7 +364,7 @@
         for (const [key, name] of [["one_password", "1Password"], ["bitwarden", "Bitwarden"]]) {
           await openPreview(key);
           assert(confirm.disabled && byId("import-status").textContent.includes("3 omitted"));
-          const choices = () => [...byId("import-rows").querySelectorAll("input[type=radio]")];
+          const choices = () => [...byId("import-rows").querySelectorAll("input[type=checkbox]")];
           const note = key === "one_password" ? "1" : "2";
           assert(choices().map(input => input.value).join() === [note, "5", "6", "7"].join());
           byId("open-guide").click();
@@ -376,8 +401,16 @@
           assert(!example.childElementCount && byId("guide-example").hidden);
           assert(document.activeElement === byId("open-guide") && !picker.options.length && !checks.textContent);
           assert(source.value === key && confirm.disabled);
+          const count = byId("import-count");
+          const all = byId("import-all");
+          assert(count.textContent === "0 selected" && !all.hidden);
+          all.click();
+          assert(count.textContent === "4 selected" && choices().every(input => input.checked) &&
+            confirm.getAttribute("aria-describedby").includes("login-warning-7"));
+          all.click();
+          assert(confirm.disabled && choices().every(input => !input.checked));
           choices()[0].click();
-          assert(!confirm.disabled);
+          assert(!confirm.disabled && count.textContent === "1 selected");
           confirm.click();
           await waitFor(() => byId("detail-title").textContent === name + " sample note");
           assert(document.activeElement.dataset.item === byId("item-id").textContent);
@@ -386,19 +419,23 @@
           await waitFor(() => byId("note-body").textContent === "Synthetic " + name + " note for this session only.");
           await openPreview(key);
           const one = key === "one_password";
-          for (const [ordinal, kind, value] of [
-            ["5", "card", "000000000000" + (one ? "1405" : "2607")],
-            ["6", "identity", (one ? "ada" : "robin") + "-sample@example.invalid"],
-          ]) {
-            assert(confirm.disabled && choices()[0].value === ordinal);
-            choices()[0].click();
-            confirm.click();
-            await waitFor(() => byId("detail-title").textContent === name + " sample " + kind);
-            assert(!fields.childElementCount && document.activeElement.dataset.item === byId("item-id").textContent);
-            reveal.click();
-            await waitFor(() => fields.textContent.includes(value));
-            await openPreview(key);
-          }
+          assert(confirm.disabled && choices().map(input => input.value).join() === "5,6,7");
+          choices()[1].click();
+          choices()[0].click();
+          assert(count.textContent === "2 selected" && !confirm.disabled);
+          confirm.click();
+          await waitFor(() => byId("detail-title").textContent === name + " sample card");
+          assert(!fields.childElementCount && document.activeElement.dataset.item === byId("item-id").textContent);
+          reveal.click();
+          await waitFor(() => fields.textContent.includes("000000000000" + (one ? "1405" : "2607")));
+          const identity = rows().find(row => row.textContent.includes(name + " sample identity"));
+          identity.click();
+          await waitFor(() => byId("detail-title").textContent === name + " sample identity" && !reveal.hidden &&
+            reveal.textContent === "Reveal identity details");
+          assert(!fields.childElementCount);
+          reveal.click();
+          await waitFor(() => fields.textContent.includes((one ? "ada" : "robin") + "-sample@example.invalid"));
+          await openPreview(key);
           const site = one ? "gallery" : "garden";
           const user = one ? "ada.sample" : "robin.sample";
           const warnings = byId("import-rows").querySelectorAll(".login-warning");
@@ -416,7 +453,7 @@
           assert(!fields.querySelector("a, input") && fields.textContent.includes("https://" + site + ".example.invalid") &&
             fields.textContent.includes(user) && fields.lastElementChild.textContent === site + "-demo-only");
           await openPreview(key);
-          assert(confirm.disabled && !choices().length && byId("import-status").textContent.includes("All 4"));
+          assert(confirm.disabled && all.hidden && !count.textContent && !choices().length && byId("import-status").textContent.includes("All 4"));
           byId("import-close").click();
         }
       }
@@ -429,6 +466,9 @@
       chooseType("sample_login");
       assert(!byId("draft-alias").value);
       secret.value = "discard";
+      openGenerator.click();
+      generate.click();
+      await waitFor(() => !use.disabled);
     }
 
     stage = "lock";
@@ -436,6 +476,7 @@
     await waitFor(() => locked() && !byId("unlock").disabled);
 
     assert(!byId("composer").open && draftEmpty());
+    if (!live) assert(byId("generator").hidden && byId("use-generated").disabled && !byId("generation-status").textContent);
     stage = "stale unlock";
     // Exercise an actual, formerly authorized identifier through the same
     // bridge without adding token access to the renderer or smoke IPC.

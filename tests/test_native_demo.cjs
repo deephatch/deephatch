@@ -372,7 +372,7 @@ test("ordinary sample cannot preview and malformed decisions cannot enable impor
     await f.client.previewImport("one_password");
     assert.equal(f.state().importPlan.phase, "error");
     assert.equal(f.state().importPlan.rows, undefined);
-    await f.client.confirmImport(5);
+    await f.client.confirmImport([5]);
     assert.equal(f.commands.some(c => c.command === "demo_import_note"), false);
   }
 });
@@ -393,8 +393,8 @@ test("a late preview or confirmation cannot cross a close, lock or replacement s
   await old;
   assert.equal(f.state().importPlan, null);
   await f.client.previewImport("bitwarden");
-  const pending = f.client.confirmImport(5);
-  await f.client.confirmImport(6);
+  const pending = f.client.confirmImport([5, 7]);
+  await f.client.confirmImport([6]);
   await settled();
   assert.equal(f.commands.filter(c => c.command === "demo_import_note").length, 1);
   f.revoke("timeout");
@@ -402,7 +402,7 @@ test("a late preview or confirmation cannot cross a close, lock or replacement s
   assert.equal(pendingFields.preview, "");
   assert.equal(pendingFields.session, "");
   await f.client.unlock();
-  save.resolve("session-record-" + "a".repeat(32));
+  save.resolve(["session-record-" + "a".repeat(32), "session-record-" + "b".repeat(32)]);
   await pending;
   assert.equal(f.state().importPlan, undefined);
   assert.equal(f.state().selected, null);
@@ -675,7 +675,7 @@ test("guide rejects extra identifiers, blocks hidden preview actions and drops l
   await f.client.showGuide();
   assert.equal(f.state().importPlan.guide.phase, "error");
   assert.doesNotMatch(JSON.stringify(f.state()), /forbidden/);
-  await f.client.confirmImport(5);
+  await f.client.confirmImport([5]);
   await f.client.previewImport("one_password");
   assert.equal(f.commands.some(c => c.command === "demo_import_note"), false);
   f.client.backToPreview();
@@ -718,20 +718,38 @@ test("only the selected source and an available ordinal can be confirmed", async
     const sent = [];
     const f = await fixture({
       demo_import_preview: () => plan,
-      demo_import_note: args => { sent.push({ ...args }); return "session-note-" + "a".repeat(32); },
+      demo_import_note: args => { sent.push({ ...args }); return ["session-note-" + "a".repeat(32)]; },
     }, true);
     await f.started;
     await f.client.unlock();
     await f.client.previewImport(source);
     for (const ordinal of [undefined, null, "6", 0, 3, 4, 5, 8, "7", NaN, source === "one_password" ? 2 : 1]) {
-      await f.client.confirmImport(ordinal);
+      await f.client.confirmImport([6, ordinal]);
+    }
+    for (const invalid of [[], 6, null, [6, 6], [7, 7], [1, 2, 5, 6, 7], new Array(2)]) {
+      await f.client.confirmImport(invalid);
     }
     assert.deepEqual(sent, []);
-    await f.client.confirmImport(6);
-    assert.deepEqual(sent, [{ session: "synthetic-session", source, preview: plan.preview, ordinal: 6 }]);
+    await f.client.confirmImport([6]);
+    assert.deepEqual(sent, [{ session: "synthetic-session", source, preview: plan.preview, ordinals: [6] }]);
     assert.equal(f.state().importPlan.phase, "unconfirmed");
-    await f.client.confirmImport(6);
+    await f.client.confirmImport([6]);
     assert.equal(sent.length, 1);
+  }
+});
+
+test("batch confirmation rejects partial, duplicate, malformed and reordered ID replies", async () => {
+  const note = "session-note-" + "a".repeat(32);
+  const record = "session-record-" + "b".repeat(32);
+  const other = "session-record-" + "c".repeat(32);
+  for (const response of [note, [], [note], [note, record, record], [note, record, "bad"], [record, note, other]]) {
+    const f = await fixture({ demo_import_preview: importPlan, demo_import_note: () => response }, true);
+    await f.started;
+    await f.client.unlock();
+    await f.client.previewImport("one_password");
+    await f.client.confirmImport([1, 5, 7]);
+    assert.equal(f.state().importPlan.phase, "unconfirmed");
+    assert.equal(f.commands.some(c => c.command === "demo_select"), false);
   }
 });
 
@@ -745,11 +763,90 @@ test("replacing a source invalidates delayed decisions before confirmation", asy
   const old = f.client.previewImport("one_password");
   await settled();
   const fresh = f.client.previewImport("bitwarden");
-  await f.client.confirmImport(5);
+  await f.client.confirmImport([5]);
   delay.resolve(importPlan());
   await Promise.all([old, fresh]);
-  await f.client.confirmImport(1);
+  await f.client.confirmImport([1]);
   assert.equal(f.state().importPlan.source, "bitwarden");
   assert.equal(f.state().importPlan.phase, "ready");
   assert.equal(f.commands.some(c => c.command === "demo_import_note"), false);
+});
+
+test("password suggestions stay out of view state and require explicit use in an offline Login", async () => {
+  const settings = { mode: "password", length: 24, digits: true, symbols: true };
+  const good = "Ab2!".padEnd(24, "x");
+  const used = [];
+  const sent = [];
+  let active = false;
+  let phase;
+  let reply;
+  const f = await fixture({
+    demo_generate_password(fields) { sent.push({ ...fields }); return reply; },
+  }, false, {
+    allowNotes: true, generatorActive: () => active, generatorStatus: value => { phase = value; },
+    replaceDraftPassword: value => used.push(value),
+  });
+  await f.started;
+  await f.client.unlock();
+  await settled();
+  await f.client.generate(settings);
+  f.client.beginNote();
+  await f.client.generate(settings);
+  active = true;
+  for (const options of [{ ...settings, length: 15 }, { ...settings, length: 65 }, { ...settings, digits: 1 },
+    { mode: "passphrase", words: 9 }, { mode: "passphrase", words: 13 }]) await f.client.generate(options);
+  assert.deepEqual(sent, []);
+  for (reply of [null, {}, "a".repeat(24), good + "x", good.replace("!", "<"), good.replace("2", "B"),
+    Promise.resolve("bad")]) {
+    await f.client.generate(settings);
+    assert.equal(phase, "error");
+    f.client.useGenerated();
+    assert.deepEqual(used, []);
+  }
+  reply = good;
+  await f.client.generate({ ...settings, title: "private" });
+  assert.deepEqual(sent.at(-1), { session: "synthetic-session", ...settings });
+  assert.equal(phase, "ready");
+  assert.equal(JSON.stringify(f.state()).includes(good), false);
+  assert.deepEqual(used, []);
+  f.client.useGenerated();
+  f.client.useGenerated();
+  assert.deepEqual(used, [good]);
+  const phrase = { mode: "passphrase", words: 12 };
+  await f.client.generate(phrase);
+  assert.equal(phase, "error");
+  reply = Array(12).fill("tree").join("-");
+  await f.client.generate(phrase);
+  assert.deepEqual(sent.at(-1), { session: "synthetic-session", ...phrase });
+  f.client.useGenerated();
+  assert.deepEqual(used, [good, reply]);
+});
+
+test("late generator replies cannot cross regeneration, discard, cancel, save or lock", async () => {
+  const settings = { mode: "password", length: 16, digits: false, symbols: false };
+  for (const action of ["regenerate", "discard", "cancel", "save", "lock"]) {
+    const late = deferred();
+    const used = [];
+    let response = late.promise;
+    const f = await fixture({ demo_generate_password: () => response }, false, {
+      allowNotes: true, generatorActive: () => true, generatorStatus() {}, readDraft: () => null,
+      replaceDraftPassword: value => used.push(value),
+    });
+    await f.started;
+    await f.client.unlock();
+    await settled();
+    f.client.beginNote();
+    const pending = f.client.generate(settings);
+    response = "A".padEnd(16, "b");
+    if (action === "regenerate") await f.client.generate(settings);
+    if (action === "discard") f.client.discardGenerated();
+    if (action === "save") await f.client.saveNote();
+    if (action === "cancel") { f.client.cancelNote(); f.client.beginNote(); }
+    if (action === "lock") { f.revoke(); await f.client.unlock(); f.client.beginNote(); }
+    assert.equal(f.commands.find(c => c.command === "demo_generate_password").fields.session, "");
+    late.resolve("B".padEnd(16, "c"));
+    await pending;
+    f.client.useGenerated();
+    assert.deepEqual(used, action === "regenerate" ? [response] : []);
+  }
 });

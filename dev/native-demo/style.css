@@ -447,6 +447,16 @@ h1, h2, p { margin: 0; }
   border: 1px solid #71877d; border-radius: 8px; resize: vertical;
 }
 #note-form :is(select, input, textarea):focus { outline: 2px solid var(--focus); outline-offset: 2px; }
+#generator { min-width: 0; border: 1px solid #bdd6c5; border-radius: 12px; padding: 12px; background: #f5f9f3; }
+#note-form #generator label { margin: 0; }
+#random-options, .generation-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+#random-options, #note-form #generator #phrase-options { margin: 10px 0; }
+#note-form #random-options label:has(input) { display: flex; align-items: center; min-height: 36px; }
+#note-form #random-options input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
+#note-form #generation-help { margin: 8px 0; }
+#generation-status { font-size: 14px; font-weight: 600; color: var(--ink); }
+#generation-status:not(:empty) { margin-bottom: 10px; }
+.generation-actions button { padding-inline: 10px; flex: 1 auto; }
 #note-form #compose-error { flex-basis: 100%; color: #953528; }
 .compose-actions {
   display: flex; flex-wrap: wrap; justify-content: end; gap: 8px;
@@ -495,6 +505,13 @@ h1, h2, p { margin: 0; }
 #guide-detail { border-block: 1px solid var(--line); padding-block: 12px 0; }
 #guide-detail dt { color: var(--muted); font-size: 14px; }
 #guide-reading:focus-visible, #guide-category:focus-visible, #import-source:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+#import-status { margin: 14px 0 10px; }
+#import-limit { flex-basis: 100%; color: #654509; font-size: 13px; line-height: 1.4; }
+#import-count { align-self: center; margin-right: auto; font-size: 14px; font-weight: 650; color: var(--accent); }
+#import-count:empty { display: none; }
+@media (max-width: 410px) {
+  #import-count { flex-basis: 100%; }
+}
 #import-rows { padding: 0; list-style: none; margin: 10px 0 0; }
 #import-rows li { display: grid; grid-template-columns: minmax(142px, 40%) 1fr; align-items: center; padding: 10px; gap: 8px; border-top: 1px solid var(--line); }
 #import-rows .eligible { background: #edf6ed; color: #184b37; border-radius: 6px; position: relative; }
