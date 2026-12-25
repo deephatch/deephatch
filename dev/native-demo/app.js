@@ -29,6 +29,24 @@ const omissions = {
   files: "files", inactive: "inactive item", unsupported_type: "unsupported type",
 };
 
+const guideFields = {
+  display: "Viewing", creation: "Creating", preservation: "What carries over",
+  backend: "Destination requirements", action: "Next step",
+};
+
+function validGuide(data) {
+  function validRows(rows, length, keys) {
+    return Array.isArray(rows) && rows.length === length &&
+      rows.every(row => row && Object.keys(row).length === keys.length &&
+        keys.every(key => Object.hasOwn(row, key) && typeof row[key] === "string" &&
+          row[key].trim() && row[key].length <= 512 && !/\p{Cc}/u.test(row[key]))) &&
+      new Set(rows.map(row => row.label)).size === length;
+  }
+  return data && Object.keys(data).length === 2 &&
+    validRows(data.categories, 24, ["label", ...Object.keys(guideFields)]) &&
+    validRows(data.checks, 6, ["label", "action"]);
+}
+
 function validPreview(plan) {
   if (!plan || Object.keys(plan).length !== 3 || typeof plan.imported !== "boolean" ||
       typeof plan.preview !== "string" || (plan.imported ? plan.preview !== "" : !/^[a-f0-9]{32}$/.test(plan.preview)) ||
@@ -258,7 +276,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
 
   async function previewImport(source) {
     if (!view.allowImport || !pulse() || state.phase !== "open" || state.composer ||
-        state.importPlan?.phase === "adding" || !["one_password", "bitwarden"].includes(source)) return;
+        state.importPlan?.guide || state.importPlan?.phase === "adding" || !["one_password", "bitwarden"].includes(source)) return;
     clearSelection();
     previewToken = undefined;
     const plan = { source, phase: "loading" };
@@ -279,6 +297,35 @@ export function createDemoSession(bridge, view, now = Date.now) {
     render();
   }
 
+  async function showGuide() {
+    const plan = state.importPlan;
+    if (!view.allowImport || !pulse() || !plan || plan.guide || ["loading", "adding"].includes(plan.phase)) return;
+    const guide = { phase: "loading" };
+    plan.guide = guide;
+    render();
+    view.focus("guide-back");
+    const current = () => state.importPlan === plan && plan.guide === guide;
+    try {
+      const data = await navigate("demo_import_guide", { session }, current);
+      if (!current() || !pulse()) return;
+      if (!validGuide(data)) throw new Error("Invalid guide");
+      guide.data = data;
+      guide.phase = "ready";
+    } catch {
+      if (!current() || !pulse()) return;
+      guide.phase = "error";
+    }
+    render();
+    if (guide.data) view.focus("guide-category");
+  }
+
+  function backToPreview() {
+    if (!pulse() || !state.importPlan?.guide) return;
+    delete state.importPlan.guide;
+    render();
+    view.focus("open-guide");
+  }
+
   function closeImport() {
     if (!state.importPlan || state.importPlan.phase === "adding") return;
     previewToken = undefined;
@@ -289,7 +336,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
 
   async function confirmImport() {
     const plan = state.importPlan;
-    if (!pulse() || !previewToken || plan?.phase !== "ready") return;
+    if (!pulse() || !previewToken || plan?.guide || plan?.phase !== "ready") return;
     const started = epoch;
     const args = { session, source: plan.source, preview: previewToken };
     pendingImport = args;
@@ -595,7 +642,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
 
   return {
     start, unlock, lock, pulse, search, select, toggleReveal, toggleOtp, quickAccess,
-    previewImport, closeImport, confirmImport,
+    previewImport, closeImport, confirmImport, showGuide, backToPreview,
     beginNote, cancelNote, saveNote, beginEdit, requestRemoval,
     removeItem: () => finishEdit("demo_delete_item"),
     retrySearch: () => search(state.query),
@@ -648,14 +695,63 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
     quickButton.setAttribute("aria-describedby", hint.id);
     element("lock").before(quickButton, hint);
   }
+  const picker = element("guide-category");
+  let guideData;
+  function renderCategory() {
+    const details = element("guide-detail");
+    details.replaceChildren();
+    const category = guideData?.categories[picker.selectedIndex];
+    if (!category) return;
+    for (const [key, label] of Object.entries(guideFields)) {
+      const term = doc.createElement("dt");
+      const value = doc.createElement("dd");
+      term.textContent = label;
+      value.textContent = category[key];
+      details.append(term, value);
+    }
+  }
+  picker.addEventListener("change", renderCategory);
+
+  function renderGuide(dialog, guide) {
+    dialog.setAttribute("aria-labelledby", guide ? "guide-title" : "import-title");
+    dialog.setAttribute("aria-describedby", guide ? "guide-help" : "import-help");
+    element("preview-panel").hidden = element("preview-actions").hidden = Boolean(guide);
+    element("guide-panel").hidden = element("guide-actions").hidden = !guide;
+    element("guide-status").textContent = guide?.phase === "error" ? "Guide unavailable. Return to the preview to try again." :
+      guide?.phase === "loading" ? "Loading guide…" : "";
+    const data = guide?.data;
+    if (guideData === data) return;
+    guideData = data;
+    element("guide-data").hidden = !data;
+    element("guide-panel").scrollTop = 0;
+    picker.replaceChildren();
+    const checks = element("guide-checks");
+    checks.replaceChildren();
+    for (const row of data?.categories ?? []) {
+      const option = doc.createElement("option");
+      option.textContent = row.label;
+      picker.append(option);
+    }
+    renderCategory();
+    for (const check of data?.checks ?? []) {
+      const heading = doc.createElement("h4");
+      const action = doc.createElement("p");
+      heading.textContent = check.label;
+      action.textContent = check.action;
+      checks.append(heading, action);
+    }
+  }
+
   function renderImport(plan) {
     const dialog = element("import-dialog");
+    renderGuide(dialog, plan?.guide);
+    element("open-guide").disabled = ["loading", "adding"].includes(plan?.phase);
     const source = element("import-source");
     const rows = element("import-rows");
     rows.replaceChildren();
     source.value = plan?.source ?? "one_password";
     source.disabled = element("import-close").disabled = plan?.phase === "adding";
-    element("import-confirm").disabled = plan?.phase !== "ready";
+    element("import-confirm").disabled = Boolean(plan?.guide) || plan?.phase !== "ready";
     const status = element("import-status");
     status.textContent = "";
     if (!plan) {
@@ -983,6 +1079,8 @@ function mount(win) {
   button("sample-import").addEventListener("click", () => { void demo.previewImport("one_password"); });
   button("import-source").addEventListener("change", event => { void demo.previewImport(event.target.value); });
   button("import-dialog").addEventListener("cancel", event => { event.preventDefault(); void demo.lock(); });
+  button("open-guide").addEventListener("click", () => { void demo.showGuide(); });
+  button("guide-back").addEventListener("click", demo.backToPreview);
   button("import-close").addEventListener("click", demo.closeImport);
   button("import-confirm").addEventListener("click", () => { void demo.confirmImport(); });
   button("edit-item").addEventListener("click", () => { void demo.beginEdit(); });

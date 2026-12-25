@@ -1,5 +1,31 @@
-use deephatch_desktop::{ImportBackend, ImportRow, ImportSource};
+use deephatch_desktop::{
+    GuideCategory, GuideCheck, ImportBackend, ImportGuide, ImportRow, ImportSource,
+};
 use deephatch_import_preview::sample::{self, Kind, Mapping, Omission, Source};
+
+fn guide() -> ImportGuide {
+    use deephatch_import_preview::coverage::{CATEGORIES, REVIEW_GUIDES};
+    ImportGuide {
+        categories: CATEGORIES
+            .iter()
+            .map(|row| GuideCategory {
+                label: row.label,
+                display: row.display,
+                creation: row.creation,
+                preservation: row.preservation,
+                backend: row.backend,
+                action: row.action,
+            })
+            .collect(),
+        checks: REVIEW_GUIDES
+            .iter()
+            .map(|row| GuideCheck {
+                label: row.label,
+                action: row.action,
+            })
+            .collect(),
+    }
+}
 
 fn fixture(source: ImportSource) -> Source {
     match source {
@@ -49,12 +75,33 @@ fn note(source: ImportSource) -> Option<(String, String)> {
 }
 
 pub(super) fn adapter() -> ImportBackend {
-    ImportBackend { preview, note }
+    ImportBackend {
+        preview,
+        note,
+        guide,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn guide_keeps_every_category_and_review_action() {
+        use deephatch_import_preview::coverage::{CATEGORIES, REVIEW_GUIDES};
+        let result = guide();
+        assert_eq!(result.categories.len(), 24);
+        assert_eq!(result.checks.len(), 6);
+        for (row, expected) in result.categories.iter().zip(CATEGORIES) {
+            assert_eq!((row.label, row.action), (expected.label, expected.action));
+        }
+        for (check, expected) in result.checks.iter().zip(REVIEW_GUIDES) {
+            assert_eq!(
+                (check.label, check.action),
+                (expected.label, expected.action)
+            );
+        }
+    }
 
     #[test]
     fn wrapper_maps_both_sources_to_the_expected_renderer_codes() {

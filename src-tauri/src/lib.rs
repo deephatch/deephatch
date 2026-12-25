@@ -8,7 +8,10 @@ mod native_demo;
     feature = "sample-import-host",
     not(any(feature = "native-local-host", feature = "native-search-smoke"))
 ))]
-pub use native_demo::imports::{ImportBackend, ImportRow, ImportSource, run_sample_import};
+pub use native_demo::imports::{
+    GuideCategory, GuideCheck, ImportBackend, ImportGuide, ImportRow, ImportSource,
+    run_sample_import,
+};
 #[cfg(all(
     feature = "sample-otp-host",
     not(any(feature = "native-local-host", feature = "native-search-smoke"))

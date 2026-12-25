@@ -10,6 +10,7 @@ pub enum ImportSource {
 
 #[derive(Clone, Copy)]
 pub(super) enum Action {
+    Guide,
     Preview,
     Confirm,
 }
@@ -23,8 +24,37 @@ pub struct ImportRow {
     pub omissions: Vec<&'static str>,
 }
 
+#[derive(Serialize)]
+pub struct GuideCategory {
+    pub label: &'static str,
+    pub display: &'static str,
+    pub creation: &'static str,
+    pub preservation: &'static str,
+    pub backend: &'static str,
+    pub action: &'static str,
+}
+
+#[derive(Serialize)]
+pub struct GuideCheck {
+    pub label: &'static str,
+    pub action: &'static str,
+}
+
+#[derive(Serialize)]
+pub struct ImportGuide {
+    pub categories: Vec<GuideCategory>,
+    pub checks: Vec<GuideCheck>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GuideRequest<'a> {
+    session: &'a str,
+}
+
 #[derive(Clone, Copy)]
 pub struct ImportBackend {
+    pub guide: fn() -> ImportGuide,
     pub preview: fn(ImportSource) -> Option<Vec<ImportRow>>,
     pub note: fn(ImportSource) -> Option<(String, String)>,
 }
@@ -70,6 +100,12 @@ impl DemoOwner {
             return None;
         }
         match action {
+            Action::Guide => {
+                let GuideRequest { session } = GuideRequest::deserialize(body).ok()?;
+                let active = self.session.as_ref().filter(|s| s.token == session)?;
+                self.vault.with_session(&active.permit, |_, _| ())?;
+                Some(json!((backend.guide)()))
+            }
             Action::Preview => {
                 let Preview { session, source } = Preview::deserialize(body).ok()?;
                 let active = self.session.as_mut().filter(|s| s.token == session)?;
@@ -122,6 +158,10 @@ mod tests {
 
     fn provider() -> ImportBackend {
         ImportBackend {
+            guide: || ImportGuide {
+                categories: vec![],
+                checks: vec![],
+            },
             preview: |_| {
                 Some(vec![ImportRow {
                     ordinal: 1,
@@ -158,6 +198,23 @@ mod tests {
         assert!(!report.to_string().contains("Private example"));
         assert!(!report.to_string().contains("Sample note"));
         json!({"session":session,"source":source,"preview":report["preview"]})
+    }
+
+    #[test]
+    fn guide_requires_current_session_and_preserves_preview() {
+        let (mut owner, session) = opened();
+        let confirm = preview(&mut owner, &session, "bitwarden");
+        let command = "demo_import_guide";
+        let request = json!({"session":session});
+        assert!(run(&mut owner, command, json!({"session":"stale"})).is_none());
+        assert!(run(&mut owner, command, json!({"session":session,"path":"x"})).is_none());
+        assert_eq!(
+            run(&mut owner, command, request.clone()),
+            Some(json!({"categories":[],"checks":[]}))
+        );
+        assert!(run(&mut owner, NOTE, confirm).is_some());
+        owner.lock();
+        assert!(run(&mut owner, command, request).is_none());
     }
 
     #[test]

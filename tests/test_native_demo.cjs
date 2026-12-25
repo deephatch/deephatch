@@ -612,3 +612,34 @@ test("a superseded expiry callback cannot clear a new display, and rollback purg
   assert.equal(f.state().otp, undefined);
   assert.equal(timers[1].canceled, true);
 });
+
+test("guide rejects extra identifiers, blocks hidden preview actions and drops late replies", async () => {
+  const late = deferred();
+  let response = {
+    categories: Array.from({length: 24}, (_, i) => ({ label: "Example " + i, action: "Check",
+      display: "None", creation: "None", preservation: "None", backend: "None" })),
+    checks: Array.from({length: 6}, (_, i) => ({ label: "Check " + i, action: "Verify" })),
+  };
+  response.categories[0].source_id = "forbidden";
+  const f = await fixture({ demo_import_preview: importPlan, demo_import_guide: () => response }, true);
+  await f.started;
+  await f.client.unlock();
+  await f.client.previewImport("bitwarden");
+  await f.client.showGuide();
+  assert.equal(f.state().importPlan.guide.phase, "error");
+  assert.doesNotMatch(JSON.stringify(f.state()), /forbidden/);
+  await f.client.confirmImport();
+  await f.client.previewImport("one_password");
+  assert.equal(f.commands.some(c => c.command === "demo_import_note"), false);
+  f.client.backToPreview();
+  assert.equal(f.state().importPlan.source, "bitwarden");
+  delete response.categories[0].source_id;
+  const valid = response;
+  response = late.promise;
+  const pending = f.client.showGuide();
+  await settled();
+  f.revoke("timeout");
+  late.resolve(valid);
+  await pending;
+  assert.equal(f.state().importPlan, undefined);
+});

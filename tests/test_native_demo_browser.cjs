@@ -704,6 +704,16 @@ test("opt-in sample preview imports only confirmed notes, once per source", { sk
           if (command === "demo_lock") { rows = []; window.additions = []; return; }
           if (command === "demo_search") return rows.filter(row => row.title.includes(fields.query));
           const one = fields.source === "one_password";
+          if (command === "demo_import_guide") {
+            if (Object.keys(fields).length !== 1 || fields.session !== "synthetic") throw new Error("bad scope");
+            return {
+              categories: [...Array.from({ length: 22 }, (_, i) => "Category " + (i + 1)), "Custom category", "Unknown category"]
+                .map(label => ({ label, display: "Sample", creation: "Planned", preservation: "Manual review",
+                  backend: "Check destination support", action: "Review " + label })),
+              checks: ["One-time passwords", "Passkeys", "Attachments", "Recovery codes", "SSH keys", "Password history"]
+                .map(label => ({ label, action: "Check this before removing the original." })),
+            };
+          }
           if (command === "demo_import_preview") {
             const imported = window.additions.includes(fields.source);
             const preview = imported ? "" : (one ? "a" : "b").repeat(32);
@@ -765,10 +775,41 @@ test("opt-in sample preview imports only confirmed notes, once per source", { sk
         "Type not supported · inactive item" : "Type not supported");
       assert.match(await dialog.textContent(), key === "bitwarden" ? /custom fields/ : /files/);
       assert.doesNotMatch(await dialog.textContent(), /sample note|a{32}|b{32}/);
-      assert.equal(await dialog.locator(".dialog-content").evaluate(el => el.scrollWidth <= el.clientWidth), true);
+      assert.equal(await dialog.locator("#preview-panel").evaluate(el => el.scrollWidth <= el.clientWidth), true);
       assert.equal(await confirm.evaluate(el => el.getBoundingClientRect().bottom <= innerHeight), true);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
       assert.equal(await page.evaluate(k => window.additions.includes(k), key), false);
+      await page.keyboard.press("Tab");
+      const guide = button("Migration guide");
+      assert.equal(await guide.evaluate(el => el === document.activeElement), true);
+      await page.keyboard.press("Enter");
+      const panel = page.getByRole("dialog", { name: "Migration guide" });
+      const picker = panel.getByRole("combobox", { name: "1Password category" });
+      await picker.waitFor();
+      assert.equal(await picker.evaluate(el => el === document.activeElement), true);
+      assert.equal(await picker.locator("option").count(), 24);
+      assert.equal(await panel.getByRole("heading", { level: 4 }).count(), 6);
+      assert.equal(await panel.getByRole("link").count(), 0);
+      assert.equal(await panel.locator("#guide-panel").evaluate(el => el.scrollWidth <= el.clientWidth), true);
+      assert.equal(await confirm.isVisible(), false);
+      await page.keyboard.press("u");
+      assert.equal(await picker.inputValue(), "Unknown category");
+      assert.match(await panel.locator("#guide-detail").textContent(), /Review Unknown category/);
+      await picker.selectOption("Custom category");
+      assert.match(await panel.locator("#guide-detail").textContent(), /Review Custom category/);
+      await page.keyboard.press("Tab");
+      assert.equal(await panel.getByRole("region", {name:"Category details and migration checks"}).evaluate(el => el === document.activeElement), true);
+      await page.keyboard.press("End");
+      await page.waitForFunction(() => {
+        const target = document.querySelector("#guide-checks p:last-child");
+        return target.getBoundingClientRect().bottom <= document.querySelector("#guide-actions").getBoundingClientRect().top;
+      });
+      await page.keyboard.press("Tab");
+      assert.equal(await button("Back to preview").evaluate(el => el === document.activeElement && el.getBoundingClientRect().bottom <= innerHeight), true);
+      await page.keyboard.press("Enter");
+      assert.equal(await guide.evaluate(el => el === document.activeElement), true);
+      assert.equal(await source.inputValue(), key);
+      assert.equal(await page.locator("#guide-category option").count(), 0);
       await page.keyboard.press("Tab");
       await page.keyboard.press("Tab");
       assert.equal(await confirm.evaluate(el => el === document.activeElement), true);
@@ -786,8 +827,13 @@ test("opt-in sample preview imports only confirmed notes, once per source", { sk
     assert.deepEqual(await page.evaluate(() => window.additions), ["one_password", "bitwarden"]);
     await preview.click();
     await status.waitFor();
+    await button("Migration guide").click();
+    await page.locator("#guide-category").waitFor();
     await page.keyboard.press("Escape");
     await open.waitFor();
+    assert.equal(await page.locator("#guide-category option").count(), 0);
+    assert.equal(await page.locator("#guide-checks").textContent(), "");
+    assert.equal(await page.locator("#guide-detail").textContent(), "");
     assert.equal(await page.locator("#import-rows li").count(), 0);
     assert.equal(await status.textContent(), "");
     assert.doesNotMatch(await page.locator("body").textContent(), /sample note|Already added/);

@@ -305,6 +305,18 @@
         for (const [key, name] of [["one_password", "1Password"], ["bitwarden", "Bitwarden"]]) {
           await openPreview(key);
           assert(!confirm.disabled && byId("import-status").textContent.includes("3 omitted"));
+          byId("open-guide").click();
+          const picker = byId("guide-category");
+          await waitFor(() => picker.options.length === 24 && document.activeElement === picker);
+          const checks = byId("guide-checks");
+          assert(confirm.disabled && checks.querySelectorAll("h4").length === 6);
+          assert(checks.textContent.includes("Credential Exchange") && checks.textContent.includes("authenticator"));
+          picker.selectedIndex = 23;
+          picker.dispatchEvent(new Event("change"));
+          assert(picker.value === "Unknown category" && byId("guide-detail").textContent.includes("Unclassified"));
+          byId("guide-back").click();
+          assert(document.activeElement === byId("open-guide") && !picker.options.length && !checks.textContent);
+          assert(source.value === key && !confirm.disabled);
           confirm.click();
           await waitFor(() => byId("detail-title").textContent === name + " sample note");
           assert(document.activeElement.dataset.item === byId("item-id").textContent);

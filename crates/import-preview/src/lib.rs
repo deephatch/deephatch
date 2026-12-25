@@ -2,6 +2,7 @@
 //! Reports contain only counts, ordinals and fixed codes. The separate sample
 //! action returns one synthetic Secure Note from a built-in example.
 
+pub mod coverage;
 mod loss;
 pub mod sample;
 mod schema;
@@ -53,6 +54,26 @@ pub struct Categories {
     pub secure_note: usize,
     pub identity: usize,
     pub unclassified: usize,
+    counts: [usize; coverage::CATEGORIES.len()],
+}
+
+impl Categories {
+    pub fn count(&self, category: coverage::Category) -> usize {
+        self.counts[category as usize]
+    }
+
+    fn record(&mut self, category: coverage::Category) {
+        self.counts[category as usize] += 1;
+        use coverage::Category::*;
+        match category {
+            Login => self.login += 1,
+            CreditCard => self.credit_card += 1,
+            SecureNote => self.secure_note += 1,
+            Identity => self.identity += 1,
+            Unknown => self.unclassified += 1,
+            _ => {}
+        }
+    }
 }
 
 /// Nonexclusive item counts, not counts of successfully mapped fields.
@@ -87,6 +108,7 @@ pub struct ReviewItem {
 pub struct ReviewReasons {
     pub not_active: bool,
     pub unclassified_category: bool,
+    pub known_without_mapping: bool,
     pub password_history: bool,
     pub section_fields: bool,
     pub files_referenced: bool,

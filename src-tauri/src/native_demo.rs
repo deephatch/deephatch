@@ -467,6 +467,11 @@ impl Command {
                 feature = "sample-import-host",
                 not(any(feature = "native-local-host", feature = "native-search-smoke"))
             ))]
+            "demo_import_guide" => Self::Import(imports::Action::Guide),
+            #[cfg(all(
+                feature = "sample-import-host",
+                not(any(feature = "native-local-host", feature = "native-search-smoke"))
+            ))]
             "demo_import_preview" => Self::Import(imports::Action::Preview),
             #[cfg(all(
                 feature = "sample-import-host",
