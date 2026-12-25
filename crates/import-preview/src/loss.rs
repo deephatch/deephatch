@@ -66,10 +66,12 @@ pub enum LossCode {
     NoCandidateFields,
     SectionMetadataDeferred,
     ConcealedFieldDeferred,
+    OtpDeferred,
+    RecoveryCodesDeferred,
 }
 
 impl LossCode {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 20] = [
         Self::NonActiveItem,
         Self::UnsupportedCategory,
         Self::UnmappedItemField,
@@ -88,6 +90,8 @@ impl LossCode {
         Self::NoCandidateFields,
         Self::SectionMetadataDeferred,
         Self::ConcealedFieldDeferred,
+        Self::OtpDeferred,
+        Self::RecoveryCodesDeferred,
     ];
 
     pub fn action(self) -> &'static str {
@@ -129,9 +133,9 @@ impl LossCode {
             Self::SshKeyMaterialMissing => {
                 "Check the source SSH key record for private key material."
             }
-            Self::PasskeyDeferred => {
-                "Keep access through the source passkey until a replacement is verified."
-            }
+            Self::PasskeyDeferred => crate::coverage::PASSKEY_ACTION,
+            Self::OtpDeferred => crate::coverage::OTP_ACTION,
+            Self::RecoveryCodesDeferred => crate::coverage::RECOVERY_ACTION,
             Self::DocumentMetadataDeferred => {
                 "Review the document metadata and retain the original document."
             }
@@ -215,10 +219,22 @@ pub struct LossReport {
 pub struct LossItem {
     /// One-based position across the accounts and vaults in this input.
     pub ordinal: usize,
+    pub category: crate::coverage::Category,
     /// Present only when at least one field has a provisional destination.
     pub target: Option<CandidateTarget>,
     pub candidates: CandidateCounts,
     pub losses: LossCounts,
+}
+
+impl LossReport {
+    pub fn passkey_evidence(&self) -> crate::coverage::PasskeyEvidence {
+        use crate::coverage::PasskeyEvidence::*;
+        if self.losses.count(LossCode::PasskeyDeferred) > 0 {
+            MarkerOnly
+        } else {
+            NotEstablished
+        }
+    }
 }
 
 pub(super) fn plan<'a>(
@@ -279,11 +295,13 @@ fn plan_item(
         serde_json::from_str(raw_item.get()).map_err(|_| PreviewError::InvalidExportData)?;
     let active = item.text("state").as_deref() == Some("active")
         && item.one("trashed").is_none_or(|raw| raw.get() == "false");
-    let category = item.text("categoryUuid");
-    let login = category.as_deref() == Some("001");
-    let recognized_category = login || category.as_deref() == Some("003");
+    use crate::coverage::Category;
+    let category = Category::from_source_id(&item.text("categoryUuid").unwrap_or_default());
+    let login = category == Category::Login;
+    let recognized_category = login || category == Category::SecureNote;
     let mut result = LossItem {
         ordinal,
+        category,
         ..LossItem::default()
     };
     result.losses.add(L::NonActiveItem, usize::from(!active));
@@ -328,6 +346,12 @@ fn plan_item(
     result.attachments(&item, files);
     if let Some(details) = item.one("details").and_then(Fields::parse) {
         result.details(&details, eligible, login, files);
+    }
+    if category == Category::SshKey
+        && result.losses.count(L::SshKeyDeferred) == 0
+        && result.losses.count(L::SshKeyMaterialMissing) == 0
+    {
+        result.losses.add(L::SshKeyMaterialMissing, 1);
     }
     if eligible {
         if result.candidates == CandidateCounts::default() {
@@ -481,26 +505,45 @@ impl LossItem {
             return;
         };
         let values = field.get("value");
-        let mut issue = L::UnmappedSectionField;
-        let mut concealed = false;
+        // Detect advisory markers even in mixed or repeated values. Count each
+        // reason once per field and keep the general ambiguity warning.
+        let mut markers = LossCounts::default();
+        let mut unmapped = true;
         for raw in values {
             let Some(value) = Fields::parse(raw) else {
                 continue;
             };
-            // Count the secrecy warning once even if repeated values disagree.
-            concealed |= !value.get("concealed").is_empty();
-            if values.len() == 1 {
-                issue = match value.only_field() {
-                    Some(("sshKey", raw)) if empty_key_marker(raw) => L::SshKeyMaterialMissing,
-                    Some(("sshKey", _)) => L::SshKeyDeferred,
-                    Some(("passkey", _)) => L::PasskeyDeferred,
-                    _ => L::UnmappedSectionField,
+            for (key, code) in [
+                ("concealed", L::ConcealedFieldDeferred),
+                ("passkey", L::PasskeyDeferred),
+                ("totp", L::OtpDeferred),
+                ("otp", L::OtpDeferred),
+                ("recoveryCodes", L::RecoveryCodesDeferred),
+            ] {
+                markers.add(code, value.get(key).len());
+            }
+            for key in value.get("sshKey") {
+                let code = if empty_key_marker(key) {
+                    L::SshKeyMaterialMissing
+                } else {
+                    L::SshKeyDeferred
                 };
+                markers.add(code, 1);
+            }
+            if values.len() == 1
+                && matches!(
+                    value.only_field(),
+                    Some(("sshKey" | "passkey" | "totp" | "otp" | "recoveryCodes", _))
+                )
+            {
+                unmapped = false;
             }
         }
+        for (code, _) in markers.iter() {
+            self.losses.add(code, 1);
+        }
         self.losses
-            .add(L::ConcealedFieldDeferred, usize::from(concealed));
-        self.losses.add(issue, 1);
+            .add(L::UnmappedSectionField, usize::from(unmapped));
     }
 
     fn attachments(&mut self, fields: &Fields<'_>, files: &mut BTreeMap<&str, bool>) {
