@@ -499,7 +499,15 @@ test("sample item composer validates, selects, masks and purges on lock", { skip
           }
           if (command === "demo_search") return saved && saved.title.includes(fields.query)
             ? [{ id: saved.id, title: saved.title, kind: saved.kind }] : [];
-          if (command === "demo_reveal" && fields.id === saved.id) return { fields: [], ...saved };
+          if (command === "demo_reveal" && fields.id === saved.id) {
+            if (saved.kind !== "sample_login") return { fields: [], ...saved };
+            const { title, kind, id, record } = saved;
+            return { title, kind, id, note: "", fields: [
+              { label: "Website", value: "https://" + record.website + ".example.invalid" },
+              { label: "Username", value: record.username },
+              { label: "Password", value: record.password },
+            ] };
+          }
         } },
       };
     });
@@ -638,6 +646,73 @@ test("sample item composer validates, selects, masks and purges on lock", { skip
     await assertClean();
     assert.equal(await page.locator("#items li").count(), 0);
     assert.doesNotMatch(await page.locator("body").textContent(), /Fictional contact|invented@example.invalid/);
+
+    await add.click();
+    await type.selectOption("sample_login");
+    const site = page.getByLabel("Site name", { exact: true });
+    const user = page.getByLabel("Fictional username");
+    const secret = page.getByLabel("Fictional password");
+    for (const input of [site, user, secret]) {
+      assert.equal(await input.evaluate(el => !el.form && !el.name && !el.spellcheck && el.autocomplete === "off"), true);
+    }
+    assert.equal(await secret.getAttribute("type"), "password");
+    await secret.fill("temporary");
+    await type.selectOption("card");
+    await assertClean();
+    await type.selectOption("sample_login");
+    await title.fill("Garden practice");
+    await site.fill("https://garden.invalid");
+    await submit.click();
+    assert.equal(await site.evaluate(el => el === document.activeElement), true);
+    await site.fill("garden-1");
+    await user.fill("name@host");
+    await submit.click();
+    assert.equal(await user.evaluate(el => el === document.activeElement), true);
+    await user.fill("practice.user");
+    for (const invalid of ["   ", "é".repeat(65)]) {
+      await secret.fill(invalid);
+      await submit.click();
+      assert.equal(await secret.evaluate(el => el === document.activeElement), true);
+      assert.match(await page.getByRole("alert").textContent(), /128/);
+    }
+    await secret.fill(" fictional passphrase ");
+    await secret.press("Enter");
+    const show = button("Reveal login and password");
+    await show.waitFor();
+    await assertClean();
+    assert.equal(await page.locator("#login-mask").isVisible(), true);
+    assert.equal(await page.locator("#otp-card").isVisible(), false);
+    assert.doesNotMatch(await page.locator("body").textContent(), /fictional passphrase|practice\.user|garden-1/);
+    await show.click();
+    await page.getByText("https://garden-1.example.invalid", { exact: true }).waitFor();
+    assert.equal(await page.locator("#item-fields dd").last().textContent(), " fictional passphrase ");
+    assert.equal(await page.getByRole("link").count(), 0);
+    await edit.click();
+    await secret.waitFor();
+    assert.equal(await page.locator("#item-fields").textContent(), "");
+    assert.equal(await secret.getAttribute("type"), "password");
+    assert.equal(await secret.inputValue(), " fictional passphrase ");
+    await secret.fill("updated sample");
+    await save.click();
+    await show.waitFor();
+    await assertClean();
+    await show.click();
+    await page.getByText("updated sample", { exact: true }).waitFor();
+    await button("Hide login and password").click();
+    assert.equal(await page.locator("#item-fields").textContent(), "");
+    await edit.click();
+    await remove.click();
+    await button("Remove item").click();
+    await page.waitForFunction(() => document.activeElement.id === "search" && window.removed === 2);
+    await assertClean();
+    assert.equal(await page.locator("#items li").count(), 0);
+    await add.click();
+    await type.selectOption("sample_login");
+    await secret.fill("discard on lock");
+    await page.keyboard.press("Escape");
+    await open.waitFor();
+    await assertClean();
+    await open.click();
     await add.click();
     await type.selectOption("identity");
     await alias.fill("discard");
@@ -763,7 +838,7 @@ test("opt-in sample preview imports only selected items, once per source and ord
       await page.setViewportSize({ width, height: width === 320 ? 530 : 580 });
       await button("New Item").click();
       const composer = page.locator("#composer");
-      for (const kind of ["card", "identity", "secure_note"]) {
+      for (const kind of ["card", "identity", "sample_login", "secure_note"]) {
         await page.getByLabel("Item type").selectOption(kind);
         assert.equal(await composer.locator("#draft-content").evaluate(el => el.scrollWidth <= el.clientWidth), true);
         const last = composer.locator("[data-kind]:visible :is(input,textarea)").last();

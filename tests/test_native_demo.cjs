@@ -445,6 +445,39 @@ test("sample login requires offline mode, explicit reveal and the current select
   assert.deepEqual(f.state().fields, []);
 });
 
+test("temporary login requires a session record, ignores OTP and discards late edits", async () => {
+  const item = { id: "session-record-" + "a".repeat(32), title: "Practice", kind: "sample_login" };
+  for (const [allowNotes, row] of [[false, item], [true, { ...item, id: "session-note-" + "a".repeat(32) }],
+    [true, { ...item, password: "forbidden" }], [true, { ...item, id: "untrusted" }]]) {
+    const f = await fixture({ demo_search: () => [row] }, false, { allowNotes });
+    await f.started;
+    await f.client.unlock();
+    await settled();
+    assert.equal(f.state().search, "error");
+  }
+  for (const delayed of [false, true]) {
+    const loaded = [];
+    const edit = deferred();
+    const f = await fixture({ demo_search: () => [item], demo_begin_edit: () => edit.promise }, true,
+      { allowNotes: true, allowOtp: true, fillEdit: draft => loaded.push(draft.title) });
+    await f.started;
+    await f.client.unlock();
+    await settled();
+    await f.client.select(item.id);
+    await f.client.toggleOtp();
+    assert.equal(f.commands.some(c => c.command === "demo_totp"), false);
+    const pending = f.client.beginEdit();
+    await settled();
+    assert.equal(f.commands.some(c => c.command === "demo_begin_edit"), true);
+    if (delayed) f.revoke();
+    edit.resolve({ title: item.title, kind: item.kind, revision: "c".repeat(32),
+      record: { kind: item.kind, website: delayed ? "garden" : "invalid.site", username: "test", password: "temporary" } });
+    await pending;
+    assert.deepEqual(loaded, []);
+    assert.equal(delayed ? f.state().phase : f.state().composer, delayed ? "locked" : "error");
+  }
+});
+
 test("edit selection, revision and delayed replies cannot cross lock", async () => {
   const item = { id: "session-note-" + "b".repeat(32), title: "Example", kind: "secure_note" };
   const response = { revision: "a".repeat(32), kind: item.kind, title: item.title, note: "Example body" };

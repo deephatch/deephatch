@@ -2,7 +2,7 @@ const commonKinds = Object.freeze({ secure_note: "Secure note", card: "Card", id
 const kinds = Object.freeze({ ...commonKinds, sample_login: "Login" });
 const wakeGapMs = 2500;
 const otpPeriodMs = 30000;
-const sampleLogin = row => row?.kind === "sample_login" && row.id === "synthetic-login";
+const builtInLogin = row => row?.kind === "sample_login" && row.id === "synthetic-login";
 const emptyState = () => ({
   phase: "locked", query: "", rows: [], search: "idle", selected: null,
   detail: "idle", reveal: "hidden", note: "", fields: [], notice: "",
@@ -13,7 +13,7 @@ function validRows(rows, offline) {
     row && typeof row.id === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(row.id) &&
     typeof row.title === "string" && row.title.length <= 4096 && typeof row.kind === "string" &&
     Object.hasOwn(kinds, row.kind) && (row.kind !== "sample_login" ||
-      (offline && row.id === "synthetic-login" && Object.keys(row).length === 3))
+      (offline && (builtInLogin(row) || editable(row)) && Object.keys(row).length === 3))
   ) && new Set(rows.map(row => row.id)).size === rows.length;
 }
 
@@ -75,11 +75,18 @@ function validPreview(plan, source) {
 }
 
 function editable(row) {
-  return row && row.kind !== "sample_login" && (row.kind === "secure_note" ? /^session-note-[0-9a-f]{32}$/ :
+  return row && (row.kind === "secure_note" ? /^session-note-[0-9a-f]{32}$/ :
     /^session-record-[0-9a-f]{32}$/).test(row.id);
 }
 
-const recordKeys = { card: ["holder", "digits", "month", "year"], identity: ["first", "last", "alias"] };
+const recordKeys = {
+  card: ["holder", "digits", "month", "year"],
+  identity: ["first", "last", "alias"],
+  sample_login: ["website", "username", "password"],
+};
+const siteName = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
+const userName = /^[a-zA-Z0-9._-]{1,32}$/;
+const validShortText = text => text.trim() && new TextEncoder().encode(text).length <= 128 && !/\p{Cc}/u.test(text);
 
 function validEdit(row, draft) {
   if (!draft || Object.keys(draft).length !== 4 || draft.title !== row.title ||
@@ -87,7 +94,9 @@ function validEdit(row, draft) {
   if (row.kind === "secure_note") return typeof draft.note === "string" && draft.note.length <= 8192;
   const keys = recordKeys[row.kind];
   return draft.record?.kind === row.kind && Object.keys(draft.record).length === keys.length + 1 &&
-    keys.every(key => typeof draft.record[key] === "string" && draft.record[key].length <= 128);
+    keys.every(key => typeof draft.record[key] === "string" && draft.record[key].length <= 128) &&
+    (row.kind !== "sample_login" || (siteName.test(draft.record.website) && userName.test(draft.record.username) &&
+      validShortText(draft.record.password)));
 }
 
 function clearDraft(draft) {
@@ -577,7 +586,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
     // A click on Hide must never request a replacement at an expiry boundary.
     const dismiss = state.otp?.phase === "loading" || state.otp?.phase === "visible";
     if (!view.allowOtp || !pulse() || state.phase !== "open" || state.detail !== "ready" ||
-        state.composer || state.importPlan || !sampleLogin(state.selected)) return;
+        state.composer || state.importPlan || !builtInLogin(state.selected)) return;
     if (dismiss) {
       clearOtp();
       render();
@@ -816,6 +825,9 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
   const draftNote = element("draft-note");
   const error = element("compose-error");
   const draftKind = element("draft-kind");
+  const loginTemplate = element("login-template");
+  if (allowNotes && !local) loginTemplate.replaceWith(loginTemplate.content.cloneNode(true));
+  else draftKind.querySelector('[value="sample_login"]').remove();
   const groups = [...composer.querySelectorAll("[data-kind]")];
   function resetDetails() {
     error.textContent = "";
@@ -834,6 +846,8 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
     const record = { kind };
     const names = recordKeys[kind];
     const rules = {
+      website: [siteName, "Use 1–32 lowercase letters or digits. Hyphens are allowed between them."],
+      username: [userName, "Use 1–32 letters A–Z, digits, dots, underscores or hyphens for the username."],
       digits: [/^[0-9]{4}$/, "Invent exactly four digits."],
       month: [/^(0[1-9]|1[0-2])$/, "Enter a month from 01 to 12."],
       year: [/^20[0-9]{2}$/, "Enter a year from 2000 to 2099."],
@@ -843,8 +857,10 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
       const input = element("draft-" + name);
       const value = input.value;
       const rule = rules[name];
-      if (rule ? !rule[0].test(value) : !value.trim() || new TextEncoder().encode(value).length > 128 || /\p{Cc}/u.test(value)) {
-        error.textContent = rule ? rule[1] : "Enter a made-up name up to 128 UTF-8 bytes without control characters.";
+      if (rule ? !rule[0].test(value) : !validShortText(value)) {
+        error.textContent = rule ? rule[1] : name === "password" ?
+          "Invent a nonblank password up to 128 UTF-8 bytes without control characters." :
+          "Enter a made-up name up to 128 UTF-8 bytes without control characters.";
         input.focus();
         return;
       }
@@ -899,7 +915,7 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
   }
 
   function renderOtp(state) {
-    const enabled = allowOtp && state.detail === "ready" && sampleLogin(state.selected);
+    const enabled = allowOtp && state.detail === "ready" && builtInLogin(state.selected);
     const phase = enabled ? state.otp?.phase : undefined;
     const visible = phase === "visible";
     element("otp-card").hidden = !enabled;
@@ -1044,7 +1060,7 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
       element("detail-status").textContent = state.detail === "error" ? "Couldn’t select that item. Try again." : "";
 
       renderOtp(state);
-      const login = ready && sampleLogin(state.selected);
+      const login = ready && state.selected.kind === "sample_login";
       const subject = login ? "login and password" : note ? "note" :
         ready ? kinds[state.selected.kind].toLowerCase() + " details" : "";
       const revealed = ready && state.reveal === "visible";
@@ -1119,7 +1135,14 @@ function mount(win) {
   button("new-note").addEventListener("click", demo.beginNote);
   button("cancel-note").addEventListener("click", demo.cancelNote);
   button("composer").addEventListener("cancel", event => { event.preventDefault(); void demo.lock(); });
-  button("note-form").addEventListener("submit", event => { event.preventDefault(); void demo.saveNote(); });
+  // Keep fictional credentials outside a submittable browser form.
+  button("save-note").addEventListener("click", () => { void demo.saveNote(); });
+  button("note-form").addEventListener("keydown", event => {
+    if (!event.isComposing && event.key === "Enter" && event.target.tagName === "INPUT") {
+      event.preventDefault();
+      if (!event.repeat) button("save-note").click();
+    }
+  });
   view.quickButton?.addEventListener("click", demo.quickAccess);
   button("unlock").addEventListener("click", () => { void demo.unlock(); });
   button("lock").addEventListener("click", () => { void demo.lock(); });
