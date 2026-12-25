@@ -11,7 +11,7 @@
 - [ ] 2.1 Qualify and record the supported, version-pinned account setup and item import route under the fixture’s hardening defaults. Obtain explicit owner approval before implementing any proposed security relaxation or user-facing tradeoff.
 - [ ] 2.2 Add the separate disposable Compose configuration, TLS staging, and synthetic credential handling. Verify that the effective configuration preserves hardening and rejects nonlocal contexts and ownership mismatches.
 - [ ] 2.3 Implement opt-in manifest provisioning, connect the qualified live client to the read-back validator, and implement fixed diagnostics, guarded teardown, and project serialization. Test failure and retry at each lifecycle boundary, including a partially completed seed or reset.
-- [ ] 2.4 Keep the tooling outside app builds and default CI execution. Run the offline tests in CI without a Docker daemon or fixture credentials.
+- [x] 2.4 Keep the tooling outside app builds and default CI execution. Run the offline tests in CI without a Docker daemon or fixture credentials.
 
 ## 3. Live verification
 
@@ -23,3 +23,9 @@
 - [x] 4.1 Add the developer-only SDK helper, dedicated Compose definition, bounded opt-in registration and read-back, ownership guards and serialized teardown.
 - [x] 4.2 Exercise offline approval, configuration drift, restoration, read-only repetition, ID verification, consumer ownership, symlink and partial teardown tests in `tests/test_multi_provision.py`.
 - [ ] 4.3 Qualify the checked-in workflow and updated SDK on a fresh disposable project, compare two generations after an authorized guarded reset and recheck standing fixture isolation. The earlier pilot remains separate evidence.
+
+## Verification boundary
+
+At `a367632`, the [Ubuntu Foundation job](https://github.com/deephatch/deephatch/actions/runs/51721152157/job/159887883776) passed. Its [Python discovery step](../../../.github/workflows/verify.yml) includes the offline synthetic suites and [mocked provisioning tests](../../../tests/test_multi_provision.py). All 26 synthetic checks and 15 provisioning checks passed locally without Docker or vault credentials. The [seed helper](../../../dev/vaultwarden/seed/Cargo.toml) remains a separate developer build outside the desktop and default CI.
+
+[Issue #22](https://github.com/deephatch/deephatch/issues/22) records the five-item pilot and repeat read with the earlier helper. Setup used two approved temporary registration windows. The [operator procedure](design.md#operator-procedure-for-the-disposable-development-project) explains why this leaves the original closed-registration requirement open. Offline tests cover configuration drift and partial teardown. They cannot establish effective runtime hardening, recovery at every boundary, fresh provisioning with the current helper, cross-generation equivalence or a post-reset standing-fixture check and handoff.

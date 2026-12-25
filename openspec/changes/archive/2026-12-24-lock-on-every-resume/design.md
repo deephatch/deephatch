@@ -2,7 +2,7 @@
 
 ## Context
 
-The serialized native owner already runs `VaultService::lock` and rejects stale completions. The desktop preview opens locked. Platform notification adapters, a trusted vault timer, and an unlocked desktop fixture are release follow-ups. [Native vault lifecycle](../../specs/native-vault-lifecycle/spec.md) · [Desktop architecture](../../../docs/deephatch_cross_platform_desktop_client_architecture.md)
+The serialized native owner already runs `VaultService::lock` and rejects stale completions. The desktop preview opens locked. Platform notification adapters, a trusted vault timer, and an unlocked desktop fixture are release follow-ups. [Native vault lifecycle](../../../specs/native-vault-lifecycle/spec.md) · [Desktop architecture](../../../../docs/deephatch_cross_platform_desktop_client_architecture.md)
 
 ## Goals / Non-Goals
 

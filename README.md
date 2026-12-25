@@ -321,6 +321,18 @@ cargo test --manifest-path crates/sdk-development-probe/Cargo.toml --locked --of
 
 This proof covers the narrow offline SDK handoff. It does not exercise sign-in, token validation, UI or secure erasure. The opt-in graph still includes unmaintained `chrono` 0.4.45 ([RUSTSEC-2026-0543](https://rustsec.org/advisories/RUSTSEC-2026-0543)). See [KNOWN_ISSUES.md](KNOWN_ISSUES.md) for the development exception. Keep this probe out of the default jobs and production manifests.
 
+### Check HOTP field preservation offline
+
+With the pinned SDK dependencies cached, run the [synthetic storage check](openspec/changes/probe-hotp-storage/design.md).
+
+```sh
+cargo test --manifest-path crates/sdk-development-probe/Cargo.toml --locked --offline --features sdk-development-probe --test offline_sdk_probe hotp_tests
+```
+
+The probe encrypts and decrypts a fictional HOTP marker in `Login.totp` before and after changing only the username. It checks every byte, including leading zeros and counter digits beyond JavaScript’s safe integer range. It rejects changed, missing and undecryptable fields without displaying their contents.
+
+The marker contains an unusable secret placeholder. This test provides no counter authority and exercises no code generation, counter advancement, service sync or import. HOTP remains unsupported.
+
 ### Verify an encrypted Secure Note copy after restart
 
 With the same pinned SDK dependencies cached, run this offline test.
