@@ -23,6 +23,7 @@
 - [x] 4.1 Add the developer-only SDK helper, dedicated Compose definition, bounded opt-in registration and read-back, ownership guards and serialized teardown.
 - [x] 4.2 Exercise offline approval, configuration drift, restoration, read-only repetition, ID verification, consumer ownership, symlink and partial teardown tests in `tests/test_multi_provision.py`.
 - [ ] 4.3 Qualify the checked-in workflow and updated SDK on a fresh disposable project, compare two generations after an authorized guarded reset and recheck standing fixture isolation. The earlier pilot remains separate evidence.
+- [x] 4.4 Exercise the real TLS generator in a temporary home. Keep the CA serial file with the disposable signing material and verify that the three published files pass private state inspection.
 
 ## Verification boundary
 

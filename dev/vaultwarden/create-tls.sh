@@ -26,7 +26,7 @@ printf '%s\n' 'basicConstraints=critical,CA:FALSE' \
     'keyUsage=critical,digitalSignature,keyEncipherment' 'extendedKeyUsage=serverAuth' \
     'subjectAltName=IP:127.0.0.1' > "$work/server.ext"
 openssl x509 -req -sha256 -days 30 -in "$work/server.csr" \
-    -CA "$work/tls/ca.crt" -CAkey "$work/ca.key" -CAcreateserial \
+    -CA "$work/tls/ca.crt" -CAkey "$work/ca.key" -CAserial "$work/ca.srl" -CAcreateserial \
     -extfile "$work/server.ext" -out "$work/tls/server.crt"
 openssl verify -purpose sslserver -CAfile "$work/tls/ca.crt" "$work/tls/server.crt"
 mv "$work/tls" "$tls"
