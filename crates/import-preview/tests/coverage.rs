@@ -49,11 +49,30 @@ fn published_categories_and_review_only_rows_have_distinct_verified_identifiers(
         ] {
             assert!(!text.trim().is_empty());
         }
-        let creatable = matches!(label, "Secure Note" | "Credit Card" | "Identity" | "Login");
+        let creatable = matches!(
+            label,
+            "Secure Note" | "Credit Card" | "Identity" | "Login" | "Password"
+        );
         assert_eq!(row.category.sample_creatable(), creatable);
         assert_eq!(row.creation == "Session only", creatable);
     }
     assert_eq!(ids.len(), 21);
+}
+
+#[test]
+fn standalone_password_is_a_masked_session_editor_only() {
+    let row = Category::Password.coverage();
+    assert_eq!(row.display, "Masked offline sample with explicit reveal");
+    assert_eq!(row.creation, "Session only");
+    assert_eq!(row.preservation, "Keep the source · no transfer");
+    assert_ne!(row.category, Category::Login);
+    assert_eq!(
+        CATEGORIES
+            .iter()
+            .filter(|row| row.category.sample_creatable())
+            .count(),
+        5
+    );
 }
 
 #[test]

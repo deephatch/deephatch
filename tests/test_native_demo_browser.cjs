@@ -222,6 +222,7 @@ test("local login clears input on blur, failure, pending lock and successful unl
     assert.equal(await page.evaluate(() => window.attempts), 0);
     assert.equal(await password.getAttribute("type"), "password");
     assert.equal(await password.getAttribute("autocomplete"), "off");
+    assert.equal(await page.locator('#draft-kind option[value="sample_password"], #draft-password').count(), 0);
     await password.fill("old");
     await page.evaluate(() => window.dispatchEvent(new Event("blur")));
     assert.equal(await password.inputValue(), "");
@@ -518,6 +519,11 @@ test("sample item composer validates, selects, masks and purges on lock", { skip
             .map(({ id, title, kind }) => ({ id, title, kind }));
           if (command === "demo_reveal" && fields.id === copy?.id) return { fields: [], ...copy };
           if (command === "demo_reveal" && fields.id === saved.id) {
+            if (saved.kind === "sample_password") {
+              const { title, kind, id, record } = saved;
+              if (Object.keys(record).length !== 2) throw new Error("extra fields");
+              return { title, kind, id, note: "", fields: [{ label: "Password", value: record.password }] };
+            }
             if (saved.kind !== "sample_login") return { fields: [], ...saved };
             const { title, kind, id, record } = saved;
             return { title, kind, id, note: "", fields: [
@@ -829,14 +835,74 @@ test("sample item composer validates, selects, masks and purges on lock", { skip
     assert.equal(await page.locator("#items li").count(), 0);
     await add.click();
     await type.selectOption("sample_login");
-    await secret.fill("discard on lock");
+    await site.fill("discard");
+    await user.fill("discard");
+    await secret.fill("discard");
     await generator.click();
     await button("Generate").click();
     await button("Regenerate").waitFor();
-    await page.keyboard.press("Escape");
-    await open.waitFor();
+    await page.setViewportSize({ width: 320, height: 530 });
+    await type.selectOption("sample_password");
     await assertClean();
-    await open.click();
+    assert.equal(await site.isVisible(), false);
+    assert.equal(await user.isVisible(), false);
+    assert.equal(await page.locator("#draft-website").isDisabled(), true);
+    assert.equal(await page.locator("#draft-username").isDisabled(), true);
+    assert.equal(await page.locator("#generator").evaluate(el => el.hidden), true);
+    await title.fill("Spare");
+    await secret.fill("   ");
+    await submit.click();
+    assert.equal(await secret.evaluate(el => el === document.activeElement), true);
+    await secret.fill(" first example ");
+    await secret.press("Enter");
+    const showPassword = button("Reveal password");
+    await showPassword.waitFor();
+    await assertClean();
+    assert.equal(await page.locator("#login-mask").isVisible(), true);
+    assert.equal(await page.locator("#otp-card").isVisible(), false);
+    assert.doesNotMatch(await page.locator("body").textContent(), /first example/);
+    await showPassword.press("Enter");
+    await button("Hide password").waitFor();
+    assert.deepEqual(await page.locator("#item-fields dd").allTextContents(), [" first example "]);
+    await button("Hide password").press("Space");
+    assert.equal(await page.locator("#item-fields").textContent(), "");
+    await edit.click();
+    await secret.waitFor();
+    assert.equal(await secret.inputValue(), " first example ");
+    assert.equal(await secret.getAttribute("type"), "password");
+    assert.equal(await duplicate.isVisible(), false);
+    await generator.click();
+    await button("Generate").click();
+    await button("Regenerate").waitFor();
+    assert.equal(await secret.inputValue(), " first example ");
+    assert.equal(await page.locator("#draft-content").evaluate(el => el.scrollWidth <= el.clientWidth), true);
+    await use.press("Enter");
+    assert.equal(await secret.inputValue(), "Ab2!".padEnd(24, "c"));
+    await save.click();
+    await showPassword.waitFor();
+    await assertClean();
+    await showPassword.click();
+    await page.getByText("Ab2!".padEnd(24, "c"), { exact: true }).waitFor();
+    await edit.click();
+    await remove.click();
+    await button("Remove item").click();
+    await page.waitForFunction(() => window.removed === 3 && document.activeElement.id === "search");
+    await assertClean();
+    assert.equal(await page.locator("#items li").count(), 0);
+    await page.setViewportSize({ width: 450, height: 540 });
+    for (const kind of ["sample_password", "sample_login"]) {
+      await add.click();
+      await type.selectOption(kind);
+      await secret.fill("discard on lock");
+      await generator.click();
+      await button("Generate").click();
+      await button("Regenerate").waitFor();
+      await page.keyboard.press("Escape");
+      await open.waitFor();
+      await assertClean();
+      assert.equal(await page.locator("#generation-status").textContent(), "");
+      await open.click();
+    }
     await add.click();
     await type.selectOption("identity");
     await alias.fill("discard");
@@ -991,7 +1057,7 @@ test("opt-in sample preview imports only selected items, once per source and ord
       await page.setViewportSize({ width, height: width === 320 ? 530 : 580 });
       await button("New Item").click();
       const composer = page.locator("#composer");
-      for (const kind of ["card", "identity", "sample_login", "secure_note"]) {
+      for (const kind of ["card", "identity", "sample_login", "sample_password", "secure_note"]) {
         await page.getByLabel("Item type").selectOption(kind);
         assert.equal(await composer.locator("#draft-content").evaluate(el => el.scrollWidth <= el.clientWidth), true);
         const last = composer.locator("[data-kind]:visible :is(input,textarea):visible").last();

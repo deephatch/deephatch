@@ -148,6 +148,7 @@
           <select autocomplete="off" id="draft-kind" aria-describedby="type-hint">
             <option value="secure_note">Secure note</option>
             <option value="sample_login">Login</option>
+            <option value="sample_password">Password</option>
             <option value="card">Card</option>
             <option value="identity">Identity</option>
           </select>
@@ -157,10 +158,10 @@
             <textarea autocomplete="off" id="draft-note" required rows="5" maxlength="8193" spellcheck="false" autocorrect="off" aria-describedby="compose-error"></textarea>
           </div>
           <template id="login-template">
-            <div class="draft-fields" data-kind="sample_login" hidden>
-              <p id="login-hint">Use fictional details only. Enter a site name like “garden” for garden.example.invalid. This sample cannot sign you in.</p>
-              <label>Site name<input id="draft-website" required maxlength="33" autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="off" aria-describedby="login-hint compose-error"></label>
-              <label>Fictional username<input id="draft-username" required maxlength="33" autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="off" aria-describedby="login-hint compose-error"></label>
+            <div id="credential-draft" class="draft-fields" data-kind="sample_login" hidden>
+              <p id="login-hint"></p>
+              <label data-login-only>Site name<input id="draft-website" required maxlength="33" autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="off" aria-describedby="login-hint compose-error"></label>
+              <label data-login-only>Fictional username<input id="draft-username" required maxlength="33" autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="off" aria-describedby="login-hint compose-error"></label>
               <label>Fictional password<input id="draft-password" type="password" required maxlength="129" autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="off" aria-describedby="login-hint compose-error"></label>
               <button type="button" class="button button-quiet" id="open-generator" aria-controls="generator" aria-expanded="false">Generate password</button>
               <section id="generator" hidden aria-label="Password generator">

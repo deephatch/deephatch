@@ -119,6 +119,7 @@ struct Summary<'a> {
 fn kind_name(kind: BrowseItemKind) -> &'static str {
     match kind {
         BrowseItemKind::Record(RecordKind::SampleLogin) => "sample_login",
+        BrowseItemKind::Record(RecordKind::SamplePassword) => "sample_password",
         BrowseItemKind::Record(RecordKind::Card) => "card",
         BrowseItemKind::Record(RecordKind::Identity) => "identity",
         BrowseItemKind::SecureNote => "secure_note",

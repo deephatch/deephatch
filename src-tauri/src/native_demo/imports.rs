@@ -926,6 +926,26 @@ mod tests {
     }
 
     #[test]
+    fn standalone_password_editor_does_not_authorize_any_import_row() {
+        for source in [ImportSource::OnePassword, ImportSource::Bitwarden] {
+            for ordinal in 1..=8 {
+                for kind in ["password", "sample_password"] {
+                    for mapping in [kind, "login", "secure_note"] {
+                        let row = ImportRow {
+                            collision: false,
+                            ordinal,
+                            kind,
+                            mapping,
+                            omissions: vec![],
+                        };
+                        assert!(row.eligible(source).is_none());
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn login_requires_the_exact_clean_row_and_native_record_shape() {
         let (mut owner, session) = opened();
         for source in [ImportSource::OnePassword, ImportSource::Bitwarden] {
@@ -1199,6 +1219,7 @@ mod tests {
     fn successful_record_creation_invalidates_an_outstanding_preview() {
         let (mut owner, session) = opened();
         for record in [
+            json!({"kind":"sample_password","password":"synthetic-only"}),
             json!({"kind":"card","holder":"Example","digits":"1234","month":"12","year":"2030"}),
             json!({"kind":"identity","first":"Test","last":"Example","alias":"test"}),
         ] {

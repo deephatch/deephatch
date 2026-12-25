@@ -13,6 +13,9 @@ struct RecordArgs<'a> {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum Draft<'a> {
+    SamplePassword {
+        password: &'a str,
+    },
     SampleLogin {
         website: &'a str,
         username: &'a str,
@@ -53,6 +56,10 @@ pub(super) fn validated_record(id: String, title: &str, draft: Draft<'_>) -> Opt
         return None;
     }
     let (kind, fields) = match draft {
+        Draft::SamplePassword { password } if clean(password) => (
+            RecordKind::SamplePassword,
+            vec![("password".into(), password.into())],
+        ),
         Draft::SampleLogin {
             website,
             username,
@@ -219,6 +226,74 @@ mod tests {
                 .len(),
             6
         );
+    }
+
+    #[test]
+    fn standalone_password_is_private_until_selected_and_revealed() {
+        let mut owner = DemoOwner {
+            document_ready: true,
+            ..DemoOwner::default()
+        };
+        let opened = owner.unlock().unwrap();
+        let session = opened["session"].as_str().unwrap();
+        let request = json!({"session":session,"title":"Practice","record":{
+            "kind":"sample_password","password":" fictional-phrase "}});
+        assert!(create(&mut owner, request.clone(), false).is_none());
+        for record in [
+            json!({"kind":"sample_password"}),
+            json!({"kind":"password","password":"example"}),
+            json!({"kind":"sample_password","password":7}),
+            json!({"kind":"sample_password","password":"  "}),
+            json!({"kind":"sample_password","password":"x\u{0085}"}),
+            json!({"kind":"sample_password","password":"é".repeat(65)}),
+            json!({"kind":"sample_password","password":"example","username":"extra"}),
+            json!({"kind":"sample_password","password":"example","website":"extra"}),
+            json!({"kind":"sample_password","password":"example","otp":"extra"}),
+        ] {
+            let mut invalid = request.clone();
+            invalid["record"] = record;
+            assert!(create(&mut owner, invalid, true).is_none());
+        }
+        let id = create(&mut owner, request.clone(), true).unwrap();
+        let id = id.as_str().unwrap();
+        assert_eq!(
+            owner.search(session, "fictional-phrase").unwrap(),
+            json!([])
+        );
+        assert_eq!(
+            owner.search(session, "practice").unwrap(),
+            json!([{"id":id,"title":"Practice","kind":"sample_password"}])
+        );
+        assert!(owner.reveal(session, id).is_none());
+        owner.select(session, id).unwrap();
+        let detail = owner.reveal(session, id).unwrap();
+        assert_eq!(
+            detail["fields"],
+            json!([{"label":"Password","value":" fictional-phrase "}])
+        );
+        assert_eq!(detail["note"], "");
+        assert_eq!(detail["kind"], "sample_password");
+        let item = json!({"session":session,"id":id});
+        let revision = owner.edit(edits::Action::Begin, &item).unwrap();
+        let update = json!({"session":session,"id":id,"revision":revision["revision"],
+                            "title":"Changed","record":request["record"]});
+        owner.lock();
+        assert!(owner.reveal(session, id).is_none());
+        let next = owner.unlock().unwrap();
+        let next = next["session"].as_str().unwrap();
+        assert!(owner.edit(edits::Action::Update, &update).is_none());
+        assert_eq!(owner.search(next, "Practice").unwrap(), json!([]));
+        assert!(owner.select(next, id).is_none());
+        assert!(create(&mut owner, request, true).is_none());
+        let mut body = json!({"session":next,"title":"Boundary","record":{"kind":"sample_password","password":"é".repeat(64)}});
+        assert!(create(&mut owner, body.clone(), true).is_some());
+        for options in [
+            json!({"session":next,"mode":"password","length":64,"digits":true,"symbols":true}),
+            json!({"session":next,"mode":"passphrase","words":12}),
+        ] {
+            body["record"]["password"] = owner.generate_password(&options).unwrap();
+            assert!(create(&mut owner, body.clone(), true).is_some());
+        }
     }
 
     #[test]

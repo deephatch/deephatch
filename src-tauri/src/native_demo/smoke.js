@@ -432,6 +432,46 @@
       byId("confirm-remove").click();
       await waitFor(() => !byId("composer").open && rows().length === initialCount + 2 && document.activeElement === search);
       assert(draftEmpty() && rows().every(row => row.dataset.item !== loginId));
+
+      stage = "create";
+      byId("new-note").click();
+      chooseType("sample_password");
+      assert(!secret.disabled && secret.type === "password" && byId("draft-website").disabled &&
+        byId("draft-username").disabled && !byId("draft-username").getClientRects().length);
+      byId("draft-title").value = "Spare example";
+      secret.value = " separate example ";
+      byId("save-note").click();
+      await waitFor(() => !byId("composer").open && byId("detail-title").textContent === "Spare example");
+      const passwordId = byId("item-id").textContent;
+      addedRecords.push(passwordId);
+      assert(passwordId.startsWith("session-record-") && document.activeElement.dataset.item === passwordId &&
+        draftEmpty() && !fields.childElementCount && !byId("login-mask").hidden && byId("otp-card").hidden &&
+        reveal.textContent === "Reveal password");
+      reveal.click();
+      await waitFor(() => fields.childElementCount === 2);
+      assert(fields.firstElementChild.textContent === "Password" && fields.lastElementChild.textContent === " separate example ");
+      reveal.click();
+      assert(!fields.childElementCount && !byId("login-mask").hidden);
+      await edit();
+      stage = "edit generator";
+      assert(byId("copy-note").hidden && secret.type === "password" && secret.value === " separate example ");
+      openGenerator.click();
+      generate.click();
+      await waitFor(() => !use.disabled);
+      assert(secret.value === " separate example ");
+      use.click();
+      assert(secret.value.length === 24 && secret.type === "password" && byId("generator").hidden);
+      await update(passwordId, "Updated spare");
+      assert(!byId("login-mask").hidden && !fields.childElementCount);
+      reveal.click();
+      await waitFor(() => fields.childElementCount === 2 && fields.lastElementChild.textContent.length === 24);
+      await edit();
+      stage = "delete";
+      byId("remove-item").click();
+      byId("confirm-remove").click();
+      await waitFor(() => !byId("composer").open && rows().length === initialCount + 2 && document.activeElement === search);
+      assert(draftEmpty() && rows().every(row => row.dataset.item !== passwordId));
+
       rows().find(row => row.dataset.item === created).click();
       await waitFor(() => byId("item-id").textContent === created);
       await edit();
@@ -498,6 +538,11 @@
             toggle.click();
             assert(toggle.textContent === "Hide example" && !example.querySelector("a, input") &&
               [...example.querySelectorAll("dd")].every(node => node.textContent !== "Hidden"));
+            if (picker.value === "Password") {
+              const guide = byId("guide-detail").textContent;
+              assert(guide.includes("Masked offline sample with explicit reveal") && guide.includes("Session only") &&
+                guide.includes("Keep the source · no transfer") && example.textContent.includes("Not included"));
+            }
             if (picker.value === "Login") assert(example.textContent.includes("gallery.example.invalid"));
             if (picker.value === "SSH Key") assert(example.textContent.includes("Demo repository access"));
             if (index === 22) assert(example.textContent.includes("Sample equipment loan"));
@@ -591,7 +636,7 @@
       chooseType("identity");
       assert(!byId("draft-note").value);
       byId("draft-alias").value = "discard";
-      chooseType("sample_login");
+      chooseType("sample_password");
       assert(!byId("draft-alias").value);
       secret.value = "discard";
       openGenerator.click();
