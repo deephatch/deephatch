@@ -141,6 +141,8 @@ python3 -B dev/package_native_demo.py \
 
 If you use a custom Cargo target directory, use its built executable for `--binary`. The helper requires an unused `.app` destination under the checkout's target directory. Open the resulting bundle in Finder.
 
+The existing Ubuntu Desktop build job runs the native sample tests, the import host tests and the separate import wrapper tests and build. It fetches the locked Linux dependencies before running Cargo offline. The renderer controller tests run across the desktop matrix with synthetic IPC. The [sample CI checks](openspec/changes/offline-sample-ci/design.md) leave focus-dependent sample window tests to a logged-in desktop.
+
 ## Preview a synthetic import in the sample vault
 
 This separate debug build includes two built-in examples. It opens no personal exports and makes no server writes. Use the same prerequisites as the native sample.
