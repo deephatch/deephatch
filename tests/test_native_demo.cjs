@@ -490,3 +490,125 @@ test("edit selection, revision and delayed replies cannot cross lock", async () 
     if (phase === "opening") assert.deepEqual(loaded, []);
   }
 });
+
+const sampleLogin = { id: "synthetic-login", title: "Sample login", kind: "sample_login" };
+const sampleCode = { code: "004201", expires_at_ms: 30000 };
+
+async function otpFixture(reply, view = {}) {
+  const f = await fixture({
+    demo_search: () => [sampleLogin, notes[0]],
+    demo_totp: reply,
+  }, true, { allowNotes: true, allowOtp: true, ...view });
+  await f.started;
+  await f.client.unlock();
+  await settled();
+  await f.client.select(sampleLogin.id);
+  return f;
+}
+
+test("one-time codes require an opted-in built-in Login and explicit reveal", async () => {
+  const disabled = await otpFixture(() => sampleCode, { allowOtp: false });
+  await disabled.client.toggleOtp();
+  assert.equal(disabled.commands.some(c => c.command === "demo_totp"), false);
+  const f = await otpFixture(() => sampleCode);
+  assert.equal(f.commands.some(c => c.command === "demo_totp"), false);
+  await f.client.select(notes[0].id);
+  await f.client.toggleOtp();
+  assert.equal(f.commands.some(c => c.command === "demo_totp"), false);
+  await f.client.select(sampleLogin.id);
+  await f.client.toggleOtp();
+  assert.deepEqual(f.commands.at(-1), {
+    command: "demo_totp", fields: { session: "synthetic-session", id: sampleLogin.id },
+  });
+  assert.equal(f.state().otp.seconds, 30);
+  assert.equal(f.state().otp.code, sampleCode.code);
+  assert.deepEqual(f.state().fields, []);
+  f.advance(1000);
+  f.client.pulse();
+  assert.equal(f.state().otp.seconds, 29);
+  await f.client.toggleOtp();
+  assert.equal(f.state().otp, undefined);
+});
+
+test("expiry clears digits without renewal, including a hide click at the boundary", async () => {
+  for (const action of ["pulse", "hide", "timer"]) {
+    let expire;
+    const f = await otpFixture(() => sampleCode, {
+      scheduleExpiry(ms, callback) {
+        assert.equal(ms, 30000);
+        expire = callback;
+      },
+    });
+    await f.client.toggleOtp();
+    for (let n = 0; n < 29; n++) {
+      f.advance(1000);
+      f.client.pulse();
+    }
+    assert.equal(f.state().otp.seconds, 1);
+    f.advance(1000);
+    if (action === "timer") expire();
+    if (action === "pulse") f.client.pulse();
+    if (action === "hide") await f.client.toggleOtp();
+    assert.equal(f.state().otp?.code, undefined);
+    assert.equal(f.commands.filter(c => c.command === "demo_totp").length, 1);
+  }
+});
+
+test("clock rollback locks the vault and delayed code results cannot cross state changes", async () => {
+  for (const change of ["rollback", "hide", "reselect", "search", "details", "lock", "expiry"]) {
+    const gate = deferred();
+    const f = await otpFixture(() => gate.promise);
+    const pending = f.client.toggleOtp();
+    if (change === "rollback") f.advance(-1);
+    if (change === "hide") await f.client.toggleOtp();
+    if (change === "reselect") await f.client.select(sampleLogin.id);
+    if (change === "search") await f.client.search("");
+    if (change === "details") await f.client.toggleReveal();
+    if (change === "lock") f.revoke();
+    if (change === "expiry") {
+      for (let n = 0; n < 30; n++) { f.advance(1000); f.client.pulse(); }
+    }
+    gate.resolve(sampleCode);
+    await pending;
+    assert.equal(f.state().otp?.code, undefined);
+    if (change === "rollback") assert.equal(f.state().phase, "locked");
+  }
+});
+
+test("reject malformed, extra, off-period or expired replies without rendering diagnostics", async () => {
+  let reply;
+  const f = await otpFixture(() => reply);
+  for (reply of [
+    null, { ...sampleCode, extra: "private" }, { ...sampleCode, code: 123456 },
+    { ...sampleCode, code: "12345" }, { ...sampleCode, code: "1234567" },
+    { ...sampleCode, code: "<b>42" }, { ...sampleCode, code: "１２３４５６" },
+    ...[0, -30000, 29999, 60000, "30000", NaN].map(expires_at_ms => ({ ...sampleCode, expires_at_ms })),
+  ]) {
+    await f.client.toggleOtp();
+    assert.deepEqual(f.state().otp, { phase: "error" });
+  }
+});
+
+test("a superseded expiry callback cannot clear a new display, and rollback purges it", async () => {
+  const timers = [];
+  const f = await otpFixture(() => sampleCode, {
+    scheduleExpiry(ms, callback) {
+      const timer = { callback, canceled: false };
+      timers.push(timer);
+      return () => { timer.canceled = true; };
+    },
+  });
+  await f.client.toggleOtp();
+  await f.client.toggleOtp();
+  assert.equal(timers[0].canceled, true);
+  await f.client.toggleOtp();
+  timers[0].callback();
+  assert.equal(f.state().otp.phase, "visible");
+  f.advance(1000);
+  f.client.pulse();
+  f.advance(-1);
+  f.client.pulse();
+  assert.equal(f.state().phase, "locked");
+  assert.equal(f.state().otp, undefined);
+  assert.equal(timers[1].canceled, true);
+});

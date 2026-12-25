@@ -137,6 +137,7 @@ test("packaged renderer supports keyboard selection and clears the DOM on lock",
     await page.keyboard.press("ArrowDown");
     await page.keyboard.press("Enter");
     await page.locator("#login-mask").waitFor();
+    assert.equal(await page.locator("#otp-card").isHidden(), true);
     assert.equal(await page.locator("#edit-item").isHidden(), true);
     const hiddenLogin = async () => {
       assert.doesNotMatch(await page.locator("body").textContent(), /demo\.invalid|sample-user|sample-pass/);
@@ -795,3 +796,102 @@ test("opt-in sample preview imports only confirmed notes, once per source", { sk
     await browser.close();
   }
 });
+
+test("sample code is keyboard accessible, isolated from the password and removed on expiry",
+  { skip: !playwright }, async () => {
+    const browser = await require(playwright).chromium.launch();
+    try {
+      const page = await browser.newPage({ offline: true, viewport: { width: 450, height: 700 } });
+      page.setDefaultTimeout(4000);
+      const errors = [];
+      page.on("pageerror", () => errors.push("page error"));
+      page.on("console", event => { if (event.text().includes("004201")) errors.push("logged code"); });
+      await page.route("**/*", route => {
+        const url = new URL(route.request().url());
+        const asset = files[url.pathname];
+        if (url.origin !== "https://native-demo.test" || !asset) {
+          errors.push("unexpected request");
+          return route.abort();
+        }
+        return route.fulfill({ contentType: asset[1], body: readFileSync(path.join(assets, asset[0])) });
+      });
+      await page.clock.install({ time: new Date(0) });
+      await page.clock.pauseAt(new Date(28000));
+      await page.addInitScript(() => {
+        window.__DEEPHATCH_SAMPLE_NOTES__ = true;
+        window.__DEEPHATCH_IMPORT__ = true;
+        window.__DEEPHATCH_OTP__ = true;
+        window.calls = 0;
+        const login = { id: "synthetic-login", title: "Sample login", kind: "sample_login" };
+        window.__TAURI__ = {
+          event: { listen: async () => {} },
+          core: { async invoke(command) {
+            if (command === "demo_unlock") return { session: "test" };
+            if (command === "demo_search") return [login];
+            if (command === "demo_reveal") return {
+              ...login, note: "", fields: ["Website", "Username", "Password"].map(label =>
+                ({ label, value: "private-" + label })),
+            };
+            if (command === "demo_totp") {
+              window.calls++;
+              return { code: "004201", expires_at_ms: (Math.floor(Date.now() / 30000) + 1) * 30000 };
+            }
+          } },
+        };
+      });
+      await page.goto("https://native-demo.test/");
+      const press = key => page.keyboard.press(key);
+      const focused = page.locator(":focus");
+      const code = page.locator("#otp-code");
+      const hidden = async () => {
+        assert.equal(await code.textContent(), "");
+        assert.equal(await page.locator("#otp-countdown").textContent(), "");
+        assert.doesNotMatch(await page.locator("body").ariaSnapshot(), /004201/);
+      };
+      await page.locator("#unlock").press("Enter");
+      await page.getByText("Sample login", { exact: true }).waitFor();
+      await press("ArrowDown");
+      await press("Enter");
+      await page.getByRole("button", { name: "Reveal code" }).waitFor();
+      await hidden();
+      assert.equal(await page.evaluate(() => window.calls), 0);
+      await press("Tab");
+      await press("Enter");
+      await page.getByText("private-Password").waitFor();
+      await press("Tab");
+      assert.equal(await focused.innerText(), "Reveal code");
+      await press("Space");
+      await code.waitFor();
+      assert.equal(await code.textContent(), "004201");
+      assert.equal(await focused.innerText(), "Hide code");
+      assert.equal(await focused.getAttribute("aria-expanded"), "true");
+      assert.equal(await page.locator("#item-fields").textContent(), "");
+      assert.equal(await page.locator("#otp-countdown").textContent(), "Expires in 2 seconds");
+      assert.equal(await code.evaluate(node => !!node.closest('[role="status"], [aria-live]')), false);
+      await page.clock.runFor(1000);
+      assert.equal(await page.locator("#otp-countdown").textContent(), "Expires in 1 second");
+      await page.clock.runFor(1000);
+      await hidden();
+      assert.equal(await focused.innerText(), "Reveal code");
+      assert.equal(await page.evaluate(() => window.calls), 1);
+      await press("Enter");
+      await code.waitFor();
+      await press("Enter");
+      await hidden();
+      await press("Enter");
+      await code.waitFor();
+      await press("Shift+Tab");
+      await press("Enter");
+      await page.getByText("private-Password").waitFor();
+      await hidden();
+      await press("Tab");
+      await press("Enter");
+      await code.waitFor();
+      await press("Escape");
+      await hidden();
+      assert.equal(await focused.getAttribute("id"), "unlock");
+      assert.deepEqual(errors, []);
+    } finally {
+      await browser.close();
+    }
+  });

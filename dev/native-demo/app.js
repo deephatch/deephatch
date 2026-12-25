@@ -1,6 +1,8 @@
 const commonKinds = Object.freeze({ secure_note: "Secure note", card: "Card", identity: "Identity" });
 const kinds = Object.freeze({ ...commonKinds, sample_login: "Login" });
 const wakeGapMs = 2500;
+const otpPeriodMs = 30000;
+const sampleLogin = row => row?.kind === "sample_login" && row.id === "synthetic-login";
 const emptyState = () => ({
   phase: "locked", query: "", rows: [], search: "idle", selected: null,
   detail: "idle", reveal: "hidden", note: "", fields: [], notice: "",
@@ -89,6 +91,15 @@ export function createDemoSession(bridge, view, now = Date.now) {
   let searchVersion = 0;
   let selectionVersion = 0;
   let revealVersion = 0;
+  let otpVersion = 0;
+  let cancelExpiry;
+
+  function clearOtp(phase) {
+    otpVersion++;
+    cancelExpiry?.();
+    cancelExpiry = undefined;
+    state.otp = phase ? { phase } : undefined;
+  }
   let navigationQueue = Promise.resolve();
   let connected = false;
   let connecting = true;
@@ -97,6 +108,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
   const render = () => view.render(state, { connected, connecting, locking });
 
   const clearSelection = () => {
+    clearOtp();
     selectionVersion++;
     revealVersion++;
     state.selected = null;
@@ -107,6 +119,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
   };
 
   async function lock(message = "", notifyNative = true) {
+    clearOtp();
     clearPassword();
     revision = undefined;
     clearDraft(pendingDraft);
@@ -141,9 +154,19 @@ export function createDemoSession(bridge, view, now = Date.now) {
     const current = now();
     const elapsed = current - lastActivity;
     lastActivity = current;
-    if (elapsed < 0 || elapsed >= wakeGapMs) {
+    if (!Number.isSafeInteger(current) || elapsed < 0 || elapsed >= wakeGapMs) {
       void lock("The vault locked after the window paused.");
       return false;
+    }
+    if (state.otp?.phase === "visible") {
+      const seconds = Math.ceil((state.otp.expires - current) / 1000);
+      if (seconds <= 0) {
+        clearOtp("expired");
+        render();
+      } else if (seconds !== state.otp.seconds) {
+        state.otp.seconds = seconds;
+        view.countdown?.(seconds);
+      }
     }
     return true;
   }
@@ -493,8 +516,49 @@ export function createDemoSession(bridge, view, now = Date.now) {
     render();
   }
 
+  async function toggleOtp() {
+    // A click on Hide must never request a replacement at an expiry boundary.
+    const dismiss = state.otp?.phase === "loading" || state.otp?.phase === "visible";
+    if (!view.allowOtp || !pulse() || state.phase !== "open" || state.detail !== "ready" ||
+        state.composer || state.importPlan || !sampleLogin(state.selected)) return;
+    if (dismiss) {
+      clearOtp();
+      render();
+      return;
+    }
+    // Only one sensitive section may be visible, even with out-of-order IPC.
+    revealVersion++;
+    state.reveal = "hidden";
+    state.fields = [];
+    clearOtp("loading");
+    const request = otpVersion;
+    render();
+    try {
+      const result = await bridge.invoke("demo_totp", { session, id: state.selected.id });
+      if (request !== otpVersion || !pulse()) return;
+      const expires = result?.expires_at_ms;
+      const remaining = expires - lastActivity;
+      if (!Number.isSafeInteger(expires) || expires % otpPeriodMs !== 0 ||
+          remaining <= 0 || remaining > otpPeriodMs || Object.keys(result).length !== 2 ||
+          typeof result.code !== "string" || !/^[0-9]{6}$/.test(result.code)) {
+        throw new Error("Invalid code response");
+      }
+      state.otp = { phase: "visible", code: result.code, expires, seconds: Math.ceil(remaining / 1000) };
+      cancelExpiry = view.scheduleExpiry?.(remaining, () => {
+        if (request !== otpVersion) return;
+        clearOtp("expired");
+        render();
+      });
+    } catch {
+      if (request !== otpVersion || !pulse()) return;
+      clearOtp("error");
+    }
+    render();
+  }
+
   async function toggleReveal() {
     if (!pulse() || state.composer || state.phase !== "open" || state.detail !== "ready" || !state.selected) return;
+    clearOtp();
     const request = ++revealVersion;
     if (state.reveal === "visible" || state.reveal === "loading") {
       state.note = "";
@@ -530,7 +594,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
   }
 
   return {
-    start, unlock, lock, pulse, search, select, toggleReveal, quickAccess,
+    start, unlock, lock, pulse, search, select, toggleReveal, toggleOtp, quickAccess,
     previewImport, closeImport, confirmImport,
     beginNote, cancelNote, saveNote, beginEdit, requestRemoval,
     removeItem: () => finishEdit("demo_delete_item"),
@@ -542,7 +606,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
   };
 }
 
-function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport) {
+function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, otpEnabled) {
   const element = id => doc.getElementById(id);
   const gate = element("gate");
   const workspace = element("workspace");
@@ -711,9 +775,36 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport) 
     item.focus();
   }
 
+  const allowOtp = allowNotes && allowImport && otpEnabled && !local;
+  function countdown(seconds) {
+    element("otp-countdown").textContent = seconds ? "Expires in " + seconds + (seconds === 1 ? " second" : " seconds") : "";
+  }
+
+  function renderOtp(state) {
+    const enabled = allowOtp && state.detail === "ready" && sampleLogin(state.selected);
+    const phase = enabled ? state.otp?.phase : undefined;
+    const visible = phase === "visible";
+    element("otp-card").hidden = !enabled;
+    const button = element("otp-toggle");
+    button.setAttribute("aria-expanded", String(visible));
+    button.textContent = visible ? "Hide code" : phase === "loading" ? "Cancel code" : "Reveal code";
+    element("otp-content").hidden = !visible;
+    element("otp-code").textContent = visible ? state.otp.code : "";
+    countdown(visible ? state.otp.seconds : 0);
+    element("otp-status").textContent = {
+      expired: "Code expired. Reveal a new code when needed.",
+      loading: "Getting a sample code…",
+      error: "Code unavailable. Try again.",
+    }[phase] ?? "";
+  }
+
   return {
     quickButton,
-    allowNotes, allowImport,
+    allowNotes, allowImport, allowOtp, countdown,
+    scheduleExpiry(ms, expire) {
+      const timer = setTimeout(expire, ms);
+      return () => clearTimeout(timer);
+    },
     focusCreated(id) {
       if (doc.hasFocus()) focusItem([...list.querySelectorAll("button")].find(row => row.dataset.item === id));
     },
@@ -834,7 +925,8 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport) 
       element("placeholder-description").hidden = state.detail !== "idle" || !state.rows.length;
       element("detail-status").textContent = state.detail === "error" ? "Couldn’t select that item. Try again." : "";
 
-      const login = ready && state.selected.kind === "sample_login";
+      renderOtp(state);
+      const login = ready && sampleLogin(state.selected);
       const subject = login ? "login and password" : note ? "note" :
         ready ? kinds[state.selected.kind].toLowerCase() + " details" : "";
       const revealed = ready && state.reveal === "visible";
@@ -876,7 +968,8 @@ function mount(win) {
   const ipc = win.__TAURI__;
   const view = createView(doc, win.__DEEPHATCH_LOCAL__ === true, win.__DEEPHATCH_QUICK__, win.__DEEPHATCH_IDLE__,
     win.__DEEPHATCH_SAMPLE_NOTES__ === true && win.__DEEPHATCH_LOCAL__ !== true,
-    win.__DEEPHATCH_IMPORT__ === true && win.__DEEPHATCH_LOCAL__ !== true);
+    win.__DEEPHATCH_IMPORT__ === true && win.__DEEPHATCH_LOCAL__ !== true,
+    win.__DEEPHATCH_OTP__ === true);
   const demo = createDemoSession({
     invoke: (command, fields) => ipc.core.invoke(command, fields),
     listen: (event, callback) => ipc.event.listen(event, callback),
@@ -886,6 +979,7 @@ function mount(win) {
   const workspace = doc.getElementById("workspace");
   const button = id => doc.getElementById(id);
 
+  button("otp-toggle").addEventListener("click", () => { void demo.toggleOtp(); });
   button("sample-import").addEventListener("click", () => { void demo.previewImport("one_password"); });
   button("import-source").addEventListener("change", event => { void demo.previewImport(event.target.value); });
   button("import-dialog").addEventListener("cancel", event => { event.preventDefault(); void demo.lock(); });

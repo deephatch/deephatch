@@ -50,6 +50,11 @@ mod edits;
 pub mod imports;
 #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
 mod notes;
+#[cfg(all(
+    feature = "sample-otp-host",
+    not(any(feature = "native-local-host", feature = "native-search-smoke"))
+))]
+pub mod otp;
 #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
 mod records;
 
@@ -163,6 +168,11 @@ struct DemoOwner {
         not(any(feature = "native-local-host", feature = "native-search-smoke"))
     ))]
     import_backend: Option<imports::ImportBackend>,
+    #[cfg(all(
+        feature = "sample-otp-host",
+        not(any(feature = "native-local-host", feature = "native-search-smoke"))
+    ))]
+    otp_backend: Option<otp::Provider>,
     vault: VaultService<(), BrowseCollection, ()>,
     session: Option<DemoSession>,
     document_ready: bool,
@@ -408,6 +418,11 @@ enum Command {
         not(any(feature = "native-local-host", feature = "native-search-smoke"))
     ))]
     Import(imports::Action),
+    #[cfg(all(
+        feature = "sample-otp-host",
+        not(any(feature = "native-local-host", feature = "native-search-smoke"))
+    ))]
+    Totp,
     #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
     CreateRecord,
     #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
@@ -458,6 +473,11 @@ impl Command {
                 not(any(feature = "native-local-host", feature = "native-search-smoke"))
             ))]
             "demo_import_note" => Self::Import(imports::Action::Confirm),
+            #[cfg(all(
+                feature = "sample-otp-host",
+                not(any(feature = "native-local-host", feature = "native-search-smoke"))
+            ))]
+            "demo_totp" => Self::Totp,
             #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
             "demo_create_record" => Self::CreateRecord,
             #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
@@ -495,6 +515,11 @@ impl Command {
                 not(any(feature = "native-local-host", feature = "native-search-smoke"))
             ))]
             Self::Import(action) => owner.import(action, body),
+            #[cfg(all(
+                feature = "sample-otp-host",
+                not(any(feature = "native-local-host", feature = "native-search-smoke"))
+            ))]
+            Self::Totp => owner.totp(body),
             #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
             Self::CreateRecord => owner.create_record(body),
             #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
@@ -647,6 +672,20 @@ fn launch(state: DemoState, context: tauri::Context<tauri::Wry>) -> tauri::Resul
             } else {
                 window
             };
+            #[cfg(all(
+                feature = "sample-otp-host",
+                not(any(feature = "native-local-host", feature = "native-search-smoke"))
+            ))]
+            let window = if app
+                .state::<DemoState>()
+                .owner
+                .lock()
+                .is_ok_and(|owner| owner.otp_backend.is_some())
+            {
+                window.initialization_script("window.__DEEPHATCH_OTP__ = true;")
+            } else {
+                window
+            };
             #[cfg(feature = "native-local-host")]
             let window = if app.state::<DemoState>().backend.is_some() {
                 window.initialization_script(format!(
@@ -705,9 +744,16 @@ mod tests {
     const NORTH: &str = "synthetic-note-north";
     const SOUTH: &str = "synthetic-note-south";
 
+    #[cfg(not(feature = "sample-otp-host"))]
+    #[test]
+    fn otp_requires_the_separate_feature() {
+        assert!(Command::parse("demo_totp").is_none());
+    }
+
     #[cfg(any(feature = "native-local-host", feature = "native-search-smoke"))]
     #[test]
     fn creation_is_absent_from_read_only_builds() {
+        assert!(Command::parse("demo_totp").is_none());
         assert!(Command::parse("demo_create_note").is_none());
         assert!(Command::parse("demo_create_record").is_none());
         for name in [

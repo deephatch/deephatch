@@ -167,6 +167,25 @@ cargo test --locked --manifest-path src-tauri/Cargo.toml --features sample-impor
 cargo run --locked --manifest-path src-tauri/sample-import/Cargo.toml --features sample-import-smoke
 ```
 
+## Try a synthetic one-time code
+
+This private debug build includes the sample import examples. It uses a predictable public test vector and cannot protect an account. It accepts no seed or real credentials. The separate SDK graph retains the [chrono advisory](KNOWN_ISSUES.md). Keep this developer build out of app bundles and releases.
+
+```sh
+cargo run --locked --manifest-path src-tauri/sample-otp/Cargo.toml --features sample-otp
+```
+
+Unlock the sample vault, select **Sample login** and choose **Reveal code**. The six digits expire on the next 30-second boundary. Choose **Hide code** to clear them sooner. Search, selection changes and lock also clear the display. Revealing the code hides the other Login fields. There is no automatic renewal, clipboard action or counter-based HOTP support.
+
+Run the tests below from the repository root. The last command opens a native window and requires a focused graphical session.
+
+```sh
+cargo test --locked --manifest-path crates/synthetic-totp/Cargo.toml --features synthetic-totp
+cargo test --locked --manifest-path src-tauri/Cargo.toml --lib --features sample-otp-host
+cargo test --locked --manifest-path src-tauri/sample-otp/Cargo.toml --features sample-otp
+cargo run --locked --manifest-path src-tauri/sample-otp/Cargo.toml --features sample-otp-smoke
+```
+
 ## Try the local Vaultwarden client on macOS
 
 Use **DeepHatch Local Vault** only with the five-item synthetic fixture from [#22](https://github.com/deephatch/deephatch/issues/22). This separate debug build links the pinned Bitwarden SDK under the [development exception](KNOWN_ISSUES.md). It has no server picker and no write commands. Never enter a personal password. To explore without configuring a server, [use the sample vault](#run-the-native-sample-vault-on-macos).

@@ -34,6 +34,7 @@
     byId("item-id").textContent === "" && byId("detail-title").textContent === "" &&
     byId("note-body").hidden && byId("note-body").textContent === "" &&
     byId("revealed-content").hidden && !byId("item-fields").childElementCount &&
+    byId("otp-card").hidden && !byId("otp-code").textContent && !byId("otp-countdown").textContent &&
     (!live || byId("password").value === "");
   const open = async () => {
     if (live) {
@@ -52,6 +53,7 @@
     const controls = [
       "gate", "workspace", "lock", "unlock", "items", "search", "item-id",
       "detail-title", "note-body", "reveal", "revealed-content", "item-fields",
+      "otp-card", "otp-code", "otp-toggle", "otp-countdown",
     ];
     await waitFor(() => controls.every((id) => byId(id)));
 
@@ -93,13 +95,29 @@
         fields.lastElementChild.textContent && reveal.textContent === "Hide login and password");
       reveal.click();
       assert(!fields.childElementCount && !byId("login-mask").hidden);
+      stage = "otp";
+      const enabled = window.__DEEPHATCH_OTP__ === true;
+      assert(byId("otp-card").hidden === !enabled && !byId("otp-code").textContent);
+      if (enabled) {
+        // Avoid crossing a time window during the quick reveal/hide check.
+        if (Date.now() % 30000 > 29000) await waitFor(() => Date.now() % 30000 < 2000);
+        const toggle = byId("otp-toggle");
+        toggle.focus();
+        toggle.click();
+        await waitFor(() => /^[0-9]{6}$/.test(byId("otp-code").textContent));
+        assert(document.activeElement === toggle && byId("otp-countdown").textContent &&
+          !fields.childElementCount && !byId("login-mask").hidden);
+        toggle.click();
+        assert(!byId("otp-code").textContent && !byId("otp-countdown").textContent);
+      }
+      stage = "reveal";
     }
     for (const kind of ["card", "identity"]) {
       const row = rows().find(item => item.querySelector(".item-title").textContent === "Sample " + kind);
       row.click();
       await waitFor(() => byId("item-id").textContent === row.dataset.item);
       assert(byId("edit-item").hidden);
-      assert(!fields.childElementCount && reveal.textContent === "Reveal " + kind + " details");
+      assert(byId("otp-card").hidden && !fields.childElementCount && reveal.textContent === "Reveal " + kind + " details");
       reveal.click();
       await waitFor(() => reveal.getAttribute("aria-expanded") === "true");
       assert(byId("note-body").hidden && !byId("note-body").textContent);

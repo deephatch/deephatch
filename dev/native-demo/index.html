@@ -67,6 +67,19 @@
               <dl id="item-fields" class="item-fields" hidden></dl>
             </div>
           </article>
+          <article id="otp-card" class="note-card" aria-labelledby="otp-title" hidden>
+            <div class="note-toolbar">
+              <h2 id="otp-title">One-time code</h2>
+              <button id="otp-toggle" class="button button-quiet" type="button" aria-controls="otp-content"
+                aria-expanded="false" aria-describedby="otp-warning">Reveal code</button>
+            </div>
+            <div id="otp-content" hidden>
+              <span id="otp-code" dir="ltr"></span>
+              <span id="otp-countdown" role="timer" aria-live="off"></span>
+            </div>
+            <p id="otp-status" class="note-status" role="status"></p>
+            <p id="otp-warning">Public example only. Never use this code for a real account.</p>
+          </article>
           <button type="button" id="edit-item" class="button button-quiet" aria-haspopup="dialog" hidden>Edit item</button>
         </div>
         <div id="detail-placeholder" class="detail-placeholder">

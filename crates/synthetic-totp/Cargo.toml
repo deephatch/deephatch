@@ -1,0 +1,16 @@
+[package]
+name = "deephatch-synthetic-totp"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.94.0"
+license = "GPL-3.0-only"
+publish = false
+
+[features]
+synthetic-totp = ["dep:bitwarden-vault"]
+
+[dependencies]
+bitwarden-vault = { git = "https://github.com/bitwarden/sdk-internal", rev = "3523f624a9a24591748b4affb28a9c77963ce9b1", default-features = false, optional = true }
+
+[lints.rust]
+unsafe_code = "forbid"

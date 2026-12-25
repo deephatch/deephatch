@@ -335,6 +335,21 @@ h1, h2, p { margin: 0; }
 .note-status:empty { display: none; }
 .note-body { color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; min-height: 74px; }
 
+#otp-card { margin-top: 14px; }
+#otp-content {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 14px 16px 0;
+  font-variant-numeric: tabular-nums;
+}
+#otp-code { font: 650 26px/1.2 ui-monospace, monospace; letter-spacing: .14em; color: var(--accent); }
+#otp-countdown { font-size: 13px; font-weight: 600; }
+#otp-warning { padding: 12px 16px; font-size: 12px; line-height: 1.5; color: var(--muted); }
+#otp-status { padding-bottom: 0; }
+
 .item-fields { margin: 0; padding-inline: 16px; overflow-wrap: anywhere; }
 .item-fields dt { padding-top: 14px; color: var(--muted); font-size: 12px; font-weight: 650; }
 .item-fields dd {
