@@ -38,6 +38,8 @@
     byId("note-body").hidden && byId("note-body").textContent === "" &&
     byId("revealed-content").hidden && !byId("item-fields").childElementCount &&
     byId("otp-card").hidden && !byId("otp-code").textContent && !byId("otp-countdown").textContent &&
+    byId("receipt-banner").hidden && !byId("receipt-summary").textContent && !byId("receipt-rows").childElementCount &&
+    !byId("receipt-dialog").open &&
     (live ? byId("password").value === "" : byId("type-filter")?.value === "");
   let stage = "required DOM";
   let lockEvents = 0;
@@ -662,6 +664,21 @@
           confirm.click();
           await waitFor(() => byId("detail-title").textContent === name + " sample card");
           assert(!fields.childElementCount && document.activeElement.dataset.item === byId("item-id").textContent);
+          stage = "receipt";
+          const review = byId("review-import");
+          assert(!byId("receipt-banner").hidden && byId("receipt-summary").textContent === "2 added from " + name);
+          review.click();
+          const receipt = byId("receipt-dialog");
+          await waitFor(() => receipt.open && document.activeElement === byId("receipt-reading"));
+          const statuses = [...receipt.querySelectorAll(".receipt-outcome")].map(node => node.textContent);
+          const prior = "Added earlier this session";
+          assert(statuses.join() === [one ? prior : "Blocked", one ? "Blocked" : prior,
+            "Blocked", "Blocked", "Added now", "Added now", "Not selected"].join());
+          assert(receipt.textContent.includes(one ? "HOTP" : "TOTP") && receipt.textContent.includes("passkeys") &&
+            !receipt.textContent.includes("session-") && !receipt.textContent.includes(name + " sample"));
+          byId("receipt-close").click();
+          assert(!receipt.open && document.activeElement === review && !byId("receipt-rows").childElementCount);
+          stage = "import";
           reveal.click();
           await waitFor(() => fields.textContent.includes("000000000000" + (one ? "1405" : "2607")));
           if (one) {

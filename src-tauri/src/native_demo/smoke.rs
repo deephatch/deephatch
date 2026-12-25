@@ -56,6 +56,7 @@ fn lock_labels(payload: &str) -> Option<(&'static str, &'static str)> {
         "copy",
         "delete",
         "import",
+        "receipt",
         "edit begin",
         "edit draft",
         "edit save",
@@ -88,6 +89,8 @@ fn lock_labels(payload: &str) -> Option<(&'static str, &'static str)> {
 
 #[test]
 fn unexpected_lock_diagnostics_only_accept_known_labels() {
+    assert_eq!(lock_labels("receipt|blur"), Some(("receipt", "blur")));
+    assert_eq!(lock_labels("receipt|private"), None);
     assert_eq!(lock_labels("edit draft|blur"), Some(("edit draft", "blur")));
     assert_eq!(lock_labels("filter|blur"), Some(("filter", "blur")));
     for payload in [
@@ -224,6 +227,7 @@ pub(super) fn document_title_changed(window: WebviewWindow, title: String) {
         "DeepHatch native demo smoke: failed copy" => finish(app, false, "copy"),
         "DeepHatch native demo smoke: failed delete" => finish(app, false, "delete"),
         "DeepHatch native demo smoke: failed import" => finish(app, false, "import"),
+        "DeepHatch native demo smoke: failed receipt" => finish(app, false, "receipt"),
         "DeepHatch native demo smoke: failed otp" => finish(app, false, "otp"),
         "DeepHatch native demo smoke: failed lock" => finish(app, false, "lock"),
         "DeepHatch native demo smoke: failed stale unlock" => finish(app, false, "stale unlock"),

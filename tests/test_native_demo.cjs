@@ -1137,3 +1137,102 @@ test("type filter drops late reveal and stale results, then clears on lock", asy
   assert.equal(f.state().filter, "");
   assert.deepEqual(f.state().rows, []);
 });
+
+test("receipt tracks only verified outcomes, clears on uncertain writes and never contains item data", async () => {
+  const card = { id: "session-record-" + "a".repeat(32), title: "Private", kind: "card" };
+  const identity = { ...card, id: "session-record-" + "b".repeat(32), kind: "identity" };
+  const plan = importPlan();
+  plan.rows[0].imported = true;
+  let response = [identity.id, card.id];
+  let rows = [];
+  const f = await fixture({
+    demo_search: () => rows,
+    demo_import_preview: () => plan,
+    demo_import_note: () => { rows = [card, identity]; return response; },
+  }, true, { focusCreated() {} });
+  await f.started;
+  await f.client.unlock();
+  await settled();
+  await f.client.previewImport("one_password");
+  await f.client.confirmImport([6, 5]);
+  assert.equal(f.state().selected.id, identity.id);
+  assert.equal(f.state().reveal, "hidden");
+  const receipt = f.state().receipt;
+  assert.deepEqual(receipt.rows.map(row => row.outcome), ["earlier", "blocked", "blocked", "blocked", "added", "added", "skipped"]);
+  assert.doesNotMatch(JSON.stringify(receipt), /Private|session-|a{32}|b{32}|preview|collision/);
+  const before = f.commands.length;
+  f.client.reviewImport();
+  f.client.closeImport();
+  assert.equal(f.commands.length, before);
+  assert.equal(f.state().selected.id, identity.id);
+  await f.client.previewImport("one_password");
+  response = [];
+  await f.client.confirmImport([7]);
+  assert.equal(f.state().importPlan.phase, "unconfirmed");
+  assert.equal(f.state().receipt, undefined);
+});
+
+test("no receipt for missing, reused, swapped or revoked refreshed records", async () => {
+  const card = { id: "session-record-" + "c".repeat(32), title: "Private", kind: "card" };
+  const login = { ...card, id: "session-record-" + "d".repeat(32), kind: "sample_login" };
+  for (const mode of ["missing", "reused", "swapped", "locked"]) {
+    const refresh = deferred();
+    let confirmed = false;
+    const f = await fixture({
+      demo_search: () => confirmed ? refresh.promise : mode === "reused" ? [card] : [],
+      demo_import_preview: importPlan,
+      demo_import_note: () => { confirmed = true; return mode === "swapped" ? [login.id, card.id] : [card.id, login.id]; },
+    }, true);
+    await f.started;
+    await f.client.unlock();
+    await settled();
+    await f.client.previewImport("one_password");
+    const pending = f.client.confirmImport([5, 7]);
+    await settled();
+    if (mode === "locked") f.revoke();
+    refresh.resolve(mode === "missing" ? [card] : [card, login]);
+    await pending;
+    assert.equal(f.state().receipt, undefined);
+    assert.equal(f.commands.some(c => c.command === "demo_select"), false);
+  }
+});
+
+test("receipt disappears on edits, removals and lock during review", async () => {
+  for (const operation of ["edit", "remove", "lock"]) {
+    const note = { id: "session-note-" + "d".repeat(32), title: "Example", kind: "secure_note" };
+    let saved = false;
+    const write = deferred();
+    const f = await fixture({
+      demo_search: () => saved ? [note] : [],
+      demo_import_preview: importPlan,
+      demo_import_note: () => { saved = true; return [note.id]; },
+      demo_begin_edit: () => ({ title: note.title, kind: note.kind, revision: "e".repeat(32), note: "Text" }),
+      demo_update_item: () => write.promise,
+      demo_delete_item: () => write.promise,
+    }, true, {
+      allowNotes: true, focusCreated() {}, fillEdit() {},
+      readDraft: () => ({ title: note.title, note: "Revised" }),
+    });
+    await f.started;
+    await f.client.unlock();
+    await settled();
+    await f.client.previewImport("one_password");
+    await f.client.confirmImport([1]);
+    assert.equal(f.state().receipt.source, "one_password");
+    if (operation === "lock") {
+      f.client.reviewImport();
+      f.revoke();
+      assert.equal(f.state().importPlan, undefined);
+      assert.equal(f.state().receipt, undefined);
+      continue;
+    }
+    await f.client.beginEdit();
+    if (operation === "remove") f.client.requestRemoval(true);
+    const pending = operation === "remove" ? f.client.removeItem() : f.client.saveNote();
+    await settled();
+    assert.equal(f.state().receipt, undefined);
+    write.resolve(operation === "remove" ? null : note.id);
+    await pending;
+    assert.equal(f.state().receipt, undefined);
+  }
+});
