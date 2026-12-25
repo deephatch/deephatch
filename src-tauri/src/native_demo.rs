@@ -43,6 +43,8 @@ pub use local::run_local;
 
 #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
 mod notes;
+#[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
+mod records;
 
 const DATASET: &str = include_str!("../../dev/vaultwarden/synthetic-dataset.json");
 const DENIED: &str = "Native demo command denied";
@@ -342,6 +344,8 @@ enum Command {
     Unlock,
     #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
     CreateNote,
+    #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
+    CreateRecord,
     Search,
     Select,
     Reveal,
@@ -378,6 +382,8 @@ impl Command {
             "demo_unlock" => Self::Unlock,
             #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
             "demo_create_note" => Self::CreateNote,
+            #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
+            "demo_create_record" => Self::CreateRecord,
             "demo_search" => Self::Search,
             "demo_select" => Self::Select,
             "demo_reveal" => Self::Reveal,
@@ -400,6 +406,8 @@ impl Command {
             }
             #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
             Self::CreateNote => owner.create_note(body),
+            #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
+            Self::CreateRecord => owner.create_record(body),
             Self::Search => {
                 let args = SearchArgs::deserialize(body).ok()?;
                 owner.search(&args.session, &args.query)
@@ -596,6 +604,7 @@ mod tests {
     #[test]
     fn creation_is_absent_from_read_only_builds() {
         assert!(Command::parse("demo_create_note").is_none());
+        assert!(Command::parse("demo_create_record").is_none());
     }
 
     fn token(owner: &mut DemoOwner) -> String {

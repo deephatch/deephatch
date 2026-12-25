@@ -407,10 +407,19 @@ h1, h2, p { margin: 0; }
 #note-form { padding: 24px; display: grid; gap: 9px; }
 #note-form p { font-size: 13px; color: var(--muted); line-height: 1.5; }
 #note-form label { font-weight: 650; margin-top: 6px; }
-#note-form input, #note-form textarea {
+#note-form .draft-fields { display: grid; gap: 8px; min-width: 0; }
+#note-form .draft-fields label { display: grid; gap: 6px; min-width: 0; font-size: 14px; }
+#note-form .draft-fields input { font-weight: 400; }
+#note-form .draft-fields p { grid-column: 1 / -1; padding: 9px 12px; border-radius: 8px; background: #eef6ed; }
+@media (min-width: 430px) {
+  #note-form .card-draft { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  #note-form .identity-draft { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #note-form .card-draft label:first-of-type, #note-form .identity-draft label:last-child { grid-column: 1 / -1; }
+}
+#note-form select, #note-form input, #note-form textarea {
   width: 100%; min-width: 0; font: inherit; color: inherit; padding: 10px;
   border: 1px solid #71877d; border-radius: 8px; resize: vertical;
 }
-#note-form :is(input, textarea):focus { outline: 2px solid var(--focus); outline-offset: 2px; }
+#note-form :is(select, input, textarea):focus { outline: 2px solid var(--focus); outline-offset: 2px; }
 #note-form #compose-error { color: #953528; }
 .compose-actions { display: flex; flex-wrap: wrap; justify-content: end; gap: 10px; }

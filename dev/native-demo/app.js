@@ -18,6 +18,14 @@ function validField(field) {
     new TextEncoder().encode(field.value).length <= 512 && !/\p{Cc}/u.test(field.label + field.value);
 }
 
+function clearDraft(draft) {
+  if (!draft) return;
+  draft.title = draft.session = "";
+  if (draft.record) {
+    for (const key of Object.keys(draft.record)) draft.record[key] = "";
+  } else draft.note = "";
+}
+
 export function createDemoSession(bridge, view, now = Date.now) {
   let state = emptyState();
   let session = null;
@@ -51,7 +59,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
 
   async function lock(message = "", notifyNative = true) {
     clearPassword();
-    if (pendingDraft) pendingDraft.note = pendingDraft.title = "";
+    clearDraft(pendingDraft);
     pendingDraft = undefined;
     if (state.phase === "locked") return;
     const sendLock = notifyNative && connected;
@@ -192,21 +200,23 @@ export function createDemoSession(bridge, view, now = Date.now) {
     if (!draft) return;
     const started = epoch;
     const current = () => started === epoch && state.composer === "saving";
+    const record = Boolean(draft.record);
+    const validId = record ? /^session-record-[0-9a-f]{32}$/ : /^session-note-[0-9a-f]{32}$/;
     pendingDraft = draft;
     draft.session = session;
     state.composer = "saving";
     render();
     let id;
     try {
-      id = await navigate("demo_create_note", draft, current);
+      id = await navigate(record ? "demo_create_record" : "demo_create_note", draft, current);
     } catch {
       // Never retry an unconfirmed create.
     } finally {
-      draft.title = draft.note = "";
+      clearDraft(draft);
       if (pendingDraft === draft) pendingDraft = undefined;
     }
     if (!current() || !pulse()) return;
-    if (typeof id !== "string" || !/^session-note-[0-9a-f]{32}$/.test(id)) {
+    if (typeof id !== "string" || !validId.test(id)) {
       state.composer = "error";
       render();
       view.focus("cancel-note");
@@ -367,6 +377,43 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes) {
   const draftTitle = element("draft-title");
   const draftNote = element("draft-note");
   const error = element("compose-error");
+  const draftKind = element("draft-kind");
+  const groups = [...composer.querySelectorAll("[data-kind]")];
+  function resetDetails() {
+    error.textContent = "";
+    for (const group of groups) {
+      group.hidden = group.dataset.kind !== draftKind.value;
+      for (const input of group.querySelectorAll("input, textarea")) {
+        input.value = "";
+        input.disabled = group.hidden || draftKind.disabled;
+      }
+    }
+  }
+  draftKind.addEventListener("change", resetDetails);
+  resetDetails();
+
+  function readRecord(title, kind) {
+    const record = { kind };
+    const names = kind === "card" ? ["holder", "digits", "month", "year"] : ["first", "last", "alias"];
+    const rules = {
+      digits: [/^[0-9]{4}$/, "Invent exactly four digits."],
+      month: [/^(0[1-9]|1[0-2])$/, "Enter a month from 01 to 12."],
+      year: [/^20[0-9]{2}$/, "Enter a year from 2000 to 2099."],
+      alias: [/^[a-zA-Z0-9_-]{1,32}$/, "Use 1–32 letters A–Z, digits, hyphens or underscores for the alias."],
+    };
+    for (const name of names) {
+      const input = element("draft-" + name);
+      const value = input.value;
+      const rule = rules[name];
+      if (rule ? !rule[0].test(value) : !value.trim() || new TextEncoder().encode(value).length > 128 || /\p{Cc}/u.test(value)) {
+        error.textContent = rule ? rule[1] : "Enter a made-up name up to 128 UTF-8 bytes without control characters.";
+        input.focus();
+        return;
+      }
+      record[name] = value;
+    }
+    return { title, record };
+  }
   let lastRows;
 
   function drawRows(rows) {
@@ -421,6 +468,8 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes) {
       if (!title.trim() || size(title) > 128 || /[\x00-\x1f\x7f-\x9f]/.test(title)) {
         error.textContent = "Enter a title of up to 128 UTF-8 bytes without control characters.";
         draftTitle.focus();
+      } else if (draftKind.value !== "secure_note") {
+        return readRecord(title, draftKind.value);
       } else if (!note.trim() || size(note) > 8192 || /[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(note)) {
         error.textContent = "Enter note text of up to 8,192 UTF-8 bytes. Only tabs and line breaks are allowed as controls.";
         draftNote.focus();
@@ -448,14 +497,17 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes) {
       element("new-note").hidden = !open || !allowNotes;
       const saving = state.composer === "saving";
       draftTitle.readOnly = draftNote.readOnly = saving || state.composer === "error";
+      draftKind.disabled = draftTitle.readOnly;
       element("save-note").disabled = draftTitle.readOnly;
       element("save-note").textContent = saving ? "Adding…" : "Add to sample vault";
       element("cancel-note").disabled = saving;
       element("cancel-note").textContent = state.composer === "error" ? "Close" : "Cancel";
       if (!state.composer || saving) {
-        draftTitle.value = draftNote.value = error.textContent = "";
+        draftTitle.value = "";
+        if (!state.composer) draftKind.value = "secure_note";
+        resetDetails();
       }
-      if (state.composer === "error") error.textContent = "Couldn’t confirm the note. Check the list before trying again. The sample vault holds 25 items.";
+      if (state.composer === "error") error.textContent = "Couldn’t confirm the item. Check the list before trying again. The sample vault holds 25 items.";
       if (state.composer && !composer.open) composer.showModal();
       if (!state.composer && composer.open) composer.close();
       gate.hidden = open;

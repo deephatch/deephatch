@@ -113,7 +113,7 @@ test("packaged renderer supports keyboard selection and clears the DOM on lock",
     assert.doesNotMatch(await page.locator("body").textContent(), /Sample name/);
     await page.keyboard.press("Enter");
     await page.locator("#item-fields dd").waitFor();
-    await page.getByRole("button", { name: "New Secure Note" }).click();
+    await page.getByRole("button", { name: "New Item" }).click();
     assert.equal(await page.locator("#item-fields").textContent(), "");
     assert.equal(await page.locator("#note-body").textContent(), "");
     await page.getByRole("button", { name: "Cancel" }).click();
@@ -389,7 +389,7 @@ test("local renderer exposes keyboard focus and revocation in Chromium's accessi
     }
   });
 
-test("sample note composer validates, selects, masks and purges on lock", { skip: !playwright }, async () => {
+test("sample item composer validates, selects, masks and purges on lock", { skip: !playwright }, async () => {
   const browser = await require(playwright).chromium.launch();
   try {
     const context = await browser.newContext({ offline: true, viewport: { width: 450, height: 540 } });
@@ -415,6 +415,20 @@ test("sample note composer validates, selects, masks and purges on lock", { skip
         core: { async invoke(command, fields) {
           if (command === "demo_unlock") return { session: "sample" };
           if (command === "demo_lock") saved = undefined;
+          if (command === "demo_create_record") {
+            window.creates++;
+            const { kind, digits, alias } = fields.record;
+            if (fields.title === "Wait") {
+              window.waitingRecord = fields;
+              await new Promise(resolve => { window.releaseRecord = resolve; });
+              return "session-record-" + "1".repeat(32);
+            }
+            const field = kind === "card"
+              ? { label: "Number", value: "000000000000" + digits }
+              : { label: "Email", value: alias + "@example.invalid" };
+            saved = { title: fields.title, kind, id: "session-record-" + "a".repeat(32), note: "", fields: [field] };
+            return saved.id;
+          }
           if (command === "demo_create_note") {
             window.creates++;
             if (fields.title === "Delayed") {
@@ -427,14 +441,14 @@ test("sample note composer validates, selects, masks and purges on lock", { skip
           }
           if (command === "demo_search") return saved && saved.title.includes(fields.query)
             ? [{ id: saved.id, title: saved.title, kind: saved.kind }] : [];
-          if (command === "demo_reveal" && fields.id === saved.id) return { ...saved, fields: [] };
+          if (command === "demo_reveal" && fields.id === saved.id) return { fields: [], ...saved };
         } },
       };
     });
     await page.goto("https://native-demo.test/");
     const button = name => page.getByRole("button", { name, exact: true });
     const open = button("Unlock sample vault");
-    const add = button("New Secure Note");
+    const add = button("New Item");
     const submit = button("Add to sample vault");
     const title = page.getByLabel("Title", { exact: true });
     const note = page.getByLabel("Note", { exact: true });
@@ -445,7 +459,7 @@ test("sample note composer validates, selects, masks and purges on lock", { skip
     await page.keyboard.press("Shift+Tab");
     assert.equal(await add.evaluate(element => element === document.activeElement), true);
     await page.keyboard.press("Enter");
-    await page.getByRole("dialog", { name: "New Secure Note" }).waitFor();
+    await page.getByRole("dialog", { name: "New Item" }).waitFor();
     assert.equal(await title.evaluate(element => element === document.activeElement), true);
     await title.fill("é".repeat(65));
     await submit.click();
@@ -474,6 +488,70 @@ test("sample note composer validates, selects, masks and purges on lock", { skip
     await open.waitFor();
     await draftGone();
     assert.doesNotMatch(await page.locator("body").textContent(), /Synthetic title|Synthetic <b>/);
+    await open.click();
+    await add.click();
+    const type = page.getByLabel("Item type");
+    const digits = page.getByLabel("Four digits");
+    const alias = page.getByLabel("Email alias");
+    const assertClean = async () => assert.equal(await page.locator("#composer input, #composer textarea")
+      .evaluateAll(inputs => inputs.every(input => !input.value)), true);
+    await title.fill("Example plastic");
+    await type.selectOption("card");
+    await page.getByLabel("Fictional cardholder").fill("Sample Name");
+    await digits.fill("ab12");
+    await submit.click();
+    assert.match(await page.getByRole("alert").textContent(), /four digits/);
+    await digits.fill("12345");
+    await submit.click();
+    assert.match(await page.getByRole("alert").textContent(), /four digits/);
+    await digits.fill("0123");
+    await page.getByLabel("Month (MM)").fill("13");
+    await submit.click();
+    assert.match(await page.getByRole("alert").textContent(), /01 to 12/);
+    await page.getByLabel("Month (MM)").fill("08");
+    await page.getByLabel("Year (YYYY)").fill("2031");
+    await submit.click();
+    await button("Reveal card details").waitFor();
+    await assertClean();
+    assert.doesNotMatch(await page.locator("body").textContent(), /0000000000000123/);
+    await button("Reveal card details").click();
+    await page.getByText("0000000000000123", { exact: true }).waitFor();
+    await add.click();
+    await type.selectOption("card");
+    await digits.fill("4321");
+    await type.selectOption("identity");
+    await assertClean();
+    await title.fill("Fictional contact");
+    await page.getByLabel("First name").fill("Test");
+    await page.getByLabel("Last name").fill("Example");
+    await alias.fill("bad@host");
+    await submit.click();
+    assert.match(await page.getByRole("alert").textContent(), /alias/);
+    await alias.fill("invented");
+    await submit.click();
+    await button("Reveal identity details").waitFor();
+    await assertClean();
+    assert.doesNotMatch(await page.locator("body").textContent(), /invented@example.invalid/);
+    await button("Reveal identity details").click();
+    await page.getByText("invented@example.invalid", { exact: true }).waitFor();
+    await add.click();
+    await type.selectOption("identity");
+    await alias.fill("discard");
+    await button("Cancel").click();
+    await assertClean();
+    await add.click();
+    await type.selectOption("identity");
+    await title.fill("Wait");
+    await page.getByLabel("First name").fill("Test");
+    await page.getByLabel("Last name").fill("Example");
+    await alias.fill("invented");
+    await submit.click();
+    await page.waitForFunction(() => window.releaseRecord);
+    await page.keyboard.press("Escape");
+    await open.waitFor();
+    await page.evaluate(() => window.releaseRecord());
+    await assertClean();
+    assert.equal(await page.evaluate(() => Object.values(window.waitingRecord.record).every(v => !v)), true);
     await open.click();
     await add.click();
     await title.fill("Delayed");

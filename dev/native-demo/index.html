@@ -35,7 +35,7 @@
       <section class="sidebar" aria-labelledby="items-heading">
         <div class="sidebar-heading">
           <h2 id="items-heading">Vault items</h2>
-          <button id="new-note" type="button" class="button" aria-haspopup="dialog" aria-label="New Secure Note" hidden>+ New note</button>
+          <button id="new-note" type="button" class="button" aria-haspopup="dialog" aria-label="New Item" hidden>+ New item</button>
           <span id="item-count" class="item-count" aria-hidden="true"></span>
         </div>
         <div class="search-field">
@@ -76,12 +76,34 @@
     </div>
     <dialog id="composer" aria-labelledby="compose-title" aria-describedby="compose-help">
       <form id="note-form" autocomplete="off" novalidate>
-        <h2 id="compose-title">New Secure Note</h2>
-        <p id="compose-help">Use made-up text only. This note disappears when the sample vault locks or you leave the window.</p>
+        <h2 id="compose-title">New Item</h2>
+        <p id="compose-help">Use made-up data only. Items disappear when you lock or leave the window.</p>
         <label for="draft-title">Title</label>
         <input id="draft-title" required autofocus maxlength="129" spellcheck="false" autocorrect="off" aria-describedby="compose-error">
-        <label for="draft-note">Note</label>
-        <textarea id="draft-note" required rows="5" maxlength="8193" spellcheck="false" autocorrect="off" aria-describedby="compose-error"></textarea>
+        <label for="draft-kind">Item type</label>
+        <select id="draft-kind" aria-describedby="type-hint">
+          <option value="secure_note">Secure note</option>
+          <option value="card">Card</option>
+          <option value="identity">Identity</option>
+        </select>
+        <p id="type-hint">Changing type clears the details below.</p>
+        <div class="draft-fields" data-kind="secure_note">
+          <label for="draft-note">Note</label>
+          <textarea id="draft-note" required rows="5" maxlength="8193" spellcheck="false" autocorrect="off" aria-describedby="compose-error"></textarea>
+        </div>
+        <div class="draft-fields card-draft" data-kind="card" hidden>
+          <p id="card-hint">Invent four digits. We add twelve zeros in front to make a sample number.</p>
+          <label>Fictional cardholder<input id="draft-holder" required maxlength="129" spellcheck="false" autocorrect="off" autocapitalize="off" aria-describedby="card-hint compose-error"></label>
+          <label>Four digits<input id="draft-digits" required maxlength="5" inputmode="numeric" spellcheck="false" autocorrect="off" autocapitalize="off" aria-describedby="card-hint compose-error"></label>
+          <label>Month (MM)<input id="draft-month" required maxlength="3" inputmode="numeric" spellcheck="false" autocorrect="off" autocapitalize="off" aria-describedby="card-hint compose-error"></label>
+          <label>Year (YYYY)<input id="draft-year" required maxlength="5" inputmode="numeric" spellcheck="false" autocorrect="off" autocapitalize="off" aria-describedby="card-hint compose-error"></label>
+        </div>
+        <div class="draft-fields identity-draft" data-kind="identity" hidden>
+          <p id="identity-hint">Invent an alias. We add @example.invalid to make a sample email address.</p>
+          <label>First name<input id="draft-first" required maxlength="129" spellcheck="false" autocorrect="off" autocapitalize="off" aria-describedby="identity-hint compose-error"></label>
+          <label>Last name<input id="draft-last" required maxlength="129" spellcheck="false" autocorrect="off" autocapitalize="off" aria-describedby="identity-hint compose-error"></label>
+          <label>Email alias<input id="draft-alias" required maxlength="33" spellcheck="false" autocorrect="off" autocapitalize="off" aria-describedby="identity-hint compose-error"></label>
+        </div>
         <p id="compose-error" role="alert"></p>
         <div class="compose-actions">
           <button type="button" id="cancel-note" class="button button-quiet">Cancel</button>
