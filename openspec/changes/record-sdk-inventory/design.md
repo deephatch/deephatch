@@ -16,12 +16,12 @@ The generator invokes `cargo metadata --locked --offline --format-version 1 --fi
 | Metadata profile | aarch64-apple-darwin | x86_64-unknown-linux-gnu | x86_64-pc-windows-msvc | SDK packages per target |
 | --- | ---: | ---: | ---: | ---: |
 | default | 233 | 265 | 243 | 0 |
-| live | 455 | 469 | 445 | 23 |
-| quick | 456 | 469 | 445 | 23 |
+| live | 454 | 469 | 445 | 23 |
+| quick | 455 | 469 | 445 | 23 |
 
 ## Interpret the report
 
-Each package key combines name and version. Its source refers to the exact registry or SDK source, or a repository-relative entry in `local_manifests`. Groups in `selections` identify the graphs sharing one resolved feature list. The 560 distinct entries cover 531 registry packages, 23 SDK packages and six local packages. License strings retain the manifests' spelling. A null expression indicates missing metadata. The license-file flag records presence only.
+Each package key combines name and version. Its source refers to the exact registry or SDK source, or a repository-relative entry in `local_manifests`. Groups in `selections` identify the graphs sharing one resolved feature list. The 559 distinct entries cover 529 registry packages, 23 SDK packages and seven local packages. License strings retain the manifests' spelling. A null expression indicates missing metadata. The license-file flag records presence only.
 
 Lockfile hashes normalize CRLF to LF. The resolved SHA-256 covers the sorted projection of package names and versions, source labels, declared licenses, license-file flags, features and sorted dependency edges classified as normal or build. Compare the source table and lock hashes alongside this digest. The tool refuses unknown sources, package identity collisions, duplicate nodes, inaccessible roots and unexpected edge kinds. It never serializes Cargo IDs, raw manifest paths or license file paths.
 
@@ -44,4 +44,4 @@ At the [fork pin](../pin-sdk-time-fork/design.md), all nine active trees exclude
 
 ## Review still required
 
-The 23 SDK packages declare `GPL-3.0-only OR LicenseRef-Bitwarden-SDK`. Five registry packages declare MPL-2.0 across the nine projections. The Linux projections also include target-lexicon under `Apache-2.0 WITH LLVM-exception`. Both live-mac and quick-mac use nsworkspace. Only quick-mac adds global-hotkey. These statements describe manifest declarations. Review actual license texts, third-party notices, corresponding source materials, packaged resources, native libraries and the final artifact separately. The [open qualification gates](../../../KNOWN_ISSUES.md) remain in effect.
+The 23 SDK packages declare `GPL-3.0-only OR LicenseRef-Bitwarden-SDK`. Five registry packages declare MPL-2.0 across the nine projections. The Linux projections also include target-lexicon under `Apache-2.0 WITH LLVM-exception`. Both live-mac and quick-mac use [deephatch-nsworkspace](../../../vendor/nsworkspace-0.2.0/README.md), counted as local because Cargo resolves it by path. Its upstream MIT notice is retained. Only quick-mac adds global-hotkey. These statements describe manifest declarations. Review actual license texts, third-party notices, corresponding source materials, packaged resources, native libraries and the final artifact separately. The [open qualification gates](../../../KNOWN_ISSUES.md) remain in effect.

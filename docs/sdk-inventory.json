@@ -123,8 +123,8 @@
       "sdk_packages": 23
     },
     "live-mac": {
-      "packages": 455,
-      "resolved_sha256": "49056c2bcef668cce0bd1f2f198674ab836f060ea7354a8e0eaeff856e9be812",
+      "packages": 454,
+      "resolved_sha256": "f1a99a0a28f9f1dcb4194e73b7a876be9d3ff854abd6cad938217dddb2616f34",
       "review_paths": {
         "bitwarden-core@4.0.0": [
           "deephatch-native-live@0.0.0",
@@ -237,8 +237,8 @@
       "sdk_packages": 23
     },
     "quick-mac": {
-      "packages": 456,
-      "resolved_sha256": "8c889b4510a4a0f760cb68dde120769b045b214a7231ddca957a045bd62119b1",
+      "packages": 455,
+      "resolved_sha256": "0461c38938dd27bc43c4a8026565cf9be8934d4e54db0d018847bdf3b161f628",
       "review_paths": {
         "bitwarden-core@4.0.0": [
           "deephatch-native-live@0.0.0",
@@ -318,23 +318,24 @@
     "deephatch-desktop": "src-tauri/Cargo.toml",
     "deephatch-fixture-prelogin": "crates/fixture-prelogin/Cargo.toml",
     "deephatch-native-live": "src-tauri/native-live/Cargo.toml",
+    "deephatch-nsworkspace": "vendor/nsworkspace-0.2.0/Cargo.toml",
     "deephatch-prelogin": "crates/prelogin/Cargo.toml",
     "deephatch-synthetic-client": "crates/synthetic-client/Cargo.toml"
   },
   "profiles": {
     "default": {
       "feature": null,
-      "lock_lf_sha256": "aa0e2c0a07ca10984e513ab71af66c7f3e3cdcd43b9dbc22cff436c2d51081e6",
+      "lock_lf_sha256": "bc73f2509afc9de1c1a511659e90ef3b3bd116c46d608a735eb9980a3eb79dfb",
       "manifest": "src-tauri/Cargo.toml"
     },
     "live": {
       "feature": "native-live",
-      "lock_lf_sha256": "2c6ce4abaafbc5f2d327a74b6ca8bc46807e76b52bcec0823781f149fa44011a",
+      "lock_lf_sha256": "48aa514f3f4d8e50bfb7b01b9b3ddf2f7a30c8e24abf4da4fa4f6e79235c98d3",
       "manifest": "src-tauri/native-live/Cargo.toml"
     },
     "quick": {
       "feature": "mac-quick-access",
-      "lock_lf_sha256": "2c6ce4abaafbc5f2d327a74b6ca8bc46807e76b52bcec0823781f149fa44011a",
+      "lock_lf_sha256": "48aa514f3f4d8e50bfb7b01b9b3ddf2f7a30c8e24abf4da4fa4f6e79235c98d3",
       "manifest": "src-tauri/native-live/Cargo.toml"
     }
   },
@@ -469,6 +470,7 @@
     "deephatch-desktop@0.0.0": {"license": "GPL-3.0-only", "license_file": false, "selections": [{"features": ["custom-protocol", "default"], "graphs": ["default-mac", "default-linux", "default-win"]}, {"features": ["custom-protocol", "default", "native-demo", "native-local-host"], "graphs": ["live-mac", "live-linux", "live-win"]}, {"features": ["custom-protocol", "default", "mac-quick-access", "native-demo", "native-local-host"], "graphs": ["quick-mac", "quick-linux", "quick-win"]}], "source": "local"},
     "deephatch-fixture-prelogin@0.0.0": {"license": "GPL-3.0-only", "license_file": false, "selections": [{"features": ["vaultwarden-live-multi-sync-fixture", "vaultwarden-loopback-sync-fixture", "vaultwarden-loopback-token-fixture", "vaultwarden-offline-multi-sync-fixture"], "graphs": ["live-mac", "live-linux", "live-win", "quick-mac", "quick-linux", "quick-win"]}], "source": "local"},
     "deephatch-native-live@0.0.0": {"license": "GPL-3.0-only", "license_file": false, "selections": [{"features": ["native-live"], "graphs": ["live-mac", "live-linux", "live-win"]}, {"features": ["mac-quick-access", "native-live"], "graphs": ["quick-mac", "quick-linux", "quick-win"]}], "source": "local"},
+    "deephatch-nsworkspace@0.2.0": {"license": "MIT", "license_file": false, "selections": [{"features": [], "graphs": ["live-mac", "quick-mac"]}], "source": "local"},
     "deephatch-prelogin@0.0.0": {"license": "GPL-3.0-only", "license_file": false, "selections": [{"features": ["vaultwarden-live-multi-login-fixture", "vaultwarden-loopback-fixture", "vaultwarden-loopback-login-fixture"], "graphs": ["live-mac", "live-linux", "live-win", "quick-mac", "quick-linux", "quick-win"]}], "source": "local"},
     "deephatch-synthetic-client@0.0.0": {"license": "GPL-3.0-only", "license_file": false, "selections": [{"features": ["live-synthetic-collection"], "graphs": ["live-mac", "live-linux", "live-win", "quick-mac", "quick-linux", "quick-win"]}], "source": "local"},
     "defmt-macros@1.2.0": {"license": "MIT OR Apache-2.0", "license_file": false, "selections": [{"features": [], "graphs": ["live-mac", "live-linux", "live-win", "quick-mac", "quick-linux", "quick-win"]}], "source": "registry"},
@@ -485,7 +487,6 @@
     "dirs-sys@0.5.0": {"license": "MIT OR Apache-2.0", "license_file": false, "selections": [{"features": [], "graphs": ["default-mac", "default-linux", "default-win", "live-mac", "live-linux", "live-win", "quick-mac", "quick-linux", "quick-win"]}], "source": "registry"},
     "dirs@7.0.0": {"license": "MIT OR Apache-2.0", "license_file": false, "selections": [{"features": [], "graphs": ["default-mac", "default-linux", "default-win", "live-mac", "live-linux", "live-win", "quick-mac", "quick-linux", "quick-win"]}], "source": "registry"},
     "dispatch2@0.3.1": {"license": "Zlib OR Apache-2.0 OR MIT", "license_file": false, "selections": [{"features": ["alloc", "block2", "default", "libc", "objc2", "std"], "graphs": ["default-mac", "live-mac", "quick-mac"]}], "source": "registry"},
-    "dispatch@0.2.0": {"license": "MIT", "license_file": false, "selections": [{"features": [], "graphs": ["live-mac", "quick-mac"]}], "source": "registry"},
     "displaydoc@0.2.7": {"license": "MIT OR Apache-2.0", "license_file": false, "selections": [{"features": [], "graphs": ["default-mac", "default-linux", "default-win", "live-mac", "live-linux", "live-win", "quick-mac", "quick-linux", "quick-win"]}], "source": "registry"},
     "dlopen2@0.8.2": {"license": "MIT", "license_file": false, "selections": [{"features": ["default", "derive", "dlopen2_derive", "symbor", "wrapper"], "graphs": ["default-linux", "live-linux", "quick-linux"]}], "source": "registry"},
     "dlopen2_derive@0.4.3": {"license": "MIT", "license_file": false, "selections": [{"features": [], "graphs": ["default-linux", "live-linux", "quick-linux"]}], "source": "registry"},
@@ -643,7 +644,6 @@
     "module-lattice@0.2.4": {"license": "Apache-2.0 OR MIT", "license_file": false, "selections": [{"features": ["alloc", "ctutils", "zeroize"], "graphs": ["live-mac", "live-linux", "live-win", "quick-mac", "quick-linux", "quick-win"]}], "source": "registry"},
     "muda@0.22.2": {"license": "Apache-2.0 OR MIT", "license_file": false, "selections": [{"features": ["gtk3", "serde"], "graphs": ["default-mac", "default-linux", "default-win", "live-mac", "live-linux", "live-win", "quick-mac", "quick-linux", "quick-win"]}], "source": "registry"},
     "new_debug_unreachable@1.0.6": {"license": "MIT", "license_file": false, "selections": [{"features": [], "graphs": ["default-mac", "default-linux", "default-win", "live-mac", "live-linux", "live-win", "quick-mac", "quick-linux", "quick-win"]}], "source": "registry"},
-    "nsworkspace@0.2.0": {"license": "MIT", "license_file": false, "selections": [{"features": [], "graphs": ["live-mac", "quick-mac"]}], "source": "registry"},
     "nu-ansi-term@0.50.3": {"license": "MIT", "license_file": false, "selections": [{"features": ["default", "std"], "graphs": ["live-mac", "live-linux", "live-win", "quick-mac", "quick-linux", "quick-win"]}], "source": "registry"},
     "num-bigint@0.4.8": {"license": "MIT OR Apache-2.0", "license_file": false, "selections": [{"features": ["default", "std"], "graphs": ["live-mac", "live-linux", "live-win", "quick-mac", "quick-linux", "quick-win"]}], "source": "registry"},
     "num-conv@0.2.2": {"license": "MIT OR Apache-2.0", "license_file": false, "selections": [{"features": [], "graphs": ["default-mac", "default-linux", "default-win", "live-mac", "live-linux", "live-win", "quick-mac", "quick-linux", "quick-win"]}], "source": "registry"},
