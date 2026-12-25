@@ -3,6 +3,9 @@
 //! context change. A trusted driver supplies current selections and fresh
 //! observations. Never accept those assertions from a renderer.
 
+#[cfg(unix)]
+mod journal;
+
 use crate::{SessionPermit, vault_browse::is_valid_item_id};
 use std::sync::Arc;
 
@@ -23,7 +26,11 @@ pub struct Snapshot<'a> {
 }
 
 fn valid_text(text: &str) -> bool {
-    text.len() <= 4096 && !text.trim().is_empty() && !text.contains('\0')
+    text.len() <= 4096
+        && !text.trim().is_empty()
+        && !text
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
 }
 
 impl Snapshot<'_> {
@@ -79,13 +86,33 @@ struct Draft {
 }
 
 /// One active note at most. Only the opaque pending marker survives revocation.
+/// Default is memory-only. Unix restart tests must use initialize once and
+/// reopen thereafter, with no fallback after errors.
 #[derive(Default)]
 pub struct Editor {
+    #[cfg(unix)]
+    journal: Option<journal::Journal>,
     active: Option<Draft>,
     pending: Option<Arc<()>>,
 }
 
 impl Editor {
+    // Always install the in-memory block before touching disk. Only a
+    // successful terminal transition may remove it.
+    fn transition(&mut self, pending: bool) -> bool {
+        #[cfg(unix)]
+        if let Some(journal) = &mut self.journal
+            && journal.transition(pending).is_err()
+        {
+            self.revoke();
+            return false;
+        }
+        if !pending {
+            self.pending = None;
+        }
+        true
+    }
+
     pub fn revoke(&mut self) {
         self.active = None;
     }
@@ -149,6 +176,10 @@ impl Editor {
         d.phase = Phase::Sent;
         let marker = Arc::new(());
         self.pending = Some(marker.clone());
+        if !self.transition(true) {
+            return None;
+        }
+        self.current(s)?;
         let d = self.active.as_ref()?;
         Some(Dispatch {
             id: &d.id,
@@ -171,8 +202,7 @@ impl Editor {
             return false;
         };
         d.phase = Phase::Conflict;
-        self.pending = None;
-        true
+        self.transition(false)
     }
 
     /// User accepted a fresh baseline after comparing the retained draft.
@@ -231,10 +261,7 @@ impl Editor {
             && fresh.revision == check.revision
             && Some(fresh.body) == d.changed.as_deref();
         self.revoke();
-        if success {
-            self.pending = None;
-        }
-        success
+        success && self.transition(false)
     }
 
     pub fn unresolved(&self) -> bool {
@@ -260,7 +287,6 @@ impl Editor {
         {
             return false;
         }
-        self.pending = None;
-        true
+        self.transition(false)
     }
 }

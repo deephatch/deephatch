@@ -1,0 +1,205 @@
+#![cfg(unix)]
+use deephatch_core::{SessionGate, note_editor::*};
+use std::{
+    env, fs,
+    os::unix::fs::{DirBuilderExt, PermissionsExt, symlink},
+    path::PathBuf,
+    process::{self, Command},
+};
+
+struct Fixture(PathBuf);
+impl Fixture {
+    fn new() -> Self {
+        let path = env::temp_dir().canonicalize().unwrap().join(format!(
+            "note-journal-{}-{:?}",
+            process::id(),
+            std::thread::current().id()
+        ));
+        fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
+        Self(path)
+    }
+    fn path(&self) -> PathBuf {
+        self.0.join("guard")
+    }
+    fn marker(&self) -> PathBuf {
+        self.path().join("state")
+    }
+}
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+fn unlocked() -> SessionGate<()> {
+    let mut gate = SessionGate::new();
+    let a = gate.begin_unlock().unwrap();
+    assert!(gate.finish_unlock(a, Some(())));
+    gate
+}
+fn note<'a>(revision: &'a str, body: &'a str) -> Snapshot<'a> {
+    Snapshot {
+        id: "example",
+        revision,
+        body,
+        personal_secure_note: true,
+    }
+}
+fn send(e: &mut Editor, s: Selection<'_>) -> Attempt {
+    assert!(e.begin(s, note("base", "old")));
+    assert!(e.change(s, "changed"));
+    e.dispatch(s).unwrap().attempt
+}
+
+#[test]
+fn restart_boundary() {
+    let g = unlocked();
+    let p = g.permit().unwrap();
+    let s = Selection {
+        session: &p,
+        id: "example",
+        generation: 1,
+    };
+    if env::args().any(|arg| arg == "__journal_child") {
+        let root = env::current_dir().unwrap();
+        assert_eq!(
+            root.parent().unwrap(),
+            env::temp_dir().canonicalize().unwrap()
+        );
+        assert!(
+            root.file_name()
+                .unwrap()
+                .as_encoded_bytes()
+                .starts_with(b"note-journal-")
+        );
+        let path = root.join("guard");
+        let mut e = Editor::reopen(&path).unwrap();
+        if env::args().any(|arg| arg == "__expect_blocked") {
+            assert!(e.unresolved() && !e.begin(s, note("base", "old")));
+            process::exit(42);
+        }
+        let a = send(&mut e, s);
+        assert!(fs::read(path.join("state")).unwrap() == b"P");
+        if env::args().any(|arg| arg == "__success") {
+            let check = e.acknowledge(s, a, "next").unwrap();
+            assert!(e.verify(s, check, note("next", "changed")));
+            process::exit(43);
+        }
+        process::exit(41);
+    }
+    let f = Fixture::new();
+    drop(Editor::initialize(&f.path()).unwrap());
+    for (mode, code) in [
+        ("__success", 43),
+        ("__dispatch", 41),
+        ("__expect_blocked", 42),
+    ] {
+        let status = Command::new(env::current_exe().unwrap())
+            .current_dir(&f.0)
+            .args([
+                "--exact",
+                "restart_boundary",
+                "--skip",
+                "__journal_child",
+                "--skip",
+                mode,
+            ])
+            .status()
+            .unwrap();
+        assert_eq!(status.code(), Some(code));
+    }
+    let mut e = Editor::reopen(&f.path()).unwrap();
+    assert!(e.unresolved() && e.draft(s).is_none());
+    let case = e.pending_case().unwrap();
+    assert!(e.resolve(&p, &case, Resolution::CommitReconciled));
+    assert!(e.dispatch(s).is_none());
+    assert!(fs::read(f.marker()).unwrap() == b"I");
+}
+
+#[test]
+fn only_matching_completion_clears_newer_attempt() {
+    let f = Fixture::new();
+    let g = unlocked();
+    let p = g.permit().unwrap();
+    let s = Selection {
+        session: &p,
+        id: "example",
+        generation: 1,
+    };
+    let mut e = Editor::initialize(&f.path()).unwrap();
+    assert!(Editor::reopen(&f.path()).is_err());
+    let old = send(&mut e, s);
+    let late = e.acknowledge(s, old, "next").unwrap();
+    drop(e);
+    let mut e = Editor::reopen(&f.path()).unwrap();
+    let case = e.pending_case().unwrap();
+    assert!(e.resolve(&p, &case, Resolution::CommitReconciled));
+    let a = send(&mut e, s);
+    let fresh = e.acknowledge(s, a, "next").unwrap();
+    assert!(!e.verify(s, late, note("next", "changed")));
+    assert!(fs::read(f.marker()).unwrap() == b"P");
+    assert!(e.verify(s, fresh, note("next", "changed")));
+    drop(e);
+    let mut e = Editor::reopen(&f.path()).unwrap();
+    assert!(!e.unresolved());
+    let a = send(&mut e, s);
+    assert!(e.conflict(s, a));
+    assert!(e.draft(s) == Some("changed"));
+    drop(e);
+    assert!(!Editor::reopen(&f.path()).unwrap().unresolved());
+}
+
+#[test]
+fn absent_corrupt_or_exposed_state_never_initializes_on_open() {
+    let f = Fixture::new();
+    assert!(Editor::reopen(&f.path()).is_err());
+    drop(Editor::initialize(&f.path()).unwrap());
+    assert_eq!(fs::read_dir(f.path()).unwrap().count(), 1);
+    assert_eq!(
+        fs::metadata(f.path()).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    assert_eq!(
+        fs::metadata(f.marker()).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    for bad in ["", "?", "II", "IP"] {
+        fs::write(f.marker(), bad).unwrap();
+        assert!(Editor::reopen(&f.path()).is_err());
+    }
+    fs::write(f.marker(), "I").unwrap();
+    fs::set_permissions(f.marker(), fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(Editor::reopen(&f.path()).is_err());
+    fs::remove_file(f.marker()).unwrap();
+    assert!(Editor::initialize(&f.path()).is_err() && Editor::reopen(&f.path()).is_err());
+    let outside = f.0.join("outside");
+    fs::write(&outside, "I").unwrap();
+    symlink(&outside, f.marker()).unwrap();
+    assert!(Editor::reopen(&f.path()).is_err());
+}
+
+#[test]
+fn removed_marker_before_dispatch_or_confirmation_blocks() {
+    let g = unlocked();
+    let p = g.permit().unwrap();
+    let s = Selection {
+        session: &p,
+        id: "example",
+        generation: 1,
+    };
+    for sent in [false, true] {
+        let f = Fixture::new();
+        let mut e = Editor::initialize(&f.path()).unwrap();
+        assert!(e.begin(s, note("base", "old")) && e.change(s, "changed"));
+        if sent {
+            let a = e.dispatch(s).unwrap().attempt;
+            let fresh = e.acknowledge(s, a, "next").unwrap();
+            fs::remove_file(f.marker()).unwrap();
+            assert!(!e.verify(s, fresh, note("next", "changed")));
+        } else {
+            fs::remove_file(f.marker()).unwrap();
+            assert!(e.dispatch(s).is_none());
+        }
+        assert!(e.unresolved() && e.dispatch(s).is_none());
+        assert!(Editor::reopen(&f.path()).is_err());
+    }
+}
