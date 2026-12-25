@@ -109,7 +109,14 @@
         <p id="guide-status" role="status"></p>
         <div id="guide-data" hidden>
           <label for="guide-category">1Password category</label>
-          <select id="guide-category" aria-controls="guide-detail"></select>
+          <select id="guide-category" aria-controls="guide-detail guide-example"></select>
+          <section id="guide-example" aria-labelledby="example-heading" hidden>
+            <div class="example-header">
+              <h3 id="example-heading">Fictional example</h3>
+              <button type="button" class="button button-quiet" id="example-toggle" aria-controls="example-fields" aria-expanded="false">Reveal example</button>
+            </div>
+            <dl id="example-fields"></dl>
+          </section>
           <div id="guide-reading" role="region" aria-label="Category details and migration checks" tabindex="0">
             <dl id="guide-detail" aria-live="polite" aria-atomic="true"></dl>
             <h3>Check these separately</h3>

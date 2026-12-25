@@ -84,3 +84,73 @@ fn manual_review_guides_include_passkey_limits_even_without_markers() {
         assert!(PASSKEY_ACTION.contains(phrase));
     }
 }
+
+#[test]
+fn examples_are_bounded_static_text_and_grant_no_new_capabilities() {
+    let mut illustrated = 0;
+    for row in CATEGORIES {
+        if row.category == Category::Unknown {
+            assert!(row.examples.is_empty());
+            assert_eq!(row.display, "Unclassified count only");
+            continue;
+        }
+        illustrated += 1;
+        assert!((3..=4).contains(&row.examples.len()));
+        if !row.category.sample_creatable() {
+            assert!(row.display.contains("example only"));
+            assert_eq!(row.creation, "Unavailable");
+            assert_eq!(row.preservation, "Keep the source · no transfer");
+        }
+        let mut labels = BTreeSet::new();
+        for field in row.examples {
+            assert!(labels.insert(field.label));
+            for (text, limit) in [(field.label, 24), (field.value, 40)] {
+                assert!((1..=limit).contains(&text.len()));
+                assert_eq!(text.trim(), text);
+                assert!(
+                    text.bytes()
+                        .all(|b| b.is_ascii_alphabetic() || b" .-@".contains(&b))
+                );
+                if text.contains(['.', '@']) {
+                    assert!(
+                        text.ends_with(".example.invalid") || text.ends_with("@example.invalid")
+                    );
+                }
+            }
+        }
+    }
+    assert_eq!(illustrated, 23);
+}
+
+#[test]
+fn sensitive_examples_have_no_material_to_reveal() {
+    for (category, label) in [
+        (Category::Login, "Password"),
+        (Category::CreditCard, "Card number"),
+        (Category::Password, "Password"),
+        (Category::Document, "File"),
+        (Category::ApiCredential, "Token"),
+        (Category::BankAccount, "Account number"),
+        (Category::CryptoWallet, "Recovery phrase"),
+        (Category::Database, "Password"),
+        (Category::DriverLicense, "License number"),
+        (Category::MedicalRecord, "Clinical details"),
+        (Category::Membership, "Member ID"),
+        (Category::OutdoorLicense, "Permit number"),
+        (Category::Passport, "Passport number"),
+        (Category::RewardProgram, "Member ID"),
+        (Category::SshKey, "Private key"),
+        (Category::SocialSecurityNumber, "Identifier"),
+        (Category::SoftwareLicense, "License key"),
+        (Category::WirelessRouter, "Network password"),
+        (Category::WirelessRouter, "Admin password"),
+    ] {
+        assert!(
+            category
+                .coverage()
+                .examples
+                .iter()
+                .any(|field| field.label == label && field.value == "Not included")
+        );
+    }
+}

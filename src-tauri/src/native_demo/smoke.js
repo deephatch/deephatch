@@ -348,10 +348,32 @@
           const checks = byId("guide-checks");
           assert(confirm.disabled && checks.querySelectorAll("h4").length === 6);
           assert(checks.textContent.includes("Credential Exchange") && checks.textContent.includes("authenticator"));
+          const example = byId("example-fields");
+          const toggle = byId("example-toggle");
+          for (let index = 0; index < 23; index++) {
+            picker.selectedIndex = index;
+            picker.dispatchEvent(new Event("change"));
+            assert(!byId("guide-example").hidden && example.childElementCount >= 6 &&
+              [...example.querySelectorAll("dd")].every(node => node.textContent === "Hidden"));
+            toggle.click();
+            assert(toggle.textContent === "Hide example" && !example.querySelector("a, input") &&
+              [...example.querySelectorAll("dd")].every(node => node.textContent !== "Hidden"));
+            if (picker.value === "Login") assert(example.textContent.includes("gallery.example.invalid"));
+            if (picker.value === "SSH Key") assert(example.textContent.includes("Demo repository access"));
+            if (index === 22) assert(example.textContent.includes("Sample equipment loan"));
+          }
           picker.selectedIndex = 23;
           picker.dispatchEvent(new Event("change"));
           assert(picker.value === "Unknown category" && byId("guide-detail").textContent.includes("Unclassified"));
+          assert(byId("guide-example").hidden && !example.childElementCount);
+          picker.selectedIndex = 22;
+          picker.dispatchEvent(new Event("change"));
+          toggle.click();
+          toggle.click();
+          assert(toggle.textContent === "Reveal example" && !example.textContent.includes("Sample equipment loan"));
+          toggle.click();
           byId("guide-back").click();
+          assert(!example.childElementCount && byId("guide-example").hidden);
           assert(document.activeElement === byId("open-guide") && !picker.options.length && !checks.textContent);
           assert(source.value === key && confirm.disabled);
           choices()[0].click();

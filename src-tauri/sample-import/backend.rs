@@ -1,5 +1,6 @@
 use deephatch_desktop::{
-    GuideCategory, GuideCheck, ImportBackend, ImportGuide, ImportItem, ImportRow, ImportSource,
+    GuideCategory, GuideCheck, GuideExample, ImportBackend, ImportGuide, ImportItem, ImportRow,
+    ImportSource,
 };
 use deephatch_import_preview::sample::{self, Kind, Mapping, Omission, SessionItem, Source};
 
@@ -9,6 +10,14 @@ fn guide() -> ImportGuide {
         categories: CATEGORIES
             .iter()
             .map(|row| GuideCategory {
+                examples: row
+                    .examples
+                    .iter()
+                    .map(|field| GuideExample {
+                        label: field.label,
+                        value: field.value,
+                    })
+                    .collect(),
                 label: row.label,
                 display: row.display,
                 creation: row.creation,
@@ -136,6 +145,15 @@ mod tests {
         assert_eq!(result.checks.len(), 6);
         for (row, expected) in result.categories.iter().zip(CATEGORIES) {
             assert_eq!((row.label, row.action), (expected.label, expected.action));
+            if expected.category == deephatch_import_preview::coverage::Category::Unknown {
+                assert!(row.examples.is_empty());
+            } else {
+                assert!((3..=4).contains(&row.examples.len()));
+            }
+            assert_eq!(row.examples.len(), expected.examples.len());
+            for (field, original) in row.examples.iter().zip(expected.examples) {
+                assert_eq!((field.label, field.value), (original.label, original.value));
+            }
         }
         for (check, expected) in result.checks.iter().zip(REVIEW_GUIDES) {
             assert_eq!(
