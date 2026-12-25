@@ -62,6 +62,7 @@ pub enum BrowseItemKind {
 
 /// Owned input supplied by a trusted native adapter. Unsupported types retain
 /// only their identity, title and kind.
+#[derive(Clone)]
 pub enum BrowseItem {
     Record {
         id: String,
@@ -147,6 +148,23 @@ impl BrowseCollection {
             lowercase_titles,
             identity: Arc::new(()),
         })
+    }
+
+    /// Build a separate, bounded in-memory snapshot. Existing selections do
+    /// not authorize detail access in the replacement collection.
+    pub fn with_added_note(
+        &self,
+        id: String,
+        title: String,
+        notes: String,
+        max_items: usize,
+    ) -> Option<Self> {
+        if self.items.len() >= max_items {
+            return None;
+        }
+        let mut items = self.items.clone();
+        items.push(BrowseItem::SecureNote { id, title, notes });
+        Self::try_new(items).ok()
     }
 
     fn summary(&self, position: usize) -> BrowseSummary<'_> {

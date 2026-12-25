@@ -30,6 +30,7 @@ test("packaged renderer supports keyboard selection and clears the DOM on lock",
       return route.fulfill({ contentType: asset[1], body: readFileSync(path.join(assets, asset[0])) });
     });
     await page.addInitScript(() => {
+      window.__DEEPHATCH_SAMPLE_NOTES__ = true;
       const rows = [
         { id: "synthetic-note-north", title: "Shared title", kind: "secure_note" },
         { id: "synthetic-note-south", title: "Shared title", kind: "secure_note" },
@@ -112,6 +113,10 @@ test("packaged renderer supports keyboard selection and clears the DOM on lock",
     assert.doesNotMatch(await page.locator("body").textContent(), /Sample name/);
     await page.keyboard.press("Enter");
     await page.locator("#item-fields dd").waitFor();
+    await page.getByRole("button", { name: "New Secure Note" }).click();
+    assert.equal(await page.locator("#item-fields").textContent(), "");
+    assert.equal(await page.locator("#note-body").textContent(), "");
+    await page.getByRole("button", { name: "Cancel" }).click();
     await query.fill("identity");
     assert.doesNotMatch(await page.locator("body").textContent(), /Sample name/);
     await list.getByText("Sample identity").click();
@@ -149,6 +154,7 @@ test("local login clears input on blur, failure, pending lock and successful unl
     });
     await page.addInitScript(() => {
       window.__DEEPHATCH_LOCAL__ = true;
+      window.__DEEPHATCH_SAMPLE_NOTES__ = true; // A conflicting hint must never enable live creation.
       window.__DEEPHATCH_QUICK__ = "Shortcut unavailable";
       window.attempts = 0;
       window.__TAURI__ = {
@@ -207,6 +213,7 @@ test("local login clears input on blur, failure, pending lock and successful unl
     await password.fill("fake-test");
     await page.locator("#unlock").click();
     await page.locator("#search").waitFor();
+    assert.equal(await page.locator("#new-note").isHidden(), true);
     await page.locator("#search").fill("previous");
     await page.keyboard.press("Meta+k");
     assert.equal(await page.locator("#search").inputValue(), "");
@@ -381,3 +388,106 @@ test("local renderer exposes keyboard focus and revocation in Chromium's accessi
       await browser.close();
     }
   });
+
+test("sample note composer validates, selects, masks and purges on lock", { skip: !playwright }, async () => {
+  const browser = await require(playwright).chromium.launch();
+  try {
+    const context = await browser.newContext({ offline: true, viewport: { width: 450, height: 540 } });
+    const page = await context.newPage();
+    page.setDefaultTimeout(3500);
+    const errors = [];
+    page.on("pageerror", error => errors.push(error.message));
+    await page.route("**/*", route => {
+      const url = new URL(route.request().url());
+      const asset = files[url.pathname];
+      if (url.origin !== "https://native-demo.test" || !asset) {
+        errors.push(url.pathname);
+        return route.abort();
+      }
+      return route.fulfill({ contentType: asset[1], body: readFileSync(path.join(assets, asset[0])) });
+    });
+    await page.addInitScript(() => {
+      window.__DEEPHATCH_SAMPLE_NOTES__ = true;
+      let saved;
+      window.creates = 0;
+      window.__TAURI__ = {
+        event: { listen: async () => {} },
+        core: { async invoke(command, fields) {
+          if (command === "demo_unlock") return { session: "sample" };
+          if (command === "demo_lock") saved = undefined;
+          if (command === "demo_create_note") {
+            window.creates++;
+            if (fields.title === "Delayed") {
+              window.pending = fields;
+              await new Promise(resolve => { window.finish = resolve; });
+              return "session-note-" + "b".repeat(32);
+            }
+            saved = { ...fields, kind: "secure_note", id: "session-note-" + "a".repeat(32) };
+            return saved.id;
+          }
+          if (command === "demo_search") return saved && saved.title.includes(fields.query)
+            ? [{ id: saved.id, title: saved.title, kind: saved.kind }] : [];
+          if (command === "demo_reveal" && fields.id === saved.id) return { ...saved, fields: [] };
+        } },
+      };
+    });
+    await page.goto("https://native-demo.test/");
+    const button = name => page.getByRole("button", { name, exact: true });
+    const open = button("Unlock sample vault");
+    const add = button("New Secure Note");
+    const submit = button("Add to sample vault");
+    const title = page.getByLabel("Title", { exact: true });
+    const note = page.getByLabel("Note", { exact: true });
+    const draftGone = async () => assert.deepEqual(await page.evaluate(() =>
+      ["draft-title", "draft-note"].map(id => document.getElementById(id).value)), ["", ""]);
+    await open.click();
+    await page.getByRole("searchbox").waitFor();
+    await page.keyboard.press("Shift+Tab");
+    assert.equal(await add.evaluate(element => element === document.activeElement), true);
+    await page.keyboard.press("Enter");
+    await page.getByRole("dialog", { name: "New Secure Note" }).waitFor();
+    assert.equal(await title.evaluate(element => element === document.activeElement), true);
+    await title.fill("é".repeat(65));
+    await submit.click();
+    assert.match(await page.getByRole("alert").textContent(), /128/);
+    await title.fill("Synthetic title");
+    await note.fill(" ");
+    await submit.click();
+    assert.match(await page.getByRole("alert").textContent(), /8,192/);
+    await button("Cancel").click();
+    await draftGone();
+    assert.equal(await page.evaluate(() => window.creates), 0);
+    await add.click();
+    await title.fill("Synthetic title");
+    await note.fill("Synthetic <b>contents</b>");
+    await submit.click();
+    const selected = button("Synthetic title Secure note");
+    await button("Reveal note").waitFor();
+    assert.equal(await selected.getAttribute("aria-pressed"), "true");
+    await draftGone();
+    assert.doesNotMatch(await page.locator("body").textContent(), /Synthetic <b>/);
+    await button("Reveal note").click();
+    await page.getByText("Synthetic <b>contents</b>", { exact: true }).waitFor();
+    await add.click();
+    await note.fill("Discard on lock");
+    await page.keyboard.press("Escape");
+    await open.waitFor();
+    await draftGone();
+    assert.doesNotMatch(await page.locator("body").textContent(), /Synthetic title|Synthetic <b>/);
+    await open.click();
+    await add.click();
+    await title.fill("Delayed");
+    await note.fill("Pending content");
+    await submit.click();
+    await page.waitForFunction(() => window.finish);
+    await page.keyboard.press("Escape");
+    await open.waitFor();
+    await page.evaluate(() => window.finish());
+    assert.deepEqual(await page.evaluate(() => [window.pending.title, window.pending.note]), ["", ""]);
+    await draftGone();
+    assert.equal(await add.isVisible(), false);
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+});

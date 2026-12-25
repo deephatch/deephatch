@@ -21,6 +21,7 @@ function validField(field) {
 export function createDemoSession(bridge, view, now = Date.now) {
   let state = emptyState();
   let session = null;
+  let pendingDraft;
   let pendingPassword;
   function clearPassword() {
     view.clearPassword?.();
@@ -50,6 +51,8 @@ export function createDemoSession(bridge, view, now = Date.now) {
 
   async function lock(message = "", notifyNative = true) {
     clearPassword();
+    if (pendingDraft) pendingDraft.note = pendingDraft.title = "";
+    pendingDraft = undefined;
     if (state.phase === "locked") return;
     const sendLock = notifyNative && connected;
     if (sendLock) locking = true;
@@ -95,7 +98,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
   }
 
   function quickAccess() {
-    if (!pulse() || !connected || locking) return;
+    if (!pulse() || !connected || locking || state.composer) return;
     if (state.phase === "open") {
       void search("");
       view.focus("search");
@@ -169,8 +172,61 @@ export function createDemoSession(bridge, view, now = Date.now) {
     }
   }
 
+  function beginNote() {
+    if (!view.allowNotes || !pulse() || state.phase !== "open" || state.composer) return;
+    clearSelection();
+    state.composer = "editing";
+    render();
+  }
+
+  function cancelNote() {
+    if (!state.composer || state.composer === "saving") return;
+    state.composer = null;
+    render();
+    view.focus("new-note");
+  }
+
+  async function saveNote() {
+    if (!pulse() || state.composer !== "editing") return;
+    const draft = view.readDraft();
+    if (!draft) return;
+    const started = epoch;
+    const current = () => started === epoch && state.composer === "saving";
+    pendingDraft = draft;
+    draft.session = session;
+    state.composer = "saving";
+    render();
+    let id;
+    try {
+      id = await navigate("demo_create_note", draft, current);
+    } catch {
+      // Never retry an unconfirmed create.
+    } finally {
+      draft.title = draft.note = "";
+      if (pendingDraft === draft) pendingDraft = undefined;
+    }
+    if (!current() || !pulse()) return;
+    if (typeof id !== "string" || !/^session-note-[0-9a-f]{32}$/.test(id)) {
+      state.composer = "error";
+      render();
+      view.focus("cancel-note");
+      return;
+    }
+    state.composer = null;
+    view.focus("search");
+    const nextSearch = searchVersion + 1;
+    await search("");
+    if (started !== epoch || nextSearch !== searchVersion || state.composer) return;
+    if (state.rows.some(row => row.id === id)) {
+      view.focusCreated(id);
+      await select(id);
+    } else {
+      view.focus("search");
+    }
+  }
+
   async function search(query) {
-    if (!pulse() || state.phase !== "open") return;
+    if (!pulse() || state.phase !== "open" || state.composer) return;
     const started = epoch;
     const request = ++searchVersion;
     const isCurrent = () => started === epoch && request === searchVersion;
@@ -198,7 +254,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
   }
 
   async function select(id) {
-    if (!pulse() || state.phase !== "open") return;
+    if (!pulse() || state.phase !== "open" || state.composer) return;
     const item = state.rows.find(row => row.id === id);
     if (!item) return;
     const started = epoch;
@@ -256,6 +312,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
 
   return {
     start, unlock, lock, pulse, search, select, toggleReveal, quickAccess,
+    beginNote, cancelNote, saveNote,
     retrySearch: () => search(state.query),
     windowFocused() {
       pulse();
@@ -264,7 +321,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
   };
 }
 
-function createView(doc, local, shortcut, idleSeconds) {
+function createView(doc, local, shortcut, idleSeconds, allowNotes) {
   const element = id => doc.getElementById(id);
   const gate = element("gate");
   const workspace = element("workspace");
@@ -306,6 +363,10 @@ function createView(doc, local, shortcut, idleSeconds) {
     quickButton.setAttribute("aria-describedby", hint.id);
     element("lock").before(quickButton, hint);
   }
+  const composer = element("composer");
+  const draftTitle = element("draft-title");
+  const draftNote = element("draft-note");
+  const error = element("compose-error");
   let lastRows;
 
   function drawRows(rows) {
@@ -349,6 +410,24 @@ function createView(doc, local, shortcut, idleSeconds) {
 
   return {
     quickButton,
+    allowNotes,
+    focusCreated(id) {
+      if (doc.hasFocus()) focusItem([...list.querySelectorAll("button")].find(row => row.dataset.item === id));
+    },
+    readDraft() {
+      const title = draftTitle.value;
+      const note = draftNote.value;
+      const size = text => new TextEncoder().encode(text).length;
+      if (!title.trim() || size(title) > 128 || /[\x00-\x1f\x7f-\x9f]/.test(title)) {
+        error.textContent = "Enter a title of up to 128 UTF-8 bytes without control characters.";
+        draftTitle.focus();
+      } else if (!note.trim() || size(note) > 8192 || /[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(note)) {
+        error.textContent = "Enter note text of up to 8,192 UTF-8 bytes. Only tabs and line breaks are allowed as controls.";
+        draftNote.focus();
+      } else {
+        return { title, note };
+      }
+    },
     clearPassword() {
       if (password) password.value = "";
     },
@@ -366,6 +445,19 @@ function createView(doc, local, shortcut, idleSeconds) {
       const open = state.phase === "open";
       const opening = state.phase === "opening";
       if (quickButton) quickButton.disabled = !connected || opening || locking;
+      element("new-note").hidden = !open || !allowNotes;
+      const saving = state.composer === "saving";
+      draftTitle.readOnly = draftNote.readOnly = saving || state.composer === "error";
+      element("save-note").disabled = draftTitle.readOnly;
+      element("save-note").textContent = saving ? "Adding…" : "Add to sample vault";
+      element("cancel-note").disabled = saving;
+      element("cancel-note").textContent = state.composer === "error" ? "Close" : "Cancel";
+      if (!state.composer || saving) {
+        draftTitle.value = draftNote.value = error.textContent = "";
+      }
+      if (state.composer === "error") error.textContent = "Couldn’t confirm the note. Check the list before trying again. The sample vault holds 25 items.";
+      if (state.composer && !composer.open) composer.showModal();
+      if (!state.composer && composer.open) composer.close();
       gate.hidden = open;
       workspace.hidden = !open;
       element("lock").hidden = !(open || opening);
@@ -446,7 +538,8 @@ function createView(doc, local, shortcut, idleSeconds) {
 function mount(win) {
   const doc = win.document;
   const ipc = win.__TAURI__;
-  const view = createView(doc, win.__DEEPHATCH_LOCAL__ === true, win.__DEEPHATCH_QUICK__, win.__DEEPHATCH_IDLE__);
+  const view = createView(doc, win.__DEEPHATCH_LOCAL__ === true, win.__DEEPHATCH_QUICK__, win.__DEEPHATCH_IDLE__,
+    win.__DEEPHATCH_SAMPLE_NOTES__ === true && win.__DEEPHATCH_LOCAL__ !== true);
   const demo = createDemoSession({
     invoke: (command, fields) => ipc.core.invoke(command, fields),
     listen: (event, callback) => ipc.event.listen(event, callback),
@@ -456,6 +549,10 @@ function mount(win) {
   const workspace = doc.getElementById("workspace");
   const button = id => doc.getElementById(id);
 
+  button("new-note").addEventListener("click", demo.beginNote);
+  button("cancel-note").addEventListener("click", demo.cancelNote);
+  button("composer").addEventListener("cancel", event => { event.preventDefault(); void demo.lock(); });
+  button("note-form").addEventListener("submit", event => { event.preventDefault(); void demo.saveNote(); });
   view.quickButton?.addEventListener("click", demo.quickAccess);
   button("unlock").addEventListener("click", () => { void demo.unlock(); });
   button("lock").addEventListener("click", () => { void demo.lock(); });
@@ -488,7 +585,7 @@ function mount(win) {
       if (!event.repeat) demo.quickAccess();
       return;
     }
-    if (workspace.hidden || event.isComposing) return;
+    if (workspace.hidden || event.isComposing || button("composer").open) return;
     if (event.key.toLowerCase() === "f" && (event.metaKey || event.ctrlKey)) {
       event.preventDefault();
       view.focus("search");

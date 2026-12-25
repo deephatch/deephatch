@@ -41,6 +41,9 @@ mod local;
 #[cfg(feature = "native-local-host")]
 pub use local::run_local;
 
+#[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
+mod notes;
+
 const DATASET: &str = include_str!("../../dev/vaultwarden/synthetic-dataset.json");
 const DENIED: &str = "Native demo command denied";
 const LOCK_EVENT: &str = "demo-locked";
@@ -337,6 +340,8 @@ impl DemoOwner {
 #[derive(Clone, Copy)]
 enum Command {
     Unlock,
+    #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
+    CreateNote,
     Search,
     Select,
     Reveal,
@@ -371,6 +376,8 @@ impl Command {
     fn parse(name: &str) -> Option<Self> {
         Some(match name {
             "demo_unlock" => Self::Unlock,
+            #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
+            "demo_create_note" => Self::CreateNote,
             "demo_search" => Self::Search,
             "demo_select" => Self::Select,
             "demo_reveal" => Self::Reveal,
@@ -391,6 +398,8 @@ impl Command {
                 UnlockArgs::deserialize(body).ok()?;
                 owner.unlock()
             }
+            #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
+            Self::CreateNote => owner.create_note(body),
             Self::Search => {
                 let args = SearchArgs::deserialize(body).ok()?;
                 owner.search(&args.session, &args.query)
@@ -523,6 +532,8 @@ fn launch(state: DemoState, context: tauri::Context<tauri::Wry>) -> tauri::Resul
                     }
                     PageLoadEvent::Finished => revoke(window.app_handle(), true),
                 });
+            #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
+            let window = window.initialization_script("window.__DEEPHATCH_SAMPLE_NOTES__ = true;");
             #[cfg(feature = "native-local-host")]
             let window = if app.state::<DemoState>().backend.is_some() {
                 window.initialization_script(format!(
@@ -580,6 +591,12 @@ mod tests {
 
     const NORTH: &str = "synthetic-note-north";
     const SOUTH: &str = "synthetic-note-south";
+
+    #[cfg(any(feature = "native-local-host", feature = "native-search-smoke"))]
+    #[test]
+    fn creation_is_absent_from_read_only_builds() {
+        assert!(Command::parse("demo_create_note").is_none());
+    }
 
     fn token(owner: &mut DemoOwner) -> String {
         owner.unlock().unwrap()["session"]

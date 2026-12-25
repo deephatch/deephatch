@@ -35,6 +35,7 @@
       <section class="sidebar" aria-labelledby="items-heading">
         <div class="sidebar-heading">
           <h2 id="items-heading">Vault items</h2>
+          <button id="new-note" type="button" class="button" aria-haspopup="dialog" aria-label="New Secure Note" hidden>+ New note</button>
           <span id="item-count" class="item-count" aria-hidden="true"></span>
         </div>
         <div class="search-field">
@@ -73,6 +74,21 @@
         </div>
       </section>
     </div>
+    <dialog id="composer" aria-labelledby="compose-title" aria-describedby="compose-help">
+      <form id="note-form" autocomplete="off" novalidate>
+        <h2 id="compose-title">New Secure Note</h2>
+        <p id="compose-help">Use made-up text only. This note disappears when the sample vault locks or you leave the window.</p>
+        <label for="draft-title">Title</label>
+        <input id="draft-title" required autofocus maxlength="129" spellcheck="false" autocorrect="off" aria-describedby="compose-error">
+        <label for="draft-note">Note</label>
+        <textarea id="draft-note" required rows="5" maxlength="8193" spellcheck="false" autocorrect="off" aria-describedby="compose-error"></textarea>
+        <p id="compose-error" role="alert"></p>
+        <div class="compose-actions">
+          <button type="button" id="cancel-note" class="button button-quiet">Cancel</button>
+          <button type="submit" id="save-note" class="button button-primary">Add to sample vault</button>
+        </div>
+      </form>
+    </dialog>
   </main>
 </body>
 </html>

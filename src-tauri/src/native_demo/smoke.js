@@ -150,14 +150,46 @@
       assert(!search.value && byId("note-body").hidden && !byId("note-body").textContent);
     }
 
+    if (live) {
+      assert(byId("new-note").hidden);
+    } else {
+      stage = "create";
+      byId("new-note").click();
+      assert(byId("composer").open && document.activeElement === byId("draft-title"));
+      byId("save-note").click();
+      assert(byId("compose-error").textContent && byId("composer").open);
+      byId("draft-title").value = "Synthetic session item";
+      byId("draft-note").value = "Synthetic ephemeral body";
+      byId("save-note").click();
+      await waitFor(() => !byId("composer").open && rows().length === 6 &&
+        byId("detail-title").textContent === "Synthetic session item");
+      const created = byId("item-id").textContent;
+      assert(created.startsWith("session-note-") && document.activeElement.dataset.item === created);
+      assert(!byId("draft-title").value && !byId("draft-note").value && byId("note-body").hidden);
+      search.value = "session item";
+      search.dispatchEvent(new InputEvent("input", { bubbles: true }));
+      await waitFor(() => rows().length === 1 && rows()[0].dataset.item === created);
+      rows()[0].click();
+      await waitFor(() => !byId("note-card").hidden);
+      byId("reveal").click();
+      await waitFor(() => byId("note-body").textContent === "Synthetic ephemeral body");
+      byId("new-note").click();
+      byId("draft-note").value = "Discard this draft";
+    }
+
     stage = "lock";
     key(document.activeElement, "Escape");
     await waitFor(() => locked() && !byId("unlock").disabled);
 
+    assert(!byId("composer").open && !byId("draft-title").value && !byId("draft-note").value);
     stage = "stale access";
     // Exercise an actual, formerly authorized identifier through the same
     // bridge without adding token access to the renderer or smoke IPC.
     const { session } = await core.invoke("demo_unlock", live ? new TextEncoder().encode(marker) : undefined);
+    if (!live) {
+      const afterLock = await core.invoke("demo_search", { session, query: "session item" });
+      assert(afterLock.length === 0);
+    }
     const stale = { session, id: first };
     await core.invoke("demo_search", { session, query: "Shared" });
     await core.invoke("demo_select", stale);
