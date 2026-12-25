@@ -51,7 +51,7 @@ def crash(directory, operation, boundary):
     ack, accepted = MARKERS[operation]
     permit = object()
     initial, options, result, _ = fixture(operation, permit)
-    owner = model.Owner(permit)
+    owner = model.Owner(permit, model.SYNTHETIC_WRITES)
     owner.prepare(initial, "Changed", **options)
     record(directory / "journal", b"pending:")
     intent = owner.dispatch(replace(initial))

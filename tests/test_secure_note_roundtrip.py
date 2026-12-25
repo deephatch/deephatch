@@ -6,6 +6,7 @@ owner serializes operations. Every object() token represents a distinct permit.
 
 from dataclasses import dataclass, replace
 from datetime import datetime
+from enum import Enum, auto
 import json
 import re
 import unittest
@@ -125,12 +126,41 @@ class Review:
     requested_id: str
 
 
+class Backend(Enum):
+    UNKNOWN = auto()
+    VAULTWARDEN_1_37_5 = auto()
+    SYNTHETIC_CREATE_ONLY = auto()
+    SYNTHETIC_EXACT_CAS = auto()
+
+
+@dataclass(frozen=True)
+class WritePolicy:
+    """Trusted offline fixture selection, never a server or renderer claim."""
+
+    backend: Backend = Backend.UNKNOWN
+    allow_synthetic_create: bool = False
+
+    def allows(self, intent):
+        if intent.target is None:
+            return (self.allow_synthetic_create is True
+                    and intent.last_known_revision is None
+                    and (self.backend is Backend.SYNTHETIC_CREATE_ONLY
+                         or self.backend is Backend.SYNTHETIC_EXACT_CAS))
+        return (self.backend is Backend.SYNTHETIC_EXACT_CAS
+                and intent.last_known_revision is not None)
+
+
+# The historical round-trip scenarios assume an ideal synthetic service.
+SYNTHETIC_WRITES = WritePolicy(Backend.SYNTHETIC_EXACT_CAS, allow_synthetic_create=True)
+
+
 class Owner:
     """One approved operation. Terminal states never issue another intent."""
 
-    def __init__(self, permit):
+    def __init__(self, permit, policy=WritePolicy()):
         require(permit is not None)
         self.permit = permit
+        self._policy = policy
         self.status = "idle"
         self._baseline = self._intent = self._ack = None
         self.sent = 0
@@ -173,6 +203,11 @@ class Owner:
             require(fresh.baseline(self.permit) == self._baseline)
         except (ValueError, TypeError, RecursionError):
             self.finish("conflict")
+            return None
+        # A fresh read cannot guarantee that the revision stays current
+        # between this point and commit. Require an exact, atomic server guard.
+        if type(self._policy) is not WritePolicy or not self._policy.allows(self._intent):
+            self.finish("blocked")
             return None
         # Mark in-flight before handing the synthetic request to the test.
         self.status = "in-flight"
@@ -256,7 +291,7 @@ class NoteRoundTripTests(unittest.TestCase):
         self.permit = object()
         self.row = Row("a", STAMP, encode(synthetic()))
         self.start = Snapshot(self.permit, (self.row,))
-        self.owner = Owner(self.permit)
+        self.owner = Owner(self.permit, SYNTHETIC_WRITES)
 
     def reads(self, request, rows, detail, complete=True):
         return (Snapshot(self.permit, rows, complete, request.attempt),
@@ -277,7 +312,7 @@ class NoteRoundTripTests(unittest.TestCase):
         full = Snapshot(self.permit, (created, self.row))
         self.owner.reconcile(request, *self.reads(request, full.rows, created))
         self.assertEqual(self.owner.status, "verified")
-        editor = Owner(self.permit)
+        editor = Owner(self.permit, SYNTHETIC_WRITES)
         editor.prepare(full, "Updated", target="b")
         change = editor.dispatch(replace(full, rows=(self.row, created)))
         self.assertEqual(change.last_known_revision, NEXT)
@@ -304,7 +339,7 @@ class NoteRoundTripTests(unittest.TestCase):
                     encode(dict(synthetic(), secureNote={"type": False})),
                     encode(dict(synthetic(), secureNote={"type": 0, "opaque": 1.5})),
                     encode(synthetic()).replace(b"{", b'{"type":2,', 1)):
-            owner = Owner(self.permit)
+            owner = Owner(self.permit, SYNTHETIC_WRITES)
             snapshot = Snapshot(self.permit, (replace(self.row, raw=raw),))
             owner.prepare(snapshot, "New", target="a")
             self.assertIsNone(owner.dispatch(snapshot))
@@ -314,7 +349,7 @@ class NoteRoundTripTests(unittest.TestCase):
         for title, notes, expected in (("x" * MAX_TITLE, "é" * 2048, "prepared"),
                                        ("é" * 129, "ok", "refused"),
                                        ("ok", "é" * 2049, "refused"), ("", "ok", "refused")):
-            owner = Owner(self.permit)
+            owner = Owner(self.permit, SYNTHETIC_WRITES)
             owner.prepare(self.start, notes, title=title)
             self.assertEqual(owner.status, expected)
         full = Snapshot(self.permit, tuple(replace(self.row, identifier=str(i))
@@ -329,7 +364,7 @@ class NoteRoundTripTests(unittest.TestCase):
             for options in ({"title": "New"}, {"target": "a"}):
                 for stage in ("prepare", "dispatch"):
                     with self.subTest(stage=stage, create="title" in options):
-                        owner = Owner(self.permit)
+                        owner = Owner(self.permit, SYNTHETIC_WRITES)
                         owner.prepare(stale if stage == "prepare" else self.start,
                                       "Changed", **options)
                         self.assertIsNone(owner.dispatch(stale if stage == "dispatch" else self.start))
@@ -345,7 +380,7 @@ class NoteRoundTripTests(unittest.TestCase):
             Snapshot(self.permit, (replace(self.row, date="invalid"),)),
             Snapshot(self.permit, (replace(self.row, raw=encode(dict(synthetic(), notes="other"))),)),
         ):
-            owner = Owner(self.permit)
+            owner = Owner(self.permit, SYNTHETIC_WRITES)
             owner.prepare(self.start, "New", target="a")
             self.assertIsNone(owner.dispatch(snapshot))
             self.assertEqual(owner.status, "conflict")
@@ -354,7 +389,7 @@ class NoteRoundTripTests(unittest.TestCase):
     def test_no_blind_retry_after_unknown_or_conflicting_response(self):
         for create in (True, False):
             for failure in (None, "stale", "timeout", "malformed"):
-                self.owner = Owner(self.permit)
+                self.owner = Owner(self.permit, SYNTHETIC_WRITES)
                 request, result = self.send(create)
                 self.owner.reply(request, failure)
                 self.owner.reply(request, result)
@@ -369,7 +404,7 @@ class NoteRoundTripTests(unittest.TestCase):
         self.assertIsNone(self.owner.dispatch(self.start))
         self.assertEqual(self.owner.status, "cancelled")
         for acknowledged in (False, True):
-            self.owner = Owner(self.permit)
+            self.owner = Owner(self.permit, SYNTHETIC_WRITES)
             request, edited = self.send()
             if acknowledged:
                 self.owner.reply(request, edited)
@@ -395,7 +430,7 @@ class NoteRoundTripTests(unittest.TestCase):
 
     def test_readback_from_other_attempt_or_wrong_requested_id_fails(self):
         for mismatch in ({"attempt": object()}, {"requested_id": "b"}, {"complete_authenticated": False}):
-            self.owner = Owner(self.permit)
+            self.owner = Owner(self.permit, SYNTHETIC_WRITES)
             request, edited = self.send()
             self.owner.reply(request, edited)
             sync, detail = self.reads(request, (edited,), edited)
@@ -405,18 +440,18 @@ class NoteRoundTripTests(unittest.TestCase):
     def test_wrong_id_stale_revision_or_lost_extension_is_never_verified(self):
         for override in ({"identifier": "b"}, {"date": STAMP}, {"date": "yesterday"},
                          {"raw": encode(dict(synthetic(), notes="New 🐣", secureNote={"type": 0}))}):
-            self.owner = Owner(self.permit)
+            self.owner = Owner(self.permit, SYNTHETIC_WRITES)
             request, edited = self.send()
             self.owner.reply(request, replace(edited, **override))
             self.assertEqual(self.owner.status, "manual-review")
-        self.owner = Owner(self.permit)
+        self.owner = Owner(self.permit, SYNTHETIC_WRITES)
         request, created = self.send(create=True)
         self.owner.reply(request, replace(created, identifier="a"))
         self.assertEqual(self.owner.status, "manual-review")
 
     def test_create_readback_rejects_duplicate_missing_and_unrelated_drift(self):
         for error in ("duplicate", "missing", "different", "incomplete"):
-            self.owner = Owner(self.permit)
+            self.owner = Owner(self.permit, SYNTHETIC_WRITES)
             request, created = self.send(create=True)
             self.owner.reply(request, created)
             rows = {
