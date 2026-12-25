@@ -72,6 +72,30 @@ class DesktopContractTests(unittest.TestCase):
         self.assertEqual([attrs for tag, attrs in parser.tags if tag == "script"], [{"type": "module", "src": "./main.js"}])
         self.assertEqual([attrs for tag, attrs in parser.tags if tag == "link"], [{"rel": "stylesheet", "href": "./shell.css"}])
 
+    def test_every_shell_allows_only_local_packaged_artwork(self):
+        for folder in (HOST, HOST / "native-demo", HOST / "native-live"):
+            with self.subTest(config=folder.name):
+                config = json.loads((folder / "tauri.conf.json").read_text(encoding="utf-8"))
+                csp = config["app"]["security"]["csp"]
+                self.assertEqual([d.split() for d in csp.split(";") if d.strip().startswith("img-src")],
+                                 [["img-src", "'self'"]])
+                self.assertIn("default-src 'none'", csp)
+                self.assertIn("object-src 'none'", csp)
+
+    def test_locked_brand_is_decorative_and_has_no_actions(self):
+        parser = PreviewHtml()
+        parser.feed((ROOT / "ui/index.html").read_text(encoding="utf-8"))
+        self.assertFalse(any(tag == "button" or "tabindex" in attrs for tag, attrs in parser.tags))
+        icons = [attrs for tag, attrs in parser.tags if tag == "img"]
+        self.assertEqual(len(icons), 2)
+        for icon in icons:
+            self.assertEqual(icon["src"], "./deephatch-icon.png")
+            self.assertEqual(icon["alt"], "")
+        self.assertIn("./coast.webp", (ROOT / "ui/shell.css").read_text(encoding="utf-8"))
+        assets = ROOT / "dev/native-demo"
+        self.assertEqual((assets / "deephatch-icon.png").read_bytes()[:8], b"\x89PNG\r\n\x1a\n")
+        self.assertEqual((assets / "coast.webp").read_bytes()[8:12], b"WEBP")
+
     def test_desktop_lockfile_excludes_sdk_and_fixture_packages(self):
         lock = (HOST / "Cargo.lock").read_text(encoding="utf-8")
         self.assertNotRegex(lock, r'(?m)^name = "(?:bitwarden-|deephatch-(?:sdk-|fixture-|prelogin|import-))')

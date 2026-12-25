@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="light">
+  <meta name="color-scheme" content="light dark">
   <title>DeepHatch · Sample Vault</title>
   <link rel="stylesheet" href="./style.css">
   <script type="module" src="./app.js"></script>
@@ -11,20 +11,70 @@
 <body>
   <header class="masthead">
     <div class="brand">
-      <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
-      <span>DeepHatch</span>
+      <img src="./deephatch-icon.png" alt="" width="48" height="48">
+      <span>deephatch</span>
     </div>
-    <span class="workspace-name">Sample Vault</span>
-    <button id="sample-import" class="button button-quiet" type="button" aria-haspopup="dialog" hidden>Import sample</button>
-    <button id="lock" class="button button-quiet" type="button" aria-keyshortcuts="Escape" hidden>
-      <span class="lock-icon" aria-hidden="true"></span>Lock<span class="key-hint" aria-hidden="true">Esc</span>
+    <button id="quick-access" class="button" type="button" aria-describedby="quick-hint" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2 4 14h7l-1 8 10-12h-7z"/></svg>
+      Quick Access
+    </button>
+    <span id="quick-hint" hidden></span>
+    <button id="view-vault" class="button" type="button" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 5-7 7 7 7M3 12h18"/></svg>
+      <span id="view-vault-label">Back to vault</span>
+    </button>
+    <button id="new-note" type="button" class="button button-primary" aria-haspopup="dialog" aria-label="New Item" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg>
+      New item
+    </button>
+    <button id="theme" class="button" type="button" aria-label="Change theme" title="Change theme">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path fill="currentColor" d="M12 3a9 9 0 0 1 0 18Z"/></svg>
+      <span id="theme-label" class="sr-only">System</span>
+    </button>
+    <button id="settings" class="button" type="button" aria-haspopup="dialog">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4m6 0h8M3 17h8m6 0h4"/><circle cx="10" cy="7" r="3"/><circle cx="14" cy="17" r="3"/></svg>
+      Settings
+    </button>
+    <button id="lock" class="button" type="button" aria-keyshortcuts="Escape" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3M12 15v2"/></svg>
+      Lock<span class="key-hint" aria-hidden="true">Esc</span>
     </button>
   </header>
 
   <main id="main">
+    <dialog id="settings-dialog" aria-labelledby="settings-title">
+      <div class="dialog-content">
+        <h2 id="settings-title">Settings</h2>
+        <label for="appearance">Appearance</label>
+        <select id="appearance" autocomplete="off">
+          <option value="system">System</option>
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+        </select>
+        <p>System follows this device and uses dark mode for Quick Access.</p>
+        <label for="density">Item spacing</label>
+        <select id="density" autocomplete="off">
+          <option value="compact">Compact</option>
+          <option value="comfortable">Comfortable</option>
+        </select>
+        <label for="scale">Text and controls</label>
+        <select id="scale" autocomplete="off">
+          <option value="90">90%</option>
+          <option value="100" selected>100% · System size</option>
+          <option value="110">110%</option>
+          <option value="125">125%</option>
+          <option value="150">150%</option>
+          <option value="200">200%</option>
+        </select>
+      </div>
+      <div class="compose-actions">
+        <button id="settings-close" class="button button-primary" type="button">Done</button>
+        <button type="button" class="button dialog-lock" data-lock hidden>Lock now</button>
+      </div>
+    </dialog>
     <section id="gate" class="locked-view" aria-labelledby="gate-title">
       <div class="gate-content">
-        <div class="gate-mark" aria-hidden="true"><span class="lock-icon"></span></div>
+        <img class="gate-mark" src="./deephatch-icon.png" width="96" height="96" alt="">
         <h1 id="gate-title">Sample vault locked</h1>
         <p id="gate-guidance">The sample vault contains synthetic data. It locks when you leave this window.</p>
         <button id="unlock" class="button button-primary" type="button" disabled>Unlock sample vault</button>
@@ -33,20 +83,55 @@
     </section>
 
     <div id="workspace" class="workspace" hidden>
+      <nav class="vault-nav" aria-label="Vault views">
+        <button type="button" id="browse-all" class="button button-primary">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 11 10-9 10 9M5 9v12h5v-7h4v7h5V9"/></svg>
+          My vault
+        </button>
+        <button id="sample-import" class="button" type="button" aria-haspopup="dialog" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16v5h16v-5M12 3v12m-5-5 5 5 5-5"/></svg>
+          Import sample
+        </button>
+        <div class="vault-info">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="3"/><path d="M12 8v13M8 11h8M3 14q0 5 9 7 9-2 9-7m-18 0 3 2m15-2-3 2"/></svg>
+          <div><strong class="workspace-name">Sample Vault</strong>Use fictional data only. Leaving this window locks the vault.</div>
+        </div>
+      </nav>
       <section class="sidebar" aria-labelledby="items-heading">
+        <div id="type-shortcuts" role="group" aria-label="Common item types" hidden>
+          <button class="button" type="button" data-filter="" aria-label="Filter by all items" aria-pressed="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 8l10-5 10 5-10 5ZM2 12l10 5 10-5M2 16l10 5 10-5"/></svg>All items
+          </button>
+          <button class="button" type="button" data-filter="sample_login" aria-label="Filter by logins" aria-pressed="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v13H4ZM2 20h20"/></svg>Logins
+          </button>
+          <button class="button" type="button" data-filter="card" aria-label="Filter by cards" aria-pressed="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 5h20v14H2ZM2 9h20M5 15h4"/></svg>Cards
+          </button>
+          <button class="button" type="button" data-filter="identity" aria-label="Filter by identities" aria-pressed="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a4 4 0 1 0 .01 0M4 21a8 8 0 0 1 16 0Z"/></svg>Identities
+          </button>
+          <button class="button" type="button" data-filter="secure_note" aria-label="Filter by notes" aria-pressed="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 2h14v20H5ZM9 7h6M9 11h6M9 15h3"/></svg>Notes
+          </button>
+        </div>
+        <div class="hero">
+          <h1 id="items-heading"><span class="ledger-name">Vault items</span><span class="quick-name">Quick Access</span></h1>
+          <div class="search-field">
+            <label class="sr-only" for="search">Search item titles</label>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+            <span id="search-guidance" class="sr-only">Use Down Arrow to move to results, Up and Down Arrows to navigate, and Enter to select. Press Escape to lock.</span>
+            <input id="search" aria-describedby="search-guidance" type="search" placeholder="Search titles" autocomplete="off" spellcheck="false">
+            <button id="clear-search" class="button" type="button" aria-label="Clear search" hidden>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
+            </button>
+          </div>
+        </div>
         <div class="sidebar-heading">
-          <h2 id="items-heading">Vault items</h2>
-          <button id="new-note" type="button" class="button" aria-haspopup="dialog" aria-label="New Item" hidden>+ New item</button>
-          <span id="item-count" class="item-count" aria-hidden="true"></span>
+          <span class="result-count" aria-hidden="true">Items <span id="item-count"></span></span>
+          <p id="results-status" class="results-status" role="status"></p>
+          <button id="retry" class="button button-quiet" type="button" hidden>Retry search</button>
         </div>
-        <div class="search-field">
-          <label class="sr-only" for="search">Search item titles</label>
-          <span class="search-icon" aria-hidden="true"></span>
-          <span id="search-guidance" class="sr-only">Use Down Arrow to move to results, Up and Down Arrows to navigate, and Enter to select. Press Escape to lock.</span>
-          <input id="search" aria-describedby="search-guidance" type="search" placeholder="Search titles" autocomplete="off" spellcheck="false">
-        </div>
-        <p id="results-status" class="results-status" role="status"></p>
-        <button id="retry" class="button sidebar-button" type="button" hidden>Retry search</button>
         <ul id="items" class="items" aria-label="Vault items"></ul>
       </section>
 
@@ -103,6 +188,7 @@
       </div>
       <div class="compose-actions">
         <button id="receipt-close" type="button" class="button button-primary">Close</button>
+        <button type="button" class="button dialog-lock" data-lock>Lock now</button>
       </div>
     </dialog>
     <dialog id="import-dialog" aria-labelledby="import-title" aria-describedby="import-help">
@@ -143,12 +229,14 @@
       </section>
       <div class="compose-actions" id="guide-actions" hidden>
         <button id="guide-back" type="button" class="button button-primary">Back to preview</button>
+        <button type="button" class="button dialog-lock" data-lock>Lock now</button>
       </div>
       <div class="compose-actions" id="preview-actions">
         <span id="import-limit" hidden>OTP setup and passkeys cannot transfer.</span>
         <span id="import-count" role="status" aria-atomic="true"></span>
         <button id="import-close" type="button" class="button button-quiet">Close</button>
         <button id="import-confirm" type="button" class="button button-primary" disabled>Add selected</button>
+        <button type="button" class="button dialog-lock" data-lock>Lock now</button>
       </div>
     </dialog>
     <dialog id="composer" aria-labelledby="compose-title" aria-describedby="compose-help">
@@ -225,6 +313,7 @@
           <button type="button" id="cancel-note" class="button button-quiet">Cancel</button>
           <button type="button" id="copy-note" class="button button-quiet" aria-describedby="copy-help" hidden>Save as copy</button>
           <button type="button" id="save-note" class="button button-primary">Add to sample vault</button>
+          <button type="button" class="button dialog-lock" data-lock>Lock now</button>
         </div>
       </div>
       <div id="remove-confirmation" hidden>
@@ -235,6 +324,7 @@
         <div class="compose-actions">
           <button type="button" class="button button-quiet" id="keep-item">Keep editing</button>
           <button type="button" class="button" id="confirm-remove">Remove item</button>
+          <button type="button" class="button dialog-lock" data-lock>Lock now</button>
         </div>
       </div>
     </dialog>

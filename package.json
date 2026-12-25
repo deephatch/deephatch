@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "tsc --project tsconfig.json && node --eval \"const f = require('node:fs'); for (const entry of ['index.html', 'shell.css']) f.copyFileSync('ui/' + entry, 'dist/' + entry);\""
+    "build": "tsc --project tsconfig.json && node ui/build.cjs"
   },
   "devDependencies": {"typescript": "6.0.3"}
 }

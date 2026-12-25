@@ -1266,3 +1266,83 @@ test("local empty records reveal successfully while failures and stale requests 
     assert.deepEqual(f.state().fields, []);
   }
 });
+
+test("Quick Access starts fresh and returns to the chosen duplicate with late secrets masked", async () => {
+  const late = deferred();
+  const f = await fixture({ demo_reveal: () => late.promise }, false, { allowNotes: true });
+  await f.started;
+  await f.client.unlock();
+  await f.client.search("north", "secure_note");
+  f.client.quickAccess();
+  await settled();
+  assert.equal(f.state().quick, true);
+  assert.equal(f.state().query, "");
+  assert.equal(f.state().selected, null);
+  await f.client.select(notes[1].id);
+  const pending = f.client.toggleReveal();
+  const calls = f.commands.length;
+  f.client.viewVault();
+  assert.equal(f.state().quick, false);
+  assert.equal(f.state().selected.id, notes[1].id);
+  assert.equal(f.commands.length, calls);
+  late.resolve({ ...notes[1], note: "private", fields: [] });
+  await pending;
+  assert.equal(f.state().reveal, "hidden");
+  assert.equal(f.state().note, "");
+  f.client.quickAccess();
+  await f.client.lock();
+  await settled();
+  assert.equal(f.state().quick, false);
+  assert.deepEqual(f.state().rows, []);
+});
+
+test("opening preferences conceals a revealed note and keeps the search and identity", async () => {
+  const f = await fixture();
+  await f.started;
+  await f.client.unlock();
+  await f.client.search("Shared");
+  await f.client.select(notes[0].id);
+  await f.client.toggleReveal();
+  assert.equal(f.state().reveal, "visible");
+  f.client.conceal();
+  assert.equal(f.state().query, "Shared");
+  assert.equal(f.state().selected.id, notes[0].id);
+  assert.equal(f.state().note, "");
+  assert.equal(f.state().reveal, "hidden");
+});
+
+test("Quick Access respects settings, drafts and lock, and All items resets both filters", async () => {
+  let settings = true;
+  const f = await fixture({}, false, {
+    allowNotes: true, preferencesOpen: () => settings, closePreferences() { settings = false; },
+  });
+  await f.started;
+  f.client.quickAccess();
+  assert.equal(f.commands.length, 0);
+  await f.client.unlock();
+  await settled();
+  await f.client.filterByType("card");
+  await f.client.search("card");
+  settings = true;
+  const count = f.commands.length;
+  f.client.quickAccess();
+  await settled();
+  assert.equal(f.commands.length, count);
+  settings = false;
+  f.client.beginNote();
+  f.client.quickAccess();
+  f.client.browseAll();
+  assert.equal(f.state().composer, "editing");
+  assert.equal(f.state().filter, "card");
+  assert.equal(f.state().query, "card");
+  f.client.cancelNote();
+  f.client.browseAll();
+  await settled();
+  assert.equal(f.state().filter, "");
+  assert.equal(f.state().query, "");
+  assert.deepEqual(f.state().rows, notes);
+  settings = true;
+  f.revoke("timeout");
+  assert.equal(settings, false);
+  assert.equal(f.state().phase, "locked");
+});

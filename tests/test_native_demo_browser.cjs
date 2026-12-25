@@ -8,6 +8,8 @@ const assets = path.join(__dirname, "../dev/native-demo");
 const files = {
   "/": ["index.html", "text/html"],
   "/app.js": ["app.js", "text/javascript"],
+  "/deephatch-icon.png": ["deephatch-icon.png", "image/png"],
+  "/coast.webp": ["coast.webp", "image/webp"],
   "/style.css": ["style.css", "text/css"],
 };
 
@@ -78,6 +80,12 @@ test("packaged renderer supports keyboard selection and clears the DOM on lock",
     const list = page.getByRole("list", { name: "Vault items" });
     await open.waitFor();
     await page.waitForFunction(() => document.activeElement?.id === "unlock");
+    await page.locator("#settings").click();
+    assert.equal(await focused.getAttribute("id"), "appearance");
+    await page.keyboard.press("Escape");
+    await page.locator("#settings-dialog").waitFor({ state: "hidden" });
+    assert.equal(await focused.getAttribute("id"), "settings");
+    await open.focus();
     await page.keyboard.press("Enter");
     await query.waitFor();
     await page.waitForFunction(() => document.activeElement?.id === "search");
@@ -195,7 +203,47 @@ test("packaged renderer supports keyboard selection and clears the DOM on lock",
     await page.getByText("No items match this search.").waitFor();
     await page.setViewportSize({ width: 450, height: 650 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 450);
+    await page.locator("#clear-search").click();
+    assert.equal(await focused.getAttribute("id"), "search");
+    await query.fill("shared");
+    const south = page.locator('[data-item="synthetic-note-south"]');
+    await south.click();
+    await reveal.click();
+    await page.locator("#settings").click();
+    assert.equal(await focused.getAttribute("id"), "appearance");
+    assert.equal(await page.locator("#note-body").textContent(), "");
+    for (const mode of ["light", "system", "dark"]) {
+      await page.locator("#appearance").selectOption(mode);
+      assert.equal(await page.locator("html").getAttribute("data-theme"), mode === "system" ? null : mode);
+    }
+    await page.locator("#scale").selectOption("150");
+    await page.locator("#density").selectOption("comfortable");
+    await page.locator("#density").selectOption("compact");
+    await page.locator("#settings-close").click();
+    assert.equal(await query.inputValue(), "shared");
+    assert.equal(await south.getAttribute("aria-expanded"), "true");
+    assert.equal(await page.locator("html[data-scale='150'][data-density=compact]").count(), 1);
+    await page.keyboard.press("Control+k");
+    assert.equal(await query.inputValue(), "");
+    assert.equal(await page.locator("html[data-view=quick] #workspace > #detail").count(), 1);
+    await query.fill("shared");
+    await south.waitFor();
+    await query.press("Enter");
+    assert.equal(await focused.getAttribute("data-item"), "synthetic-note-north");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => document.activeElement.id === "detail");
+    await page.keyboard.press("ArrowUp");
+    assert.equal(await focused.getAttribute("data-item"), "synthetic-note-south");
+    await reveal.click();
+    await page.getByText("Synthetic detail for synthetic-note-south", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "View in vault" }).click();
+    assert.equal(await focused.getAttribute("data-item"), "synthetic-note-south");
+    assert.equal(await page.locator("#items [data-item=synthetic-note-south] + #detail").count(), 1);
+    assert.equal(await page.locator("#note-body").textContent(), "");
+    await page.locator("#settings").click();
     await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+    assert.equal(await page.locator("#settings-dialog").isHidden(), true);
     await open.waitFor();
     assert.doesNotMatch(await page.locator("body").textContent(), /Sample card|Shared title/);
     assert.deepEqual(unexpectedRequests, []);
@@ -306,7 +354,7 @@ test("local login clears input on blur, failure, pending lock and successful unl
     for (const kind of ["card", "identity"]) {
       const message = "No supported " + kind + " fields were returned. Open DeepHatch Native Demo for filled examples.";
       await page.locator("#search").fill(kind);
-      await page.locator("#items button").waitFor();
+      await page.locator("#items button[data-item]").waitFor();
       await page.keyboard.press("ArrowDown");
       await page.keyboard.press("Enter");
       const reveal = page.getByRole("button", { name: "Reveal " + kind + " details" });
@@ -620,7 +668,10 @@ test("sample item composer validates, selects, masks and purges on lock", { skip
     await open.click();
     await page.getByRole("searchbox").waitFor();
     assert.equal(await page.locator("#sample-import").isHidden(), true);
-    await page.keyboard.press("Shift+Tab");
+    for (const id of ["browse-all", "lock", "settings", "theme", "new-note"]) {
+      await page.keyboard.press("Shift+Tab");
+      assert.equal(await page.evaluate(() => document.activeElement.id), id);
+    }
     assert.equal(await add.evaluate(element => element === document.activeElement), true);
     await page.keyboard.press("Enter");
     await page.getByRole("dialog", { name: "New Item" }).waitFor();
@@ -668,7 +719,7 @@ test("sample item composer validates, selects, masks and purges on lock", { skip
     await save.press("Enter");
     await page.getByRole("heading", { name: "Edited title" }).waitFor();
     assert.equal(await filter.inputValue(), "");
-    assert.equal(await page.locator("#items button[aria-pressed=true]").evaluate(el => el === document.activeElement), true);
+    assert.equal(await page.locator("#items button[data-item][aria-pressed=true]").evaluate(el => el === document.activeElement), true);
     await draftGone();
     await filter.selectOption("secure_note");
     await button("Edited title Secure note").click();
@@ -729,7 +780,7 @@ test("sample item composer validates, selects, masks and purges on lock", { skip
     assert.doesNotMatch(await page.locator("body").textContent(), /Edited title|Revised example|Discard on lock|Practice copy|New synthetic body/);
     await open.click();
     await add.click();
-    const type = page.getByLabel("Item type");
+    const type = page.getByLabel("Item type", { exact: true });
     const digits = page.getByLabel("Four digits");
     const alias = page.getByLabel("Email alias");
     const assertClean = async () => assert.equal(await page.locator("#composer input, #composer textarea")
@@ -1146,7 +1197,7 @@ test("opt-in sample preview imports only selected items, once per source and ord
         name + " · " + count + " added now · " + earlier + " earlier · " + (4 - count - earlier) + " not selected · 3 blocked");
       assert.equal(await receipt.locator("#receipt-reading").evaluate(el => el.scrollWidth <= el.clientWidth), true);
       assert.equal(await receipt.getByRole("checkbox").count(), 0);
-      assert.equal(await receipt.getByRole("button").count(), 1);
+      assert.deepEqual(await receipt.getByRole("button").allTextContents(), ["Close", "Lock now"]);
       assert.doesNotMatch(await receipt.textContent(), /Private|mock.example|session-|a{32}|b{32}|sample note|sample card/);
       assert.match(await receipt.textContent(), name === "1Password" ? /credentials, history.*HOTP.*passkeys.*files/ : /credentials.*TOTP.*passkeys.*custom fields/);
       assert.match(await receipt.textContent(), /unsupported type/i);
@@ -1169,7 +1220,7 @@ test("opt-in sample preview imports only selected items, once per source and ord
       await button("New Item").click();
       const composer = page.locator("#composer");
       for (const kind of ["card", "identity", "sample_login", "sample_password", "secure_note"]) {
-        await page.getByLabel("Item type").selectOption(kind);
+        await page.getByLabel("Item type", { exact: true }).selectOption(kind);
         assert.equal(await composer.locator("#draft-content").evaluate(el => el.scrollWidth <= el.clientWidth), true);
         const last = composer.locator("[data-kind]:visible :is(input,textarea):visible").last();
         await last.focus();
@@ -1308,7 +1359,7 @@ test("opt-in sample preview imports only selected items, once per source and ord
       await page.keyboard.press("Enter");
       await page.getByRole("heading", { name: name + " sample note" }).waitFor();
       assert.equal(await page.locator("#type-filter").inputValue(), "");
-      const selected = page.locator('#items button[aria-pressed="true"]');
+      const selected = page.locator('#items button[data-item][aria-pressed="true"]');
       assert.equal(await selected.evaluate(el => el === document.activeElement), true);
       assert.equal(await page.locator("#note-body").isHidden(), true);
       const first = one ? ["Added now", "Blocked"] : ["Blocked", "Added now"];
@@ -1671,7 +1722,7 @@ test("structured sample editors create, mask, update, remove and clear at 320px"
     const button = name => page.getByRole("button", { name, exact: true });
     const open = button("Unlock sample vault");
     const add = button("New Item");
-    const type = page.getByLabel("Item type");
+    const type = page.getByLabel("Item type", { exact: true });
     const inputs = page.locator("#structured-draft input");
     const mask = page.locator("#login-mask");
     await open.click();
