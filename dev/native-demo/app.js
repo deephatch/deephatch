@@ -1,5 +1,32 @@
 const commonKinds = Object.freeze({ secure_note: "Secure note", card: "Card", identity: "Identity" });
-const kinds = Object.freeze({ ...commonKinds, sample_login: "Login", sample_password: "Password" });
+const structured = Object.freeze({
+  sample_document: { name: "Document", labels: ["Format", "Description"],
+    hint: "Metadata only. Describe a fictional document. No files can be attached." },
+  sample_api_credential: { name: "API Credential", labels: ["Service", "Scope", "Token"], masked: [2] },
+  sample_bank_account: { name: "Bank Account", labels: ["Institution", "Account number", "Routing number"], masked: [1, 2] },
+  sample_crypto_wallet: { name: "Crypto Wallet", labels: ["Wallet", "Network"],
+    hint: "Metadata only. Use a fictional wallet name. Never enter a seed phrase or private key." },
+  sample_database: { name: "Database", labels: ["Host", "Username", "Password"], masked: [2] },
+  sample_driver_license: { name: "Driver License", labels: ["Holder", "Region", "License number"], masked: [2] },
+  sample_email_account: { name: "Email Account", labels: ["Address", "Incoming server", "Outgoing server"] },
+  sample_medical_record: { name: "Medical Record", labels: ["Provider", "Record type"],
+    hint: "Metadata only. Invent a provider and record type. Leave out clinical data." },
+  sample_membership: { name: "Membership", labels: ["Organization", "Level", "Member ID"], masked: [2] },
+  sample_outdoor_license: { name: "Outdoor License", labels: ["Permit type", "Region", "Permit number"], masked: [2] },
+  sample_passport: { name: "Passport", labels: ["Holder", "Issuing country", "Passport number"], masked: [2] },
+  sample_reward_program: { name: "Reward Program", labels: ["Program", "Tier", "Member ID"], masked: [2] },
+  sample_ssh_key: { name: "SSH Key", labels: ["Purpose", "Host"],
+    hint: "Metadata only. Describe a fictional use and host. Never enter key material." },
+  sample_server: { name: "Server", labels: ["Host", "Username", "Password"], masked: [2] },
+  sample_social_security_number: { name: "Social Security Number", labels: ["Name", "Issuing agency", "Identifier"], masked: [2] },
+  sample_software_license: { name: "Software License", labels: ["Product", "Edition", "License key"], masked: [2] },
+  sample_wireless_router: { name: "Wireless Router", labels: ["Network", "Network password", "Admin password"], masked: [1, 2] },
+});
+const isStructured = kind => Object.hasOwn(structured, kind);
+const kinds = Object.freeze({
+  ...commonKinds, sample_login: "Login", sample_password: "Password",
+  ...Object.fromEntries(Object.entries(structured).map(([kind, type]) => [kind, type.name])),
+});
 const wakeGapMs = 2500;
 const otpPeriodMs = 30000;
 const hasPassword = kind => kind === "sample_login" || kind === "sample_password";
@@ -13,7 +40,7 @@ function validRows(rows, offline) {
   return Array.isArray(rows) && rows.length <= 32 && rows.every(row =>
     row && typeof row.id === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(row.id) &&
     typeof row.title === "string" && row.title.length <= 4096 && typeof row.kind === "string" &&
-    Object.hasOwn(kinds, row.kind) && (!hasPassword(row.kind) ||
+    Object.hasOwn(kinds, row.kind) && (Object.hasOwn(commonKinds, row.kind) ||
       (offline && (builtInLogin(row) || editable(row)) && Object.keys(row).length === 3))
   ) && new Set(rows.map(row => row.id)).size === rows.length;
 }
@@ -116,6 +143,12 @@ function validEdit(row, draft) {
   if (!draft || Object.keys(draft).length !== 4 || draft.title !== row.title ||
       draft.kind !== row.kind || typeof draft.revision !== "string" || !/^[a-f0-9]{32}$/.test(draft.revision)) return false;
   if (row.kind === "secure_note") return typeof draft.note === "string" && draft.note.length <= 8192;
+  if (isStructured(row.kind)) {
+    const record = draft.record;
+    return record?.kind === row.kind && Object.keys(record).length === 2 &&
+      Array.isArray(record.values) && record.values.length === structured[row.kind].labels.length &&
+      record.values.every(value => typeof value === "string" && validShortText(value));
+  }
   const keys = recordKeys[row.kind];
   return draft.record?.kind === row.kind && Object.keys(draft.record).length === keys.length + 1 &&
     keys.every(key => typeof draft.record[key] === "string" && draft.record[key].length <= 128) &&
@@ -128,6 +161,7 @@ function clearDraft(draft) {
   draft.title = draft.session = "";
   if (draft.revision) draft.revision = "";
   if (draft.record) {
+    if (Array.isArray(draft.record.values)) draft.record.values.fill("");
     for (const key of Object.keys(draft.record)) draft.record[key] = "";
   } else draft.note = "";
 }
@@ -493,8 +527,9 @@ export function createDemoSession(bridge, view, now = Date.now) {
     state.composer = "opening";
     render();
     const current = () => state.selected === row && state.composer === "opening";
+    let draft;
     try {
-      const draft = await navigate("demo_begin_edit", { session, id: row.id }, current);
+      draft = await navigate("demo_begin_edit", { session, id: row.id }, current);
       if (!current() || !pulse()) return;
       if (!validEdit(row, draft)) throw new Error("Invalid edit");
       revision = draft.revision;
@@ -508,6 +543,8 @@ export function createDemoSession(bridge, view, now = Date.now) {
       state.composer = "error";
       render();
       view.focus("cancel-note");
+    } finally {
+      if (Array.isArray(draft?.record?.values)) draft.record.values.fill("");
     }
   }
 
@@ -748,6 +785,11 @@ export function createDemoSession(bridge, view, now = Date.now) {
       if (started !== epoch || request !== revealVersion || !pulse()) return;
       if (detail?.id !== id || detail.title !== title || detail.kind !== kind ||
           !Array.isArray(detail.fields) || detail.fields.length > 32 ||
+          (isStructured(kind) && (detail.fields.length !== structured[kind].labels.length ||
+            !structured[kind].labels.every((label, index) => {
+              const field = detail.fields[index];
+              return field?.label === label && Object.keys(field).length === 2 && validField(field) && validShortText(field.value);
+            }))) ||
           (kind === "sample_password" && (detail.fields.length !== 1 || detail.fields[0]?.label !== "Password" ||
             Object.keys(detail.fields[0]).length !== 2 || !validField(detail.fields[0]) ||
             !validShortText(detail.fields[0].value))) ||
@@ -1005,15 +1047,56 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
   });
   const draftKind = element("draft-kind");
   const loginTemplate = element("login-template");
-  if (allowNotes && !local) loginTemplate.replaceWith(loginTemplate.content.cloneNode(true));
-  else {
+  if (allowNotes && !local) {
+    loginTemplate.replaceWith(loginTemplate.content.cloneNode(true));
+    const additional = doc.createElement("optgroup");
+    additional.label = "More sample types";
+    for (const [kind, type] of Object.entries(structured)) {
+      const option = doc.createElement("option");
+      option.value = kind;
+      option.textContent = type.name;
+      additional.append(option);
+    }
+    draftKind.append(additional);
+  } else {
     for (const option of [...draftKind.options]) if (hasPassword(option.value)) option.remove();
   }
   const credentialDraft = element("credential-draft");
   const groups = [...composer.querySelectorAll("[data-kind]")];
+  const structuredDraft = element("structured-draft");
+  function resetStructured() {
+    if (!structuredDraft) return;
+    for (const input of structuredDraft.querySelectorAll("input")) input.value = "";
+    structuredDraft.replaceChildren();
+    structuredDraft.dataset.kind = "";
+    if (!isStructured(draftKind.value) || draftTitle.readOnly) return;
+    structuredDraft.dataset.kind = draftKind.value;
+    const type = structured[draftKind.value];
+    const hint = doc.createElement("p");
+    hint.id = "structured-hint";
+    hint.textContent = type.hint ?? "All fields are required. Use fictional details only.";
+    structuredDraft.append(hint);
+    type.labels.forEach((name, index) => {
+      const label = doc.createElement("label");
+      label.textContent = name;
+      const input = doc.createElement("input");
+      input.type = type.masked?.includes(index) ? "password" : "text";
+      input.required = true;
+      input.maxLength = 129;
+      input.autocomplete = "off";
+      input.spellcheck = false;
+      input.setAttribute("autocorrect", "off");
+      input.setAttribute("autocapitalize", "off");
+      input.setAttribute("aria-describedby", "structured-hint compose-error");
+      label.append(input);
+      structuredDraft.append(label);
+    });
+  }
+
   function resetDetails() {
     conflictingTitle = undefined;
     error.textContent = "";
+    resetStructured();
     if (credentialDraft) {
       const standalone = draftKind.value === "sample_password";
       credentialDraft.dataset.kind = standalone ? "sample_password" : "sample_login";
@@ -1035,6 +1118,20 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
 
   function readRecord(title, kind) {
     const record = { kind };
+    if (isStructured(kind)) {
+      const inputs = structuredDraft.querySelectorAll("input");
+      const values = [];
+      for (const [index, label] of structured[kind].labels.entries()) {
+        const input = inputs[index];
+        if (!validShortText(input.value)) {
+          error.textContent = "Enter a value for “" + label + "” of up to 128 UTF-8 bytes without control characters.";
+          input.focus();
+          return;
+        }
+        values.push(input.value);
+      }
+      return { title, record: { kind, values } };
+    }
     const names = recordKeys[kind];
     const rules = {
       website: [siteName, "Use 1–32 lowercase letters or digits. Hyphens are allowed between them."],
@@ -1080,7 +1177,7 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
       if (duplicate) button.setAttribute("aria-label", [row.title, kinds[row.kind], row.id].join(" "));
       button.tabIndex = index === 0 ? 0 : -1;
       button.setAttribute("aria-pressed", "false");
-      icon.className = "item-icon " + row.kind;
+      icon.className = "item-icon " + (isStructured(row.kind) ? "structured" : row.kind);
       icon.setAttribute("aria-hidden", "true");
       caption.className = "item-caption";
       title.className = "item-title";
@@ -1153,7 +1250,9 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
       draftTitle.value = draft.title;
       resetDetails();
       if (draft.kind === "secure_note") draftNote.value = draft.note;
-      else for (const name of recordKeys[draft.kind]) element("draft-" + name).value = draft.record[name];
+      else if (isStructured(draft.kind)) {
+        structuredDraft.querySelectorAll("input").forEach((input, index) => { input.value = draft.record.values[index]; });
+      } else for (const name of recordKeys[draft.kind]) element("draft-" + name).value = draft.record[name];
     },
     requireCopyTitle(original) {
       conflictingTitle = foldedTitle(original);
@@ -1285,7 +1384,7 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
       const button = element("reveal");
       button.setAttribute("aria-expanded", String(revealed));
       button.textContent = state.reveal === "loading" ? "Cancel reveal" : (revealed ? "Hide " : "Reveal ") + subject;
-      element("login-mask").hidden = !(login || standalone) || revealed;
+      element("login-mask").hidden = !(login || standalone || (ready && isStructured(state.selected.kind))) || revealed;
       element("revealed-content").hidden = !revealed;
       element("note-body").hidden = !revealed || !note;
       element("note-body").textContent = revealed && note ? state.note : "";

@@ -35,6 +35,14 @@ fn draft(detail: BrowseDetail<'_>, expected: &str) -> Option<Value> {
                     .map(|(_, v)| v.as_str())
             };
             let record = match kind {
+                RecordKind::Structured(schema) => {
+                    let values = schema
+                        .labels()
+                        .iter()
+                        .map(|key| field(key))
+                        .collect::<Option<Vec<_>>>()?;
+                    json!({"kind":schema.wire(),"values":values})
+                }
                 RecordKind::SamplePassword if fields.len() == 1 => json!({
                     "kind":"sample_password","password":field("password")?
                 }),
@@ -70,7 +78,7 @@ fn replacement(body: &Value, id: &str) -> Option<BrowseItem> {
             notes: note.to_owned(),
         });
     }
-    let record = records::Draft::deserialize(body.get("record")?).ok()?;
+    let record = records::Draft::parse(body.get("record")?)?;
     records::validated_record(id.to_owned(), title, record)
 }
 

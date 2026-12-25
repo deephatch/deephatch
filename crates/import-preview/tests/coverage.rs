@@ -49,14 +49,38 @@ fn published_categories_and_review_only_rows_have_distinct_verified_identifiers(
         ] {
             assert!(!text.trim().is_empty());
         }
-        let creatable = matches!(
-            label,
-            "Secure Note" | "Credit Card" | "Identity" | "Login" | "Password"
-        );
+        let creatable = !matches!(label, "Custom category" | "Unknown category");
         assert_eq!(row.category.sample_creatable(), creatable);
-        assert_eq!(row.creation == "Session only", creatable);
+        let creation = match label {
+            "Custom category" | "Unknown category" => "Unavailable",
+            "Document" | "Crypto Wallet" | "Medical Record" | "SSH Key" => {
+                "Session only · metadata only"
+            }
+            _ => "Session only",
+        };
+        assert_eq!(row.creation, creation, "{label}");
+        if !matches!(label, "Secure Note" | "Credit Card" | "Identity" | "Login") {
+            assert_eq!(row.preservation, "Keep the source · no transfer", "{label}");
+        }
+        if creatable {
+            assert!(row.display.contains("explicit reveal"), "{label}");
+        }
     }
     assert_eq!(ids.len(), 21);
+    assert_eq!(
+        CATEGORIES
+            .iter()
+            .filter(|row| row.category.sample_creatable())
+            .count(),
+        22
+    );
+    assert!(
+        Category::CryptoWallet
+            .coverage()
+            .display
+            .contains("unverified category ID")
+    );
+    assert_eq!(Category::from_source_id("crypto_wallet"), Category::Unknown);
 }
 
 #[test]
@@ -66,13 +90,6 @@ fn standalone_password_is_a_masked_session_editor_only() {
     assert_eq!(row.creation, "Session only");
     assert_eq!(row.preservation, "Keep the source · no transfer");
     assert_ne!(row.category, Category::Login);
-    assert_eq!(
-        CATEGORIES
-            .iter()
-            .filter(|row| row.category.sample_creatable())
-            .count(),
-        5
-    );
 }
 
 #[test]

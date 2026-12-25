@@ -292,6 +292,9 @@ h1, h2, p { margin: 0; }
   position: relative;
 }
 
+.item-icon.structured { color: #18635b; background: #d8f1ed; }
+.item-icon.structured::before { width: 14px; height: 14px; border: 1px solid currentColor; border-radius: 3px; }
+.item-icon.structured::after { width: 8px; height: 4px; border-block: 1px solid currentColor; }
 .item-icon.sample_password { color: #855214; background: #faebce; }
 .item-icon.sample_password::before { width: 14px; height: 10px; border: 2px solid currentColor; border-radius: 3px; transform: translateY(3px); }
 .item-icon.sample_password::after { width: 8px; height: 6px; border: 2px solid currentColor; border-bottom: 0; border-radius: 6px 6px 0 0; transform: translateY(-7px); }

@@ -222,7 +222,7 @@ test("local login clears input on blur, failure, pending lock and successful unl
     assert.equal(await page.evaluate(() => window.attempts), 0);
     assert.equal(await password.getAttribute("type"), "password");
     assert.equal(await password.getAttribute("autocomplete"), "off");
-    assert.equal(await page.locator('#draft-kind option[value="sample_password"], #draft-password').count(), 0);
+    assert.equal(await page.locator('#draft-kind option[value="sample_password"], #draft-password, #structured-draft, #draft-kind optgroup').count(), 0);
     await password.fill("old");
     await page.evaluate(() => window.dispatchEvent(new Event("blur")));
     assert.equal(await password.inputValue(), "");
@@ -1440,3 +1440,165 @@ test("sample code is keyboard accessible, isolated from the password and removed
       await browser.close();
     }
   });
+
+test("structured sample editors create, mask, update, remove and clear at 320px", { skip: !playwright }, async () => {
+  const browser = await require(playwright).chromium.launch();
+  try {
+    const context = await browser.newContext({ offline: true, viewport: { width: 320, height: 540 } });
+    const page = await context.newPage();
+    page.setDefaultTimeout(3500);
+    const errors = [];
+    page.on("pageerror", error => errors.push(error.message));
+    await page.route("**/*", route => {
+      const url = new URL(route.request().url());
+      const asset = files[url.pathname];
+      if (url.origin !== "https://native-demo.test" || !asset) {
+        errors.push(url.pathname);
+        return route.abort();
+      }
+      return route.fulfill({ contentType: asset[1], body: readFileSync(path.join(assets, asset[0])) });
+    });
+    const types = [
+      "document|Document|Format|Description",
+      "api_credential|API Credential|Service|Scope|Token*",
+      "bank_account|Bank Account|Institution|Account number*|Routing number*",
+      "crypto_wallet|Crypto Wallet|Wallet|Network",
+      "database|Database|Host|Username|Password*",
+      "driver_license|Driver License|Holder|Region|License number*",
+      "email_account|Email Account|Address|Incoming server|Outgoing server",
+      "medical_record|Medical Record|Provider|Record type",
+      "membership|Membership|Organization|Level|Member ID*",
+      "outdoor_license|Outdoor License|Permit type|Region|Permit number*",
+      "passport|Passport|Holder|Issuing country|Passport number*",
+      "reward_program|Reward Program|Program|Tier|Member ID*",
+      "ssh_key|SSH Key|Purpose|Host",
+      "server|Server|Host|Username|Password*",
+      "social_security_number|Social Security Number|Name|Issuing agency|Identifier*",
+      "software_license|Software License|Product|Edition|License key*",
+      "wireless_router|Wireless Router|Network|Network password*|Admin password*",
+    ].map(line => {
+      const [slug, name, ...labels] = line.split("|");
+      return { kind: "sample_" + slug, name, labels };
+    });
+    await page.addInitScript(types => {
+      window.__DEEPHATCH_SAMPLE_NOTES__ = true;
+      let saved, record, revision;
+      window.__TAURI__ = {
+        event: { listen: async () => {} },
+        core: { async invoke(command, fields) {
+          if (command === "demo_unlock") return { session: "sample" };
+          if (command === "demo_lock") saved = record = undefined;
+          if (command === "demo_search") return saved ? [saved] : [];
+          if (command === "demo_begin_edit") {
+            revision = "c".repeat(32);
+            return { revision, title: saved.title, kind: saved.kind, record: structuredClone(record) };
+          }
+          if (["demo_update_item", "demo_delete_item"].includes(command)) {
+            if (!revision || fields.revision !== revision || fields.id !== saved.id) throw new Error("stale");
+            revision = null;
+            if (command === "demo_delete_item") {
+              if (fields.confirm !== true) throw new Error("unconfirmed");
+              saved = record = undefined;
+              return null;
+            }
+          }
+          if (["demo_create_record", "demo_update_item"].includes(command)) {
+            record = structuredClone(fields.record);
+            if (Object.keys(record).length !== 2) throw new Error("extra fields");
+            saved = { title: fields.title, kind: record.kind, id: "session-record-" + "a".repeat(32) };
+            window.sentValues = fields.record.values;
+            return saved.id;
+          }
+          if (command === "demo_reveal") {
+            const { labels } = types.find(t => t.kind === saved.kind);
+            return { ...saved, note: "", fields: labels.map((label, index) =>
+              ({ label: label.replace("*", ""), value: record.values[index] })) };
+          }
+        } },
+      };
+    }, types);
+    await page.goto("https://native-demo.test/");
+    const button = name => page.getByRole("button", { name, exact: true });
+    const open = button("Unlock sample vault");
+    const add = button("New Item");
+    const type = page.getByLabel("Item type");
+    const inputs = page.locator("#structured-draft input");
+    const mask = page.locator("#login-mask");
+    await open.click();
+    await add.click();
+    await type.selectOption("sample_bank_account");
+    await inputs.last().fill("discard me");
+    await page.evaluate(() => { window.detached = [...document.querySelectorAll("#structured-draft input")]; });
+    await type.selectOption("sample_password");
+    assert.equal(await page.evaluate(() => window.detached.every(input => !input.value && !input.isConnected)), true);
+    await type.selectOption("sample_bank_account");
+    assert.equal(await inputs.last().inputValue(), "");
+    await inputs.last().fill("discard me");
+    await button("Cancel").click();
+    assert.equal(await inputs.count(), 0);
+    for (const { kind, name, labels } of types) {
+      await add.press("Enter");
+      await page.locator("#draft-title").fill("Practice");
+      await type.selectOption({ label: name });
+      assert.equal(await type.inputValue(), kind);
+      assert.equal(await inputs.count(), labels.length);
+      assert.equal(await button("Generate password").isVisible(), false);
+      if (["Document", "Crypto Wallet", "Medical Record", "SSH Key"].includes(name)) {
+        assert.match(await page.locator("#structured-hint").textContent(), /metadata only/i);
+      }
+      await type.press("Tab");
+      assert.equal(await inputs.first().evaluate(el => el === document.activeElement), true);
+      assert.equal(await page.locator("#draft-content").evaluate(el => el.scrollWidth <= el.clientWidth), true);
+      const values = labels.map((_, index) => " fictional " + index + " ");
+      for (const [index, label] of labels.entries()) {
+        const input = page.locator("#structured-draft").getByLabel(label.replace("*", ""), { exact: true });
+        assert.equal(await input.getAttribute("type"), label.endsWith("*") ? "password" : "text");
+        assert.equal(await input.getAttribute("autocomplete"), "off");
+        await input.fill(values[index]);
+      }
+      if (name === "Document") {
+        await inputs.last().fill("é".repeat(65));
+        await button("Add to sample vault").click();
+        assert.equal(await inputs.last().evaluate(el => el === document.activeElement), true);
+        await inputs.last().fill(values.at(-1));
+      }
+      await inputs.last().press("Enter");
+      const show = button("Reveal " + name.toLowerCase() + " details");
+      await show.waitFor();
+      assert.equal(await inputs.count(), 0);
+      assert.equal(await page.evaluate(() => window.sentValues.every(v => v === "")), true);
+      assert.equal(await mask.isVisible(), true);
+      assert.doesNotMatch(await page.locator("body").textContent(), / fictional 0 /);
+      await show.press("Enter");
+      const hide = button("Hide " + name.toLowerCase() + " details");
+      await hide.waitFor();
+      assert.deepEqual(await page.locator("#item-fields dd").allTextContents(), values);
+      assert.deepEqual(await page.locator("#item-fields dt").allTextContents(), labels.map(l => l.replace("*", "")));
+      await hide.press("Space");
+      assert.equal(await page.locator("#item-fields").textContent(), "");
+      await button("Edit item").click();
+      await inputs.first().waitFor();
+      assert.equal(await type.isDisabled(), true);
+      assert.deepEqual(await inputs.evaluateAll(nodes => nodes.map(el => el.value)), values);
+      await inputs.last().fill("revised");
+      await button("Save changes").click();
+      await show.waitFor();
+      assert.equal(await mask.isVisible(), true);
+      await show.click();
+      await page.locator("#item-fields").getByText("revised").waitFor();
+      await button("Edit item").click();
+      await button("Remove…").click();
+      await button("Remove item").click();
+      await page.waitForFunction(() => document.activeElement.id === "search" && !document.querySelector("#items li"));
+    }
+    await add.click();
+    await type.selectOption("sample_wireless_router");
+    await inputs.last().fill("discard");
+    await page.keyboard.press("Escape");
+    await open.waitFor();
+    assert.equal(await inputs.count(), 0);
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+});

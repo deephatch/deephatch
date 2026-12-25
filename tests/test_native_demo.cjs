@@ -974,3 +974,60 @@ test("late generator replies cannot cross regeneration, discard, cancel, save or
     assert.deepEqual(used, action === "regenerate" ? [response] : []);
   }
 });
+
+test("structured records require offline session IDs, bounded fields and exact ordered labels", async () => {
+  const item = { id: "session-record-" + "a".repeat(32), kind: "sample_api_credential", title: "Example" };
+  for (const [allowNotes, row] of [[false, item], [true, { ...item, id: "synthetic-login" }],
+    [true, { ...item, kind: "sample_unknown" }], [true, { ...item, values: [] }]]) {
+    const f = await fixture({ demo_search: () => [row] }, false, { allowNotes });
+    await f.started;
+    await f.client.unlock();
+    await settled();
+    assert.equal(f.state().search, "error");
+  }
+  const expected = ["Service", "Scope", "Token"].map(label => ({ label, value: " Fictional " }));
+  let fields = expected;
+  const f = await fixture({
+    demo_search: () => [item],
+    demo_reveal: () => ({ ...item, note: "", fields }),
+  }, true, { allowNotes: true });
+  await f.started;
+  await f.client.unlock();
+  await settled();
+  await f.client.select(item.id);
+  await f.client.toggleReveal();
+  assert.deepEqual(f.state().fields, expected);
+  await f.client.toggleReveal();
+  assert.deepEqual(f.state().fields, []);
+  for (fields of [[], expected.slice().reverse(), [...expected, expected[0]],
+    ...[" ", "é".repeat(65), "line\nbreak"].map(value => [...expected.slice(0, 2), { label: "Token", value }]),
+    [...expected.slice(0, 2), { ...expected[2], extra: true }]]) {
+    await f.client.select(item.id);
+    await f.client.toggleReveal();
+    assert.equal(f.state().reveal, "error");
+    assert.deepEqual(f.state().fields, []);
+  }
+});
+
+test("structured edit replies clear their nested values after invalid data or late delivery", async () => {
+  const item = { id: "session-record-" + "a".repeat(32), kind: "sample_bank_account", title: "Practice" };
+  for (const values of [["Example", "0000"], ["Example", "0000", " "], ["Example", "0000", "1111"]]) {
+    const late = values.at(-1) === "1111";
+    const edit = deferred();
+    let filled = false;
+    const f = await fixture({ demo_search: () => [item], demo_begin_edit: () => edit.promise }, false,
+      { allowNotes: true, fillEdit: () => { filled = true; } });
+    await f.started;
+    await f.client.unlock();
+    await settled();
+    await f.client.select(item.id);
+    const pending = f.client.beginEdit();
+    await settled();
+    if (late) f.revoke();
+    edit.resolve({ title: item.title, kind: item.kind, revision: "c".repeat(32), record: { kind: item.kind, values } });
+    await pending;
+    assert.equal(filled, false);
+    assert.equal(values.every(value => value === ""), true);
+    assert.equal(late ? f.state().phase : f.state().composer, late ? "locked" : "error");
+  }
+});
