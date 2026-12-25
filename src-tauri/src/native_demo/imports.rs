@@ -421,7 +421,11 @@ mod tests {
             preview: |source, matches| {
                 let mut template = [
                     ("secure_note", "secure_note", vec![]),
-                    ("login", "review", vec!["credentials"]),
+                    (
+                        "login",
+                        "review",
+                        vec!["credentials", "history", "hotp", "passkey"],
+                    ),
                     ("identity", "unsupported", vec!["unsupported_type"]),
                     ("secure_note", "review", vec!["files"]),
                     ("card", "card", vec![]),
@@ -429,6 +433,7 @@ mod tests {
                     ("login", "login", vec![]),
                 ];
                 if source == ImportSource::Bitwarden {
+                    template[1].2 = vec!["credentials", "totp", "passkey"];
                     template.swap(0, 1);
                     template.swap(2, 3);
                 }
@@ -987,6 +992,48 @@ mod tests {
     }
 
     #[test]
+    fn reviewed_login_exposes_only_codes_and_blocks_the_entire_selection() {
+        for (source, blocked, reasons) in [
+            (
+                "one_password",
+                2usize,
+                json!(["credentials", "history", "hotp", "passkey"]),
+            ),
+            ("bitwarden", 1, json!(["credentials", "totp", "passkey"])),
+        ] {
+            let (mut owner, session) = opened();
+            let before = owner.search(&session, "").unwrap();
+            let report = run(
+                &mut owner,
+                PREVIEW,
+                json!({"session":session,"source":source}),
+            )
+            .unwrap();
+            let rows = report["rows"].as_array().unwrap();
+            assert_eq!(rows.len(), 7);
+            assert_eq!(
+                rows.iter()
+                    .filter(|row| row["omissions"] == json!([]))
+                    .count(),
+                4
+            );
+            assert!(
+                rows[blocked - 1]
+                    == json!({
+                        "kind":"login","mapping":"review","ordinal":blocked,"omissions":reasons,
+                        "collision":false,"imported":false
+                    })
+            );
+            owner.import_backend.as_mut().unwrap().item =
+                |_, _| panic!("blocked batch reached provider");
+            let request = json!({"session":session,"source":source,"preview":report["preview"],
+                "ordinals":[7,blocked],"keepBoth":[]});
+            assert!(run(&mut owner, NOTE, request).is_none());
+            assert!(owner.search(&session, "").unwrap() == before);
+        }
+    }
+
+    #[test]
     fn login_requires_the_exact_clean_row_and_native_record_shape() {
         let (mut owner, session) = opened();
         for source in [ImportSource::OnePassword, ImportSource::Bitwarden] {
@@ -995,6 +1042,9 @@ mod tests {
                 (2, "login", vec![]),
                 (7, "review", vec![]),
                 (7, "login", vec!["credentials"]),
+                (7, "login", vec!["hotp"]),
+                (7, "login", vec!["totp"]),
+                (7, "login", vec!["passkey"]),
             ] {
                 let row = ImportRow {
                     collision: false,

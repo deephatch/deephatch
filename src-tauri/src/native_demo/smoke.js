@@ -38,7 +38,7 @@
     byId("note-body").hidden && byId("note-body").textContent === "" &&
     byId("revealed-content").hidden && !byId("item-fields").childElementCount &&
     byId("otp-card").hidden && !byId("otp-code").textContent && !byId("otp-countdown").textContent &&
-    (!live || byId("password").value === "");
+    (live ? byId("password").value === "" : byId("type-filter")?.value === "");
   let stage = "required DOM";
   let lockEvents = 0;
   let expectedLocks;
@@ -245,10 +245,26 @@
       await waitFor(() => !byId("note-body").hidden);
     }
 
+    stage = "filter";
+    const filter = byId("type-filter");
+    if (live) assert(!filter);
+    else {
+      assert(filter.options.length === 23 && filter.value === "" && filter.options[0].textContent === "All types");
+      filter.focus();
+      filter.value = "card";
+      filter.dispatchEvent(new Event("change", { bubbles: true }));
+      assert(search.value === "Shared" && !byId("item-id").textContent && !byId("note-body").textContent);
+      await waitFor(() => byId("results-status").textContent === "No matches. Change the type or search.");
+      assert(document.activeElement === filter && !rows().length && byId("item-count").textContent === "0");
+      search.value = "";
+      search.dispatchEvent(new InputEvent("input", { bubbles: true }));
+      await waitFor(() => rows().length === 1 && rows()[0].dataset.item === "synthetic-card");
+      assert(filter.value === "card" && byId("item-count").textContent === "1");
+    }
     if (window.__DEEPHATCH_QUICK__) {
       byId("quick-access").click();
       await waitFor(() => document.activeElement === search && rows().length === initialCount);
-      assert(!search.value && byId("note-body").hidden && !byId("note-body").textContent);
+      assert((live || !filter.value) && !search.value && byId("note-body").hidden && !byId("note-body").textContent);
     }
 
     const addedRecords = [];
@@ -275,7 +291,7 @@
       await waitFor(() => !byId("composer").open && rows().length === initialCount + 1 &&
         byId("detail-title").textContent === "Synthetic session item");
       const created = byId("item-id").textContent;
-      assert(created.startsWith("session-note-") && document.activeElement.dataset.item === created);
+      assert(!filter.value && created.startsWith("session-note-") && document.activeElement.dataset.item === created);
       assert(!byId("draft-title").value && !byId("draft-note").value && byId("note-body").hidden);
       search.value = "session item";
       search.dispatchEvent(new InputEvent("input", { bubbles: true }));
@@ -564,6 +580,14 @@
           const choices = () => [...byId("import-rows").querySelectorAll("input[name=sample-item]")];
           const one = key === "one_password";
           const note = one ? "1" : "2";
+          const blocked = byId("login-warning-" + (one ? "2" : "1"));
+          assert(blocked && !blocked.closest("li").querySelector("input, a, button") &&
+            blocked.textContent.includes(one ? "Counter-based codes (HOTP)" : "Time-based codes (TOTP)") &&
+            blocked.textContent.includes("and passkeys won’t transfer") &&
+            blocked.textContent.includes(one ? "advance the counter" : "set up and verify") &&
+            blocked.textContent.includes("new passkey and test sign-in"));
+          assert(!byId("import-rows").textContent.includes(one ? "TOTP" : "HOTP") &&
+            byId("login-warning-7").textContent.includes("If you use either"));
           assert(choices().map(input => input.value).join() === [note, "5", "6", "7"].join());
           byId("open-guide").click();
           const picker = byId("guide-category");

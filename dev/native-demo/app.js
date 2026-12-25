@@ -32,7 +32,7 @@ const otpPeriodMs = 30000;
 const hasPassword = kind => kind === "sample_login" || kind === "sample_password";
 const builtInLogin = row => row?.kind === "sample_login" && row.id === "synthetic-login";
 const emptyState = () => ({
-  phase: "locked", query: "", rows: [], search: "idle", selected: null,
+  phase: "locked", query: "", filter: "", rows: [], search: "idle", selected: null,
   detail: "idle", reveal: "hidden", note: "", fields: [], notice: "",
 });
 
@@ -55,6 +55,19 @@ const importKinds = { ...commonKinds, login: "Login", other: "Other" };
 const omissions = {
   credentials: "credentials", custom_fields: "custom fields", history: "history",
   files: "files", inactive: "inactive item", unsupported_type: "unsupported type",
+};
+
+const blockedLogin = {
+  one_password: {
+    ordinal: 2, omissions: ["credentials", "history", "hotp", "passkey"],
+    warning: "Counter-based codes (HOTP) and passkeys won’t transfer.",
+    action: "Keep the original authenticator. Check the service’s instructions first. Generating a code can advance the counter.",
+  },
+  bitwarden: {
+    ordinal: 1, omissions: ["credentials", "totp", "passkey"],
+    warning: "Time-based codes (TOTP) and passkeys won’t transfer.",
+    action: "Keep the original authenticator until you set up and verify codes again with the service.",
+  },
 };
 
 const guideFields = {
@@ -101,15 +114,21 @@ function validPreview(plan, source) {
   // Only these fixed source ordinals are eligible. A review row cannot be
   // promoted by a mismatched or malformed preview.
   const noteOrdinal = source === "one_password" ? 1 : 2;
+  const blocked = blockedLogin[source];
   for (const [index, row] of plan.rows.entries()) {
     if (!row || Object.keys(row).length !== 6 || typeof row.collision !== "boolean" || row.ordinal !== index + 1 ||
         typeof row.imported !== "boolean" || typeof row.kind !== "string" || !Object.hasOwn(importKinds, row.kind) ||
-        !Array.isArray(row.omissions) || row.omissions.length > 6 ||
+        !Array.isArray(row.omissions) || row.omissions.length > 6) return false;
+    if (row.ordinal === blocked.ordinal) {
+      if (row.kind !== "login" || row.mapping !== "review" || row.imported || row.collision ||
+          row.omissions.length !== blocked.omissions.length ||
+          !blocked.omissions.every((code, i) => row.omissions[i] === code)) return false;
+      continue;
+    }
+    if ((row.kind === "login" && row.ordinal !== 7) ||
         !row.omissions.every(code => typeof code === "string" && Object.hasOwn(omissions, code)) ||
         new Set(row.omissions).size !== row.omissions.length) return false;
     if (row.collision && !selectable(row)) return false;
-    if (row.ordinal === (source === "one_password" ? 2 : 1) &&
-        (row.kind !== "login" || !row.omissions.includes("credentials"))) return false;
     const expected = row.ordinal === noteOrdinal ? "secure_note" :
       row.ordinal === 5 ? "card" : row.ordinal === 6 ? "identity" : row.ordinal === 7 ? "login" : null;
     if (expected) {
@@ -336,7 +355,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
   function quickAccess() {
     if (!pulse() || !connected || locking || state.composer || state.importPlan) return;
     if (state.phase === "open") {
-      void search("");
+      void search("", "");
       view.focus("search");
     } else if (state.phase === "locked") {
       view.focus("unlock");
@@ -664,7 +683,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
     render();
     view.focus("search");
     const nextSearch = searchVersion + 1;
-    await search("");
+    await search("", "");
     if (started !== epoch || nextSearch !== searchVersion || state.composer || state.importPlan) return;
     if (state.rows.some(row => row.id === id)) {
       view.focusCreated(id);
@@ -674,13 +693,19 @@ export function createDemoSession(bridge, view, now = Date.now) {
     }
   }
 
-  async function search(query) {
+  function filterByType(kind) {
+    if (!view.allowNotes || typeof kind !== "string" || (kind && !Object.hasOwn(kinds, kind))) return;
+    return search(state.query, kind);
+  }
+
+  async function search(query, filter = state.filter) {
     if (!pulse() || state.phase !== "open" || state.composer || state.importPlan) return;
     const started = epoch;
     const request = ++searchVersion;
     const isCurrent = () => started === epoch && request === searchVersion;
     clearSelection();
     state.query = query;
+    state.filter = filter;
     state.rows = [];
     state.search = "loading";
     if (new TextEncoder().encode(query).length > 256) {
@@ -693,7 +718,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
       const rows = await navigate("demo_search", { session, query }, isCurrent);
       if (!isCurrent() || !pulse()) return;
       if (!validRows(rows, view.allowNotes)) throw new Error("invalid native result");
-      state.rows = rows;
+      state.rows = filter ? rows.filter(row => row.kind === filter) : rows;
       state.search = "ready";
     } catch {
       if (!isCurrent() || !pulse()) return;
@@ -811,7 +836,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
   }
 
   return {
-    start, unlock, lock, pulse, search, select, toggleReveal, toggleOtp, quickAccess,
+    start, unlock, lock, pulse, search: query => search(query), filterByType, select, toggleReveal, toggleOtp, quickAccess,
     previewImport, closeImport, confirmImport, showGuide, backToPreview,
     beginNote, cancelNote, beginEdit, requestRemoval, generate, useGenerated, discardGenerated,
     saveNote: () => saveNote(), copyNote: () => saveNote(true),
@@ -830,6 +855,21 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
   const workspace = element("workspace");
   const query = element("search");
   const list = element("items");
+  const typeFilter = allowNotes ? doc.createElement("select") : null;
+  if (typeFilter) {
+    typeFilter.id = "type-filter";
+    typeFilter.autocomplete = "off";
+    typeFilter.setAttribute("aria-label", "Filter by type");
+    typeFilter.setAttribute("aria-controls", "items");
+    const options = Object.entries(kinds).sort((a, b) => a[1].localeCompare(b[1], "en"));
+    for (const [kind, label] of [["", "All types"], ...options]) {
+      const option = doc.createElement("option");
+      option.value = kind;
+      option.textContent = label;
+      typeFilter.append(option);
+    }
+    element("results-status").before(typeFilter);
+  }
   const password = local ? doc.createElement("input") : null;
   if (password) {
     doc.title = "DeepHatch · Local Vaultwarden";
@@ -1002,7 +1042,8 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
         } else {
           const unsupported = row.mapping === "unsupported";
           const decision = unsupported ? "Unsupported record" : "Review separately";
-          const reasons = row.omissions.filter(code => !unsupported || code !== "unsupported_type")
+          // Factor markers have dedicated guidance below the decision.
+          const reasons = row.omissions.filter(code => Object.hasOwn(omissions, code) && (!unsupported || code !== "unsupported_type"))
             .map(code => omissions[code]).join(", ");
           action.textContent = row.imported ? "Already added" : decision + (reasons ? " · " + reasons : "");
           item.append(name, action);
@@ -1011,7 +1052,14 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
           const warning = doc.createElement("span");
           warning.id = "login-warning-" + row.ordinal;
           warning.className = "login-warning";
-          warning.textContent = "This import cannot transfer one-time password (OTP) setup or passkeys. If you use either, check access separately.";
+          if (row.mapping === "review") {
+            const blocked = blockedLogin[plan.source];
+            const heading = doc.createElement("strong");
+            heading.textContent = blocked.warning;
+            warning.append(heading, " ", blocked.action, " Register a new passkey and test sign-in before removing the original.");
+          } else {
+            warning.textContent = "This import cannot transfer one-time password (OTP) setup or passkeys. If you use either, check access separately.";
+          }
           for (const input of item.querySelectorAll("input")) {
             const previous = input.getAttribute("aria-describedby");
             input.setAttribute("aria-describedby", previous ? previous + " " + warning.id : warning.id);
@@ -1344,6 +1392,7 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
         (connecting ? "Preparing native window…" : locking ? "Locking…" : "");
 
       if (query.value !== state.query) query.value = state.query;
+      if (typeFilter && typeFilter.value !== state.filter) typeFilter.value = state.filter;
       drawRows(state.rows);
       for (const row of list.querySelectorAll("button")) {
         row.setAttribute("aria-pressed", String(row.dataset.item === state.selected?.id));
@@ -1357,6 +1406,7 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
         idle: "", loading: "Loading vault items…", error: "Couldn’t load vault items.",
         "too-long": "Search is too long. Shorten the query.",
         ready: readyWithItems ? (state.rows.length === 1 ? "1 result" : state.rows.length + " results") :
+          state.filter ? (state.query ? "No matches. Change the type or search." : "No items of this type.") :
           state.query ? "No items match this search." : "The sample vault is empty.",
       }[state.search];
 
@@ -1529,6 +1579,7 @@ function mount(win) {
   button("lock").addEventListener("click", () => { void demo.lock(); });
   button("retry").addEventListener("click", () => { view.focus("search"); void demo.retrySearch(); });
   button("reveal").addEventListener("click", () => { void demo.toggleReveal(); });
+  button("type-filter")?.addEventListener("change", event => { void demo.filterByType(event.target.value); });
   search.addEventListener("input", () => { void demo.search(search.value); });
   items.addEventListener("click", event => {
     const row = event.target.closest("button[data-item]");

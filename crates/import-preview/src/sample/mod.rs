@@ -43,6 +43,9 @@ pub enum Mapping {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Omission {
+    Passkey,
+    Totp,
+    Hotp,
     Credentials,
     CustomFields,
     History,
@@ -263,10 +266,7 @@ fn bitwarden(bytes: &[u8]) -> Result<Plan, PreviewError> {
             return Err(INVALID);
         }
         if let Some(Object(login)) = item.login {
-            let candidate = login.validate(item.name)?;
-            if candidate.is_none() {
-                omissions.push(Omission::Credentials);
-            }
+            let candidate = login.validate(item.name, &mut omissions)?;
             result.add(kind, omissions, candidate)?;
             continue;
         }
@@ -323,6 +323,7 @@ struct Overview {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Details {
     notes_plain: Option<String>,
+    #[serde(default, deserialize_with = "records::present")]
     sections: Option<[Object<records::Section>; 1]>,
     #[serde(default)]
     login_fields: Vec<Object<records::LoginField>>,
@@ -416,7 +417,14 @@ fn onepassword(bytes: &[u8]) -> Result<Plan, PreviewError> {
         if details.document_attributes.is_some() {
             omissions.push(Omission::Files);
         }
-        if let Some([Object(section)]) = details.sections {
+        if kind == Kind::Login {
+            if let Some([Object(section)]) = details.sections {
+                if details.document_attributes.is_some() || item.state != "active" {
+                    return Err(INVALID);
+                }
+                section.login_warnings(&row.losses, &mut omissions)?;
+            }
+        } else if let Some([Object(section)]) = details.sections {
             if !omissions.is_empty() || details.notes_plain.is_some() || item.state != "active" {
                 return Err(INVALID);
             }
@@ -428,6 +436,8 @@ fn onepassword(bytes: &[u8]) -> Result<Plan, PreviewError> {
         for (code, _) in row.losses.iter() {
             match code {
                 LossCode::NonActiveItem => omissions.push(Omission::Inactive),
+                LossCode::OtpDeferred | LossCode::HotpDeferred | LossCode::PasskeyDeferred
+                    if kind == Kind::Login => {}
                 LossCode::UnsupportedCategory
                 | LossCode::PasswordHistoryDeferred
                 | LossCode::DocumentMetadataDeferred => (),
@@ -513,11 +523,11 @@ mod tests {
             ("ada-sample@example.invalid", "ada@example.com"),
             ("Ada Example", " Ada Example"),
             (
-                "\"sections\":",
-                "\"notesPlain\":\"omitted-body\",\"sections\":",
+                "\"sections\":[",
+                "\"notesPlain\":\"omitted-body\",\"sections\":[",
             ),
-            ("\"sections\":", "\"documentAttributes\":{},\"sections\":"),
-            ("\"sections\":", "\"passwordHistory\":[{}],\"sections\":"),
+            ("\"sections\":[", "\"documentAttributes\":{},\"sections\":["),
+            ("\"sections\":[", "\"passwordHistory\":[{}],\"sections\":["),
             ("\"fields\":[", "\"title\":\"omitted-title\",\"fields\":["),
             ("\"id\":\"ccnum\"", "\"id\":\"ccnum\",\"id\":\"ccnum\""),
             (
@@ -621,6 +631,94 @@ mod tests {
             ),
         ] {
             assert!(bitwarden(&altered(BITWARDEN, from, to)).is_err());
+        }
+    }
+
+    #[test]
+    fn warnings_follow_the_fields_without_unlocking_the_row() {
+        use Omission::*;
+        let one = onepassword(&altered(ONE, "otpauth://hotp/", "otpauth://totp/")).unwrap();
+        assert_eq!(one.rows[1].omissions, [Credentials, History, Totp, Passkey]);
+        let bw = bitwarden(&altered(BITWARDEN, "otpauth://totp/", "otpauth://hotp/")).unwrap();
+        assert_eq!(bw.rows[0].omissions, [Credentials, Hotp, Passkey]);
+        let one = onepassword(&altered(
+            ONE,
+            r#"{"id":"factor","value":{"otp":"otpauth://hotp/omitted-example"}},"#,
+            "",
+        ))
+        .unwrap();
+        assert_eq!(one.rows[1].omissions, [Credentials, History, Passkey]);
+        let bw = bitwarden(&altered(
+            BITWARDEN,
+            r#","fido2Credentials":[{"credentialId":"omitted-marker"}]"#,
+            "",
+        ))
+        .unwrap();
+        assert_eq!(bw.rows[0].omissions, [Credentials, Totp]);
+        for (plan, index) in [(one, 1), (bw, 0)] {
+            assert_eq!(plan.rows[index].mapping, Mapping::Review);
+            assert_eq!(plan.eligible.len(), 4);
+            assert!(plan.eligible.iter().all(|(i, _)| *i != index + 1));
+        }
+    }
+
+    #[test]
+    fn malformed_and_ambiguous_factor_markers_fail_without_values() {
+        for (from, to) in [
+            ("otpauth://hotp/", "otpauth://hotp-extra/"),
+            ("omitted-example", "omitted-example?counter=1"),
+            (r#""otp":"#, r#""otp":"omitted-other","otp":"#),
+            (r#""otp":"#, r#""passkey":{},"otp":"#),
+            (r#""factor""#, r#""credential""#),
+            (r#""passkey":"#, r#""passkey":null,"passkey":"#),
+            (
+                r#""passkey":{"credentialId":"omitted-marker"}"#,
+                r#""passkey":null"#,
+            ),
+            (
+                r#""credentialId":"#,
+                r#""privateKey":"omitted-extra","credentialId":"#,
+            ),
+            (
+                r#""fields": ["#,
+                r#""fields": [{"id":"factor","value":{"otp":"otpauth://totp/omitted-example"}},"#,
+            ),
+        ] {
+            let error = onepassword(&altered(ONE, from, to)).err().unwrap();
+            assert_eq!(error, INVALID);
+            assert!(!format!("{error} {error:?}").contains("omitted-"));
+        }
+        for (from, to) in [
+            ("otpauth://totp/", "https://"),
+            ("omitted-example", "omitted-example?secret=omitted-other"),
+            (r#""totp":"#, r#""totp":null,"totp":"#),
+            (
+                r#""totp":"otpauth://totp/omitted-example""#,
+                r#""totp":null"#,
+            ),
+            (
+                r#""fido2Credentials":"#,
+                r#""fido2Credentials":[],"fido2Credentials":"#,
+            ),
+            (r#"[{"credentialId":"omitted-marker"}]"#, "null"),
+            (r#"[{"credentialId":"omitted-marker"}]"#, "[]"),
+            (
+                r#""credentialId":"#,
+                r#""credentialId":"omitted-other","credentialId":"#,
+            ),
+            ("omitted-marker", ""),
+            (
+                r#""uris":"#,
+                r#""totp":"otpauth://totp/omitted-example","uris":"#,
+            ),
+            (
+                r#""uris":"#,
+                r#""fido2Credentials":[{"credentialId":"omitted-marker"}],"uris":"#,
+            ),
+        ] {
+            let error = bitwarden(&altered(BITWARDEN, from, to)).err().unwrap();
+            assert_eq!(error, INVALID);
+            assert!(!format!("{error} {error:?}").contains("omitted-"));
         }
     }
 

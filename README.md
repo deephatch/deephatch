@@ -112,6 +112,8 @@ The runner requests a locked Cargo build with `shell-smoke` and launches only th
 
 ## Run the native sample vault on macOS
 
+**Before screen sharing**, hide details and lock the vault. The sample and Local Vault windows request capture protection at creation. Screenshots and recordings can still include visible details. macOS ScreenCaptureKit can capture the window, and Linux (including GNOME) has no support through this backend. Windows support depends on the OS and capture method. [Platform limits](openspec/changes/request-window-content-protection/design.md) apply even with this setting enabled. Masking and locking are unchanged.
+
 From the repository root with Rust 1.100.1 and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/), run the opt-in demo. It packages its local frontend and loads the checked-in synthetic dataset through the native vault owner. [#25](https://github.com/deephatch/deephatch/issues/25)
 
 ```sh
@@ -119,6 +121,10 @@ cargo run --locked --manifest-path src-tauri/Cargo.toml --features native-demo
 ```
 
 Choose **Unlock sample vault** to start browsing. The sample unlock needs no password. Search titles, use the arrow keys to move between results, and press **Enter** to select. Item IDs distinguish matching titles. Use **Reveal note** to see Secure Note text and **Hide note** to clear it. Select **Sample card** or **Sample identity**, then press **Tab** and **Space** to reveal the synthetic fields. Use **Hide card details** or **Hide identity details** to remove the values. Searching, selecting another item and locking also clear them. Press **Escape** or choose **Lock** to clear the view. The demo also locks on window focus loss, native session revocation, and a detected renderer timing pause. macOS sleep and wake delivery still needs verification on a physical host.
+
+Open the [**All types** menu](openspec/changes/filter-sample-items/design.md) to narrow the offline sample to one of 22 categories. Screen readers announce it as **Filter by type**. Try **Card**, then search for `Sample`. Changing the type keeps your title search and clears the selected item and revealed details. Press **Tab** from the selector or **Down Arrow** from search to reach matching results. If the list is empty, change the search or choose **All types**.
+
+The filter stays selected when you search, cancel or retry. Locking, opening Quick Access or successfully creating, editing or importing an item restores **All types**. The local Vaultwarden client offers title search only.
 
 Search for **Sample login** in the offline sample. The fixed mask conceals the password. Choose **Reveal login and password** to see the example website, fictional username and password together. **Hide login and password** removes all three. The website is plain text. This example cannot sign in, autofill or open a site. The local Vaultwarden fixture still has five items and no login example.
 
@@ -174,6 +180,8 @@ cargo run --locked --manifest-path src-tauri/sample-import/Cargo.toml --features
 5. Reopen **Import sample** to add remaining rows. You can add each numbered row once per source per unlock. Lock or leave the window to discard the copies and restore the six original items on the next unlock.
 
 To try [title matching](openspec/changes/review-sample-title-matches/design.md), create a temporary note titled `1PASSWORD SAMPLE CARD` before previewing 1Password. Row 5 will warn about the matching card title even though the item types differ. The check compares whole titles across the current sample vault, trims surrounding whitespace and ignores ASCII letter case. Internal spacing, accents and non-ASCII letter case still matter. A match does not prove the items contain the same data.
+
+Look for [migration warnings](openspec/changes/preview-credential-warnings/design.md) on the blocked Login rows. The 1Password example flags a passkey and a counter-based code (HOTP) on row 2. The Bitwarden example flags a passkey and a time-based code (TOTP) on row 1. These fictional markers illustrate what to review. Neither row can be added. Keep the original authenticator available. For HOTP, check the service’s migration instructions before generating any code because doing so can advance the counter.
 
 The sample Login copies only a title, example website, fictional username and password. No one-time codes, seeds or passkeys transfer. Even in the optional code demo, only the built-in **Sample login** offers **Reveal code**.
 

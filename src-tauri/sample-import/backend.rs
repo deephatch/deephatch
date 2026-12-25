@@ -71,6 +71,9 @@ fn preview(source: ImportSource, matches: &dyn Fn(&str) -> bool) -> Option<Vec<I
                     .map(|code| match code {
                         Omission::Credentials => "credentials",
                         Omission::History => "history",
+                        Omission::Passkey => "passkey",
+                        Omission::Hotp => "hotp",
+                        Omission::Totp => "totp",
                         Omission::CustomFields => "custom_fields",
                         Omission::Files => "files",
                         Omission::Inactive => "inactive",
@@ -171,7 +174,11 @@ mod tests {
                 ImportSource::OnePassword,
                 [
                     ("secure_note", "secure_note", vec![]),
-                    ("login", "review", vec!["credentials", "history"]),
+                    (
+                        "login",
+                        "review",
+                        vec!["credentials", "history", "hotp", "passkey"],
+                    ),
                     ("card", "unsupported", vec!["inactive", "unsupported_type"]),
                     ("secure_note", "review", vec!["files"]),
                     ("card", "card", vec![]),
@@ -182,7 +189,7 @@ mod tests {
             (
                 ImportSource::Bitwarden,
                 [
-                    ("login", "review", vec!["credentials"]),
+                    ("login", "review", vec!["credentials", "totp", "passkey"]),
                     ("secure_note", "secure_note", vec![]),
                     ("secure_note", "review", vec!["custom_fields"]),
                     ("identity", "unsupported", vec!["unsupported_type"]),
