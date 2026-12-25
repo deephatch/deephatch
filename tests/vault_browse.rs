@@ -712,3 +712,28 @@ fn measure_title_search_10k() {
         );
     }
 }
+
+#[test]
+fn record_values_require_known_unique_fields_and_bounded_text() {
+    use deephatch_core::vault_browse::RecordKind;
+    let record = |fields| {
+        BrowseCollection::try_new(vec![BrowseItem::Record {
+            id: "sample".into(),
+            title: "title".into(),
+            kind: RecordKind::Card,
+            fields,
+        }])
+    };
+    assert!(record(vec![]).is_ok());
+    assert!(record(vec![("number".into(), "é".repeat(256))]).is_ok());
+    for fields in [
+        vec![("email".into(), "wrong kind".into())],
+        vec![("future".into(), "unknown".into())],
+        vec![("number".into(), "1".into()), ("number".into(), "2".into())],
+        vec![("number".into(), "é".repeat(257))],
+        vec![("number".into(), "a\nb".into())],
+        vec![("number".into(), " ".into())],
+    ] {
+        assert_eq!(record(fields).err(), Some(BrowseInputError::InvalidFields));
+    }
+}

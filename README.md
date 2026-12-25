@@ -55,7 +55,7 @@ Run `cargo test --locked --offline --test vault_service` to exercise session loc
 
 Run `cargo test --locked --offline --test vault_browse` for offline tests based on the synthetic dataset from [#22](https://github.com/deephatch/deephatch/issues/22).
 
-A native caller can install a validated collection through `VaultService` with the original sync permit. The list returns IDs, titles, item kinds, and opaque selections in ascending ID order. A detail request borrows the selected Secure Note text. Other item types have an explicit unsupported state and carry no type-specific data. ID matching is exact and case-sensitive. IDs must be 1–128 UTF-8 bytes and contain no whitespace or control characters. Invalid or duplicate IDs reject the collection. Duplicate titles are valid.
+A native caller can install a validated collection through `VaultService` with the original sync permit. The list returns IDs, titles, item kinds, and opaque selections in ascending ID order. A detail request borrows the selected Secure Note text or the supported fields of a card or identity. Card fields include cardholder, brand, number, expiration month and year, and security code. Identity fields include first and last names, email, phone, company, first address line, city, state, postal code and country. Only an explicit reveal returns values to the renderer. Other item types have an explicit unsupported state and carry no type-specific data. ID matching is exact and case-sensitive. IDs must be 1–128 UTF-8 bytes and contain no whitespace or control characters. Invalid or duplicate IDs reject the collection. Duplicate titles are valid.
 
 List and detail publication run synchronously on the native session owner. Lock and suspend drop the collection and revoke old permits. A selection requires the collection that issued it, so callers must refresh the list after replacement or re-unlock. The callbacks borrow text for their duration. A caller that copies it owns that copy and must handle its lifetime. The tests use in-memory data. The desktop preview still opens locked, and live fixture integration is gated separately.
 
@@ -118,9 +118,11 @@ From the repository root with Rust 1.100.1 and the [Tauri prerequisites](https:/
 cargo run --locked --manifest-path src-tauri/Cargo.toml --features native-demo
 ```
 
-Choose **Unlock sample vault** to start browsing. The sample unlock needs no password. Search titles, use the arrow keys to move between results, and press **Enter** to select. Item IDs distinguish matching titles. Use **Reveal note** to see Secure Note text and **Hide note** to clear it. Card and identity rows show their kind and item ID. Press **Escape** or choose **Lock** to clear the view. The demo also locks on window focus loss, native session revocation, and a detected renderer timing pause. macOS sleep and wake delivery still needs verification on a physical host.
+Choose **Unlock sample vault** to start browsing. The sample unlock needs no password. Search titles, use the arrow keys to move between results, and press **Enter** to select. Item IDs distinguish matching titles. Use **Reveal note** to see Secure Note text and **Hide note** to clear it. Select **Sample card** or **Sample identity**, then press **Tab** and **Space** to reveal the synthetic fields. Use **Hide card details** or **Hide identity details** to remove the values. Searching, selecting another item and locking also clear them. Press **Escape** or choose **Lock** to clear the view. The demo also locks on window focus loss, native session revocation, and a detected renderer timing pause. macOS sleep and wake delivery still needs verification on a physical host.
 
-Run `node --test tests/test_native_demo.cjs` for fake-IPC tests of the renderer. For the optional browser keyboard and accessibility tests, set `PLAYWRIGHT_MODULE` to your installed Playwright module and run `node --test tests/test_native_demo_browser.cjs`. Without that variable the browser tests skip. The offline tests use fake IPC and inspect Chromium’s accessibility tree for focus, control names, status messages and removal of revealed text on lock. VoiceOver and the packaged WebView still need a manual screen reader check.
+In the offline sample, choose **+ New note** and enter made-up text. Select **Add to sample vault** to open the new note with its contents hidden. Search by title or use the item ID to distinguish duplicates. **Locking or leaving the window discards every added note and draft.** Nothing is saved to disk or sent to a server by this feature. The sample holds 25 items including the five fixtures. Titles allow 128 UTF-8 bytes and notes allow 8,192. The local Vaultwarden client remains read-only.
+
+Run `node --test tests/test_native_demo.cjs` for fake-IPC tests of the renderer. For the optional browser keyboard and accessibility tests, set `PLAYWRIGHT_MODULE` to your installed Playwright module and run `node --test tests/test_native_demo_browser.cjs`. Without that variable the browser tests skip. The offline tests use fake IPC and inspect Chromium’s accessibility tree for focus, control names, status messages, keyboard reveal and hide, and removal of revealed values on timeout. They also exercise note validation, cancellation and late replies after lock. The native smoke checks sample card and identity fields, session-only note creation and cleanup, and the local client’s empty states. VoiceOver and the packaged WebView still need a manual screen reader check.
 
 In a logged-in macOS desktop session, run the automated packaged-window smoke as follows. It exits with a fixed pass or failure result.
 
@@ -147,7 +149,7 @@ For a clean development environment, follow the [multi-item setup and ownership 
 
 1. Check that the isolated multi-item fixture is running on `https://127.0.0.1:18281` with registration disabled. The one-note fixture on port 18280 cannot substitute for it. The client reads only the dedicated CA from `~/.local/state/deephatch/vaultwarden-multi/tls/ca.crt`.
 2. Run the command below on the development Mac. Enter the disposable account password in the window. The normal build requires password entry on each unlock.
-3. Search for **Shared** and select each of the two results with the arrow keys and **Enter**. Choose **Reveal note** to compare the bodies. Clear the search to see the Unicode note and the two unsupported types.
+3. Search for **Shared** and select each of the two results with the arrow keys and **Enter**. Choose **Reveal note** to compare the bodies. Clear the search to see the Unicode note, card and identity. Reveal the card or identity details to verify the empty state. These local records have no projected fields. The app never substitutes the offline demo values.
 4. Press **Escape** or switch away from the window. Unlock again to fetch a fresh copy. If sign-in fails, check the fixture and its dedicated CA before retrying. There is no offline fallback.
 
 ```sh
@@ -283,7 +285,7 @@ Both commands run without a server or local credentials. The offline wire projec
 
 ## Test the offline synthetic vault dataset
 
-The [dataset manifest](dev/vaultwarden/synthetic-dataset.json) has three Secure Notes, including two with the same title and one with a Unicode title and body. The card and identity entries exercise unsupported item details.
+The [dataset manifest](dev/vaultwarden/synthetic-dataset.json) has three Secure Notes, including two with the same title and one with a Unicode title and body. The card and identity entries contain only summary metadata. The native offline demo supplies [separate synthetic fields](dev/vaultwarden/demo-details.json) for these entries.
 
 ```sh
 python3 -B -m unittest discover -s tests -p test_synthetic_vault_dataset.py -v

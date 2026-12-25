@@ -32,6 +32,7 @@
     byId("lock").hidden && rows().length === 0 && byId("search").value === "" &&
     byId("item-id").textContent === "" && byId("detail-title").textContent === "" &&
     byId("note-body").hidden && byId("note-body").textContent === "" &&
+    byId("revealed-content").hidden && !byId("item-fields").childElementCount &&
     (!live || byId("password").value === "");
   const open = async () => {
     if (live) {
@@ -49,7 +50,7 @@
   try {
     const controls = [
       "gate", "workspace", "lock", "unlock", "items", "search", "item-id",
-      "detail-title", "note-body", "reveal",
+      "detail-title", "note-body", "reveal", "revealed-content", "item-fields",
     ];
     await waitFor(() => controls.every((id) => byId(id)));
 
@@ -75,8 +76,31 @@
     await open();
     assert(document.activeElement === byId("search"));
 
+    stage = "reveal";
+    const fields = byId("item-fields");
+    const reveal = byId("reveal");
+    for (const kind of ["card", "identity"]) {
+      const row = rows().find(item => item.querySelector(".item-title").textContent === "Sample " + kind);
+      row.click();
+      await waitFor(() => byId("item-id").textContent === row.dataset.item);
+      assert(!fields.childElementCount && reveal.textContent === "Reveal " + kind + " details");
+      reveal.click();
+      await waitFor(() => reveal.getAttribute("aria-expanded") === "true");
+      assert(byId("note-body").hidden && !byId("note-body").textContent);
+      if (live) {
+        assert(!fields.childElementCount &&
+          byId("note-status").textContent === "No " + kind + " details are available for this item.");
+      } else {
+        const values = [...fields.querySelectorAll("dd")].map(value => value.textContent);
+        assert(!fields.hidden && values.includes(kind === "card" ? "0000000000000000" : "alex@example.invalid"));
+      }
+      reveal.click();
+      assert(!fields.childElementCount && reveal.getAttribute("aria-expanded") === "false");
+    }
+
     stage = "search";
     const search = byId("search");
+    search.focus();
     search.value = "Shared";
     search.dispatchEvent(new InputEvent("input", { bubbles: true, data: "Shared" }));
     await waitFor(() => rows().length === 2);
@@ -126,14 +150,46 @@
       assert(!search.value && byId("note-body").hidden && !byId("note-body").textContent);
     }
 
+    if (live) {
+      assert(byId("new-note").hidden);
+    } else {
+      stage = "create";
+      byId("new-note").click();
+      assert(byId("composer").open && document.activeElement === byId("draft-title"));
+      byId("save-note").click();
+      assert(byId("compose-error").textContent && byId("composer").open);
+      byId("draft-title").value = "Synthetic session item";
+      byId("draft-note").value = "Synthetic ephemeral body";
+      byId("save-note").click();
+      await waitFor(() => !byId("composer").open && rows().length === 6 &&
+        byId("detail-title").textContent === "Synthetic session item");
+      const created = byId("item-id").textContent;
+      assert(created.startsWith("session-note-") && document.activeElement.dataset.item === created);
+      assert(!byId("draft-title").value && !byId("draft-note").value && byId("note-body").hidden);
+      search.value = "session item";
+      search.dispatchEvent(new InputEvent("input", { bubbles: true }));
+      await waitFor(() => rows().length === 1 && rows()[0].dataset.item === created);
+      rows()[0].click();
+      await waitFor(() => !byId("note-card").hidden);
+      byId("reveal").click();
+      await waitFor(() => byId("note-body").textContent === "Synthetic ephemeral body");
+      byId("new-note").click();
+      byId("draft-note").value = "Discard this draft";
+    }
+
     stage = "lock";
     key(document.activeElement, "Escape");
     await waitFor(() => locked() && !byId("unlock").disabled);
 
+    assert(!byId("composer").open && !byId("draft-title").value && !byId("draft-note").value);
     stage = "stale access";
     // Exercise an actual, formerly authorized identifier through the same
     // bridge without adding token access to the renderer or smoke IPC.
     const { session } = await core.invoke("demo_unlock", live ? new TextEncoder().encode(marker) : undefined);
+    if (!live) {
+      const afterLock = await core.invoke("demo_search", { session, query: "session item" });
+      assert(afterLock.length === 0);
+    }
     const stale = { session, id: first };
     await core.invoke("demo_search", { session, query: "Shared" });
     await core.invoke("demo_select", stale);

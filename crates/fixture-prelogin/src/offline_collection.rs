@@ -28,6 +28,7 @@ pub struct FixtureSyncItem {
     kind: FixtureSyncItemKind,
     encrypted_title: Zeroizing<String>,
     encrypted_note: Option<Zeroizing<String>>,
+    encrypted_fields: Vec<(&'static str, Zeroizing<String>)>,
     item_key: Option<Zeroizing<String>>,
 }
 
@@ -46,6 +47,12 @@ impl FixtureSyncItem {
 
     pub fn encrypted_note(&self) -> Option<&str> {
         self.encrypted_note.as_deref().map(String::as_str)
+    }
+
+    pub fn encrypted_fields(&self) -> impl Iterator<Item = (&'static str, &str)> {
+        self.encrypted_fields
+            .iter()
+            .map(|(key, value)| (*key, value.as_str()))
     }
 
     pub fn item_key(&self) -> Option<&str> {
@@ -107,7 +114,42 @@ pub fn decode_offline_fixture_collection(
                 (Kind::SecureNote, _) | (_, Some(_)) => return Err(Error::UnsupportedState),
                 (_, None) => None,
             };
+            let mut encrypted_fields = Vec::new();
+            let mut include = |key, field: Option<String>| -> Result<(), Error> {
+                if let Some(value) = field {
+                    if !bounded_type_two_framing(&value, MAX_ENCRYPTED_TITLE_BYTES) {
+                        return Err(Error::InvalidEncryptedField);
+                    }
+                    encrypted_fields.push((key, Zeroizing::new(value)));
+                }
+                Ok(())
+            };
+            match (kind, fields.card, fields.identity) {
+                (Kind::Card, Some(Object(data)), None) => {
+                    include("cardholderName", data.cardholder_name)?;
+                    include("brand", data.brand)?;
+                    include("number", data.number)?;
+                    include("expMonth", data.exp_month)?;
+                    include("expYear", data.exp_year)?;
+                    include("code", data.code)?;
+                }
+                (Kind::Identity, None, Some(Object(data))) => {
+                    include("firstName", data.first_name)?;
+                    include("lastName", data.last_name)?;
+                    include("email", data.email)?;
+                    include("phone", data.phone)?;
+                    include("company", data.company)?;
+                    include("address1", data.address1)?;
+                    include("city", data.city)?;
+                    include("state", data.state)?;
+                    include("postalCode", data.postal_code)?;
+                    include("country", data.country)?;
+                }
+                (_, None, None) => {}
+                _ => return Err(Error::UnsupportedState),
+            }
             Ok(FixtureSyncItem {
+                encrypted_fields,
                 id: fields.id,
                 kind,
                 encrypted_title: Zeroizing::new(fields.name),
@@ -126,5 +168,33 @@ struct CollectionFields {
     folder_id: Option<String>,
     archived_date: Option<String>,
     notes: Option<String>,
+    card: Option<Object<Card>>,
+    identity: Option<Object<Identity>>,
     secure_note: Option<Object<SecureNote>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Card {
+    cardholder_name: Option<String>,
+    brand: Option<String>,
+    number: Option<String>,
+    exp_month: Option<String>,
+    exp_year: Option<String>,
+    code: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Identity {
+    first_name: Option<String>,
+    last_name: Option<String>,
+    email: Option<String>,
+    phone: Option<String>,
+    company: Option<String>,
+    address1: Option<String>,
+    city: Option<String>,
+    state: Option<String>,
+    postal_code: Option<String>,
+    country: Option<String>,
 }

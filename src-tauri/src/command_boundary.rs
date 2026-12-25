@@ -75,8 +75,9 @@ fn with_item_from_caller<S, ClipboardToken, Output>(
     let mut output = None;
     vault
         .publish_browse_detail(permit, selection, |detail| {
-            let (BrowseDetail::SecureNote { id, .. } | BrowseDetail::Unsupported { id, .. }) =
-                &detail;
+            let (BrowseDetail::SecureNote { id, .. }
+            | BrowseDetail::Record { id, .. }
+            | BrowseDetail::Unsupported { id, .. }) = &detail;
             if *id == item_id {
                 output = Some(read(detail));
             }
@@ -169,7 +170,9 @@ mod tests {
             id,
             |detail| match detail {
                 BrowseDetail::SecureNote { notes, .. } => notes.to_owned(),
-                BrowseDetail::Unsupported { .. } => panic!("expected a Secure Note"),
+                BrowseDetail::Record { .. } | BrowseDetail::Unsupported { .. } => {
+                    panic!("expected a Secure Note")
+                }
             },
         );
         assert_eq!(read.as_deref(), Some("Synthetic detail"));

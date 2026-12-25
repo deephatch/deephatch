@@ -11,7 +11,7 @@ use std::{
 
 use deephatch_core::{
     clipboard_expiry::{ConditionalClear, ConditionalClearResult},
-    vault_browse::{BrowseCollection, BrowseDetail, UnsupportedItemKind},
+    vault_browse::{BrowseCollection, BrowseDetail, RecordKind},
     vault_service::VaultService,
 };
 use deephatch_fixture_prelogin::MAX_FIXTURE_CA_BYTES;
@@ -92,16 +92,18 @@ fn live_multi_roundtrip() {
                     BrowseDetail::SecureNote { id, title, notes } => {
                         (id, title, "secure_note", Some(notes))
                     }
-                    BrowseDetail::Unsupported {
+                    BrowseDetail::Record {
+                        fields,
                         id,
                         title,
-                        kind: UnsupportedItemKind::Card,
-                    } => (id, title, "card", None),
-                    BrowseDetail::Unsupported {
+                        kind: RecordKind::Card,
+                    } if fields.is_empty() => (id, title, "card", None),
+                    BrowseDetail::Record {
+                        fields,
                         id,
                         title,
-                        kind: UnsupportedItemKind::Identity,
-                    } => (id, title, "identity", None),
+                        kind: RecordKind::Identity,
+                    } if fields.is_empty() => (id, title, "identity", None),
                     _ => panic!("unexpected synthetic type"),
                 };
                 assert!(row_id == id && row_title == title);

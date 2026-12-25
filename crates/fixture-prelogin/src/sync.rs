@@ -80,6 +80,8 @@ pub enum SyncResponseError {
     #[cfg(feature = "vaultwarden-offline-multi-sync-fixture")]
     InvalidEncryptedTitle,
     #[cfg(feature = "vaultwarden-offline-multi-sync-fixture")]
+    InvalidEncryptedField,
+    #[cfg(feature = "vaultwarden-offline-multi-sync-fixture")]
     InvalidItemId,
     #[cfg(feature = "vaultwarden-offline-multi-sync-fixture")]
     DuplicateItemId,

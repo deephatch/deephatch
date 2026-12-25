@@ -25,12 +25,16 @@ fn projects_stable_ids_and_only_supported_details() {
     let mut card = cipher("card-generated-2");
     card["type"] = json!(3);
     card["notes"] = json!("ignored");
-    card["card"] = json!({"number": "ignored"});
+    card["card"] = json!({"number": envelope(), "unknown":"ignored"});
     card.as_object_mut().unwrap().remove("secureNote");
     let mut note = cipher("note-generated-1");
     note["key"] = json!(envelope());
     let items = decode_offline_fixture_collection(&body(&[card, note])).unwrap();
     assert_eq!(items[0].id(), "card-generated-2");
+    assert_eq!(
+        items[0].encrypted_fields().collect::<Vec<_>>(),
+        [("number", envelope().as_str())]
+    );
     assert_eq!(items[0].kind(), FixtureSyncItemKind::Card);
     assert_eq!(items[0].encrypted_title(), envelope());
     assert!(items[0].encrypted_note().is_none());
@@ -255,4 +259,22 @@ fn bounded_exchange_projects_all_items_or_rejects_the_entire_snapshot() {
             );
         }
     }
+}
+
+#[test]
+fn rejects_malformed_and_mismatched_details() {
+    for bad in [
+        json!({"number":"plain"}),
+        json!({"number":false}),
+        json!([]),
+    ] {
+        let mut card = cipher("card");
+        card["type"] = json!(3);
+        card["secureNote"] = Value::Null;
+        card["card"] = bad;
+        assert!(decode_offline_fixture_collection(&body(&[cipher("valid"), card])).is_err());
+    }
+    let mut note = cipher("note");
+    note["identity"] = json!({});
+    assert!(decode_offline_fixture_collection(&body(&[note])).is_err());
 }

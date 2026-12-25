@@ -13,7 +13,7 @@ use deephatch_core::{
     clipboard_expiry::{ConditionalClear, ConditionalClearResult},
     vault_browse::{
         BrowseCollection, BrowseDetail, BrowseItem, BrowseItemKind, BrowseSelection, BrowseSummary,
-        MAX_TITLE_QUERY_BYTES, UnsupportedItemKind,
+        MAX_TITLE_QUERY_BYTES, RecordKind, UnsupportedItemKind,
     },
     vault_service::VaultService,
 };
@@ -41,6 +41,9 @@ mod local;
 #[cfg(feature = "native-local-host")]
 pub use local::run_local;
 
+#[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
+mod notes;
+
 const DATASET: &str = include_str!("../../dev/vaultwarden/synthetic-dataset.json");
 const DENIED: &str = "Native demo command denied";
 const LOCK_EVENT: &str = "demo-locked";
@@ -63,19 +66,28 @@ enum FixtureItem {
     },
 }
 
-impl From<FixtureItem> for BrowseItem {
-    fn from(item: FixtureItem) -> Self {
-        match item {
-            FixtureItem::SecureNote { id, title, notes } => Self::SecureNote { id, title, notes },
-            FixtureItem::Card { id, title } => Self::Unsupported {
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DemoDetails {
+    card: BTreeMap<String, String>,
+    identity: BTreeMap<String, String>,
+}
+
+impl FixtureItem {
+    fn into_browse(self, details: &mut DemoDetails) -> BrowseItem {
+        match self {
+            Self::SecureNote { id, title, notes } => BrowseItem::SecureNote { id, title, notes },
+            Self::Card { id, title } => BrowseItem::Record {
                 id,
                 title,
-                kind: UnsupportedItemKind::Card,
+                kind: RecordKind::Card,
+                fields: std::mem::take(&mut details.card).into_iter().collect(),
             },
-            FixtureItem::Identity { id, title } => Self::Unsupported {
+            Self::Identity { id, title } => BrowseItem::Record {
                 id,
                 title,
-                kind: UnsupportedItemKind::Identity,
+                kind: RecordKind::Identity,
+                fields: std::mem::take(&mut details.identity).into_iter().collect(),
             },
         }
     }
@@ -90,6 +102,8 @@ struct Summary<'a> {
 
 fn kind_name(kind: BrowseItemKind) -> &'static str {
     match kind {
+        BrowseItemKind::Record(RecordKind::Card) => "card",
+        BrowseItemKind::Record(RecordKind::Identity) => "identity",
         BrowseItemKind::SecureNote => "secure_note",
         BrowseItemKind::Unsupported(kind) => match kind {
             UnsupportedItemKind::Login => "login",
@@ -176,9 +190,16 @@ impl DemoOwner {
                 .collect();
             return self.publish_collection(BrowseCollection::try_new(items).ok()?);
         }
+        let mut details: DemoDetails =
+            serde_json::from_str(include_str!("../../dev/vaultwarden/demo-details.json")).ok()?;
         let fixture = serde_json::from_str::<Vec<FixtureItem>>(DATASET).ok()?;
-        let collection =
-            BrowseCollection::try_new(fixture.into_iter().map(BrowseItem::from).collect()).ok()?;
+        let collection = BrowseCollection::try_new(
+            fixture
+                .into_iter()
+                .map(|row| row.into_browse(&mut details))
+                .collect(),
+        )
+        .ok()?;
         self.publish_collection(collection)
     }
 
@@ -272,7 +293,22 @@ impl DemoOwner {
         let mut output = None;
         self.vault
             .publish_browse_detail(&session.permit, selection, |detail| {
+                let mut fields = Vec::new();
                 let (item_id, title, kind, note) = match detail {
+                    BrowseDetail::Record {
+                        id,
+                        title,
+                        kind,
+                        fields: values,
+                    } => {
+                        for (key, value) in values {
+                            let Some(label) = kind.label(key) else {
+                                return;
+                            };
+                            fields.push(json!({"label":label,"value":value}));
+                        }
+                        (id, title, kind_name(BrowseItemKind::Record(kind)), "")
+                    }
                     BrowseDetail::SecureNote { id, title, notes } => {
                         (id, title, "secure_note", notes)
                     }
@@ -282,7 +318,7 @@ impl DemoOwner {
                 };
                 if item_id == id {
                     output = Some(json!({
-                        "id": id, "title": title, "kind": kind, "note": note, "fields": [],
+                        "id": id, "title": title, "kind": kind, "note": note, "fields": fields,
                     }));
                 }
             })
@@ -304,6 +340,8 @@ impl DemoOwner {
 #[derive(Clone, Copy)]
 enum Command {
     Unlock,
+    #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
+    CreateNote,
     Search,
     Select,
     Reveal,
@@ -338,6 +376,8 @@ impl Command {
     fn parse(name: &str) -> Option<Self> {
         Some(match name {
             "demo_unlock" => Self::Unlock,
+            #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
+            "demo_create_note" => Self::CreateNote,
             "demo_search" => Self::Search,
             "demo_select" => Self::Select,
             "demo_reveal" => Self::Reveal,
@@ -358,6 +398,8 @@ impl Command {
                 UnlockArgs::deserialize(body).ok()?;
                 owner.unlock()
             }
+            #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
+            Self::CreateNote => owner.create_note(body),
             Self::Search => {
                 let args = SearchArgs::deserialize(body).ok()?;
                 owner.search(&args.session, &args.query)
@@ -490,6 +532,8 @@ fn launch(state: DemoState, context: tauri::Context<tauri::Wry>) -> tauri::Resul
                     }
                     PageLoadEvent::Finished => revoke(window.app_handle(), true),
                 });
+            #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
+            let window = window.initialization_script("window.__DEEPHATCH_SAMPLE_NOTES__ = true;");
             #[cfg(feature = "native-local-host")]
             let window = if app.state::<DemoState>().backend.is_some() {
                 window.initialization_script(format!(
@@ -547,6 +591,12 @@ mod tests {
 
     const NORTH: &str = "synthetic-note-north";
     const SOUTH: &str = "synthetic-note-south";
+
+    #[cfg(any(feature = "native-local-host", feature = "native-search-smoke"))]
+    #[test]
+    fn creation_is_absent_from_read_only_builds() {
+        assert!(Command::parse("demo_create_note").is_none());
+    }
 
     fn token(owner: &mut DemoOwner) -> String {
         owner.unlock().unwrap()["session"]
@@ -661,15 +711,50 @@ mod tests {
     }
 
     #[test]
-    fn search_replaces_native_selections_and_returns_no_unsupported_detail() {
+    fn empty_records_never_inherit_demo_values() {
+        let mut owner = DemoOwner::default();
+        for kind in [RecordKind::Card, RecordKind::Identity] {
+            let collection = BrowseCollection::try_new(vec![BrowseItem::Record {
+                id: "synthetic-card".into(),
+                title: "Sample card".into(),
+                kind,
+                fields: vec![],
+            }])
+            .unwrap();
+            let response = owner.publish_collection(collection).unwrap();
+            let session = response["session"].as_str().unwrap();
+            owner.search(session, "").unwrap();
+            owner.select(session, "synthetic-card").unwrap();
+            let detail = owner.reveal(session, "synthetic-card").unwrap();
+            assert_eq!(detail["fields"], json!([]));
+            assert_eq!(detail["note"], "");
+            owner.lock();
+            assert!(owner.reveal(session, "synthetic-card").is_none());
+        }
+    }
+
+    #[test]
+    fn only_selected_details_are_revealed_and_search_revokes_them() {
         let mut owner = DemoOwner::default();
         let session = token(&mut owner);
+        for (id, key, value, count) in [
+            ("synthetic-card", "Number", "0000000000000000", 6),
+            ("synthetic-identity", "Email", "alex@example.invalid", 10),
+        ] {
+            let summaries = owner.search(&session, "").unwrap();
+            assert!(!summaries.to_string().contains(value));
+            assert!(owner.reveal(&session, id).is_none());
+            owner.select(&session, id).unwrap();
+            let detail = owner.reveal(&session, id).unwrap();
+            assert_eq!(detail["note"], "");
+            let fields = detail["fields"].as_array().unwrap();
+            assert_eq!(fields.len(), count);
+            assert!(fields.contains(&json!({"label":key,"value":value})));
+            assert_eq!(owner.search(&session, value).unwrap(), json!([]));
+            assert!(owner.reveal(&session, id).is_none());
+        }
         owner.search(&session, "").unwrap();
         owner.select(&session, "synthetic-card").unwrap();
-        assert_eq!(
-            owner.reveal(&session, "synthetic-card").unwrap(),
-            json!({"id":"synthetic-card","title":"Sample card","kind":"card","note":"","fields":[]})
-        );
         let matches = owner.search(&session, "  CAFÉ  ").unwrap();
         assert_eq!(matches[0]["id"], "synthetic-note-unicode");
         assert!(owner.reveal(&session, "synthetic-card").is_none());

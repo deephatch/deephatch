@@ -26,14 +26,50 @@ pub enum UnsupportedItemKind {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecordKind {
+    Card,
+    Identity,
+}
+impl RecordKind {
+    pub fn label(self, key: &str) -> Option<&'static str> {
+        match (self, key) {
+            (Self::Card, "cardholderName") => Some("Cardholder"),
+            (Self::Card, "brand") => Some("Brand"),
+            (Self::Card, "number") => Some("Number"),
+            (Self::Card, "expMonth") => Some("Expiration month"),
+            (Self::Card, "expYear") => Some("Expiration year"),
+            (Self::Card, "code") => Some("Security code"),
+            (Self::Identity, "firstName") => Some("First name"),
+            (Self::Identity, "lastName") => Some("Last name"),
+            (Self::Identity, "email") => Some("Email"),
+            (Self::Identity, "phone") => Some("Phone"),
+            (Self::Identity, "company") => Some("Company"),
+            (Self::Identity, "address1") => Some("Address"),
+            (Self::Identity, "city") => Some("City"),
+            (Self::Identity, "state") => Some("State"),
+            (Self::Identity, "postalCode") => Some("Postal code"),
+            (Self::Identity, "country") => Some("Country"),
+            _ => None,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BrowseItemKind {
+    Record(RecordKind),
     SecureNote,
     Unsupported(UnsupportedItemKind),
 }
 
 /// Owned input supplied by a trusted native adapter. Unsupported types retain
 /// only their identity, title and kind.
+#[derive(Clone)]
 pub enum BrowseItem {
+    Record {
+        id: String,
+        title: String,
+        kind: RecordKind,
+        fields: Vec<(String, String)>,
+    },
     SecureNote {
         id: String,
         title: String,
@@ -49,13 +85,17 @@ pub enum BrowseItem {
 impl BrowseItem {
     fn title(&self) -> &str {
         match self {
-            Self::SecureNote { title, .. } | Self::Unsupported { title, .. } => title,
+            Self::Record { title, .. }
+            | Self::SecureNote { title, .. }
+            | Self::Unsupported { title, .. } => title,
         }
     }
 
     fn id(&self) -> &str {
         match self {
-            Self::SecureNote { id, .. } | Self::Unsupported { id, .. } => id,
+            Self::Record { id, .. }
+            | Self::SecureNote { id, .. }
+            | Self::Unsupported { id, .. } => id,
         }
     }
 }
@@ -64,6 +104,7 @@ impl BrowseItem {
 pub enum BrowseInputError {
     InvalidItemId,
     DuplicateItemId,
+    InvalidFields,
 }
 
 /// An immutable snapshot for the search-index slot in `VaultService`.
@@ -81,6 +122,21 @@ impl BrowseCollection {
             return Err(BrowseInputError::InvalidItemId);
         }
 
+        for item in &items {
+            if let BrowseItem::Record { kind, fields, .. } = item {
+                let mut seen = std::collections::BTreeSet::new();
+                for (key, value) in fields {
+                    if kind.label(key).is_none()
+                        || !seen.insert(key)
+                        || value.trim().is_empty()
+                        || value.len() > 512
+                        || value.chars().any(char::is_control)
+                    {
+                        return Err(BrowseInputError::InvalidFields);
+                    }
+                }
+            }
+        }
         items.sort_unstable_by(|left, right| left.id().cmp(right.id()));
         if items.windows(2).any(|pair| pair[0].id() == pair[1].id()) {
             return Err(BrowseInputError::DuplicateItemId);
@@ -94,9 +150,27 @@ impl BrowseCollection {
         })
     }
 
+    /// Build a separate, bounded in-memory snapshot. Existing selections do
+    /// not authorize detail access in the replacement collection.
+    pub fn with_added_note(
+        &self,
+        id: String,
+        title: String,
+        notes: String,
+        max_items: usize,
+    ) -> Option<Self> {
+        if self.items.len() >= max_items {
+            return None;
+        }
+        let mut items = self.items.clone();
+        items.push(BrowseItem::SecureNote { id, title, notes });
+        Self::try_new(items).ok()
+    }
+
     fn summary(&self, position: usize) -> BrowseSummary<'_> {
         let item = &self.items[position];
         let kind = match item {
+            BrowseItem::Record { kind, .. } => BrowseItemKind::Record(*kind),
             BrowseItem::SecureNote { .. } => BrowseItemKind::SecureNote,
             BrowseItem::Unsupported { kind, .. } => BrowseItemKind::Unsupported(*kind),
         };
@@ -128,6 +202,12 @@ pub struct BrowseSummary<'a> {
 }
 
 pub enum BrowseDetail<'a> {
+    Record {
+        id: &'a str,
+        title: &'a str,
+        kind: RecordKind,
+        fields: &'a [(String, String)],
+    },
     SecureNote {
         id: &'a str,
         title: &'a str,
@@ -274,6 +354,17 @@ impl<S, ClipboardToken> VaultService<S, BrowseCollection, ClipboardToken> {
                 BrowseItem::SecureNote { id, title, notes } => {
                     BrowseDetail::SecureNote { id, title, notes }
                 }
+                BrowseItem::Record {
+                    id,
+                    title,
+                    kind,
+                    fields,
+                } => BrowseDetail::Record {
+                    id,
+                    title,
+                    kind: *kind,
+                    fields,
+                },
                 BrowseItem::Unsupported { id, title, kind } => BrowseDetail::Unsupported {
                     id,
                     title,

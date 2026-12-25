@@ -68,7 +68,8 @@ test("native listener gates unlock and the unlocked view publishes summaries onl
   assert.equal(f.state().note, "");
   await f.client.select(notes[2].id);
   await f.client.toggleReveal();
-  assert.equal(f.commands.filter(item => item.command === "demo_reveal").length, 1);
+  assert.equal(f.state().reveal, "error");
+  assert.deepEqual(f.state().fields, []);
 });
 
 test("searches serialize native visibility, coalesce older queries, and can be retried", async () => {
@@ -269,4 +270,56 @@ test("native timeout drops a pending unlock and ignores its late result", async 
   assert.equal(f.commands.at(-1).command, "demo_lock");
   assert.deepEqual(f.commands.at(-1).fields, { session: "expired" });
   assert.equal(f.focus.at(-1), "unlock");
+});
+
+test("structured details are selection-bound and cleared on hide, search, timeout and late replies", async () => {
+  const card = notes[2];
+  const detail = { ...card, note: "", fields: [{ label: "Holder", value: "Example" }] };
+  const gate = deferred();
+  let delayed = false;
+  const f = await fixture({ demo_reveal: () => delayed ? gate.promise : detail });
+  await f.started;
+  await f.client.unlock();
+  await settled();
+  for (const clear of [
+    () => f.client.toggleReveal(), () => f.client.select(card.id),
+    () => f.client.search(""), () => f.revoke("timeout"),
+  ]) {
+    await f.client.select(card.id);
+    assert.deepEqual(f.state().fields, []);
+    await f.client.toggleReveal();
+    assert.deepEqual(f.state().fields, detail.fields);
+    await clear();
+    assert.deepEqual(f.state().fields, []);
+  }
+  await f.client.unlock();
+  await settled();
+  delayed = true;
+  await f.client.select(card.id);
+  const pending = f.client.toggleReveal();
+  await f.client.select(notes[0].id);
+  gate.resolve(detail);
+  await pending;
+  assert.deepEqual(f.state().fields, []);
+  assert.equal(f.state().reveal, "hidden");
+});
+
+test("malformed or mismatched field payloads never reach the view", async () => {
+  let payload;
+  const f = await fixture({ demo_reveal: () => ({ ...notes[2], fields: [], note: "", ...payload }) });
+  await f.started;
+  await f.client.unlock();
+  await settled();
+  await f.client.select(notes[2].id);
+  for (payload of [
+    { kind: "identity" }, { id: "other" }, { note: "unexpected" }, { fields: null },
+    { fields: Array(33).fill({ label: "Name", value: "Example" }) },
+    { fields: [{ label: "", value: "Example" }] }, { fields: [{ label: "Name", value: 1 }] },
+    { fields: [{ label: "Name", value: "é".repeat(257) }] },
+  ]) {
+    await f.client.toggleReveal();
+    assert.equal(f.state().reveal, "error");
+    assert.deepEqual(f.state().fields, []);
+    assert.equal(f.state().note, "");
+  }
 });

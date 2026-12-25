@@ -2,7 +2,7 @@ const kinds = Object.freeze({ secure_note: "Secure note", card: "Card", identity
 const wakeGapMs = 2500;
 const emptyState = () => ({
   phase: "locked", query: "", rows: [], search: "idle", selected: null,
-  detail: "idle", reveal: "hidden", note: "", notice: "",
+  detail: "idle", reveal: "hidden", note: "", fields: [], notice: "",
 });
 
 function validRows(rows) {
@@ -12,9 +12,16 @@ function validRows(rows) {
   ) && new Set(rows.map(row => row.id)).size === rows.length;
 }
 
+function validField(field) {
+  return field && typeof field.label === "string" && field.label.trim() && field.label.length <= 64 &&
+    typeof field.value === "string" && field.value.length > 0 && field.value.length <= 512 &&
+    new TextEncoder().encode(field.value).length <= 512 && !/\p{Cc}/u.test(field.label + field.value);
+}
+
 export function createDemoSession(bridge, view, now = Date.now) {
   let state = emptyState();
   let session = null;
+  let pendingDraft;
   let pendingPassword;
   function clearPassword() {
     view.clearPassword?.();
@@ -39,10 +46,13 @@ export function createDemoSession(bridge, view, now = Date.now) {
     state.detail = "idle";
     state.reveal = "hidden";
     state.note = "";
+    state.fields = [];
   };
 
   async function lock(message = "", notifyNative = true) {
     clearPassword();
+    if (pendingDraft) pendingDraft.note = pendingDraft.title = "";
+    pendingDraft = undefined;
     if (state.phase === "locked") return;
     const sendLock = notifyNative && connected;
     if (sendLock) locking = true;
@@ -88,7 +98,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
   }
 
   function quickAccess() {
-    if (!pulse() || !connected || locking) return;
+    if (!pulse() || !connected || locking || state.composer) return;
     if (state.phase === "open") {
       void search("");
       view.focus("search");
@@ -162,8 +172,61 @@ export function createDemoSession(bridge, view, now = Date.now) {
     }
   }
 
+  function beginNote() {
+    if (!view.allowNotes || !pulse() || state.phase !== "open" || state.composer) return;
+    clearSelection();
+    state.composer = "editing";
+    render();
+  }
+
+  function cancelNote() {
+    if (!state.composer || state.composer === "saving") return;
+    state.composer = null;
+    render();
+    view.focus("new-note");
+  }
+
+  async function saveNote() {
+    if (!pulse() || state.composer !== "editing") return;
+    const draft = view.readDraft();
+    if (!draft) return;
+    const started = epoch;
+    const current = () => started === epoch && state.composer === "saving";
+    pendingDraft = draft;
+    draft.session = session;
+    state.composer = "saving";
+    render();
+    let id;
+    try {
+      id = await navigate("demo_create_note", draft, current);
+    } catch {
+      // Never retry an unconfirmed create.
+    } finally {
+      draft.title = draft.note = "";
+      if (pendingDraft === draft) pendingDraft = undefined;
+    }
+    if (!current() || !pulse()) return;
+    if (typeof id !== "string" || !/^session-note-[0-9a-f]{32}$/.test(id)) {
+      state.composer = "error";
+      render();
+      view.focus("cancel-note");
+      return;
+    }
+    state.composer = null;
+    view.focus("search");
+    const nextSearch = searchVersion + 1;
+    await search("");
+    if (started !== epoch || nextSearch !== searchVersion || state.composer) return;
+    if (state.rows.some(row => row.id === id)) {
+      view.focusCreated(id);
+      await select(id);
+    } else {
+      view.focus("search");
+    }
+  }
+
   async function search(query) {
-    if (!pulse() || state.phase !== "open") return;
+    if (!pulse() || state.phase !== "open" || state.composer) return;
     const started = epoch;
     const request = ++searchVersion;
     const isCurrent = () => started === epoch && request === searchVersion;
@@ -191,7 +254,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
   }
 
   async function select(id) {
-    if (!pulse() || state.phase !== "open") return;
+    if (!pulse() || state.phase !== "open" || state.composer) return;
     const item = state.rows.find(row => row.id === id);
     if (!item) return;
     const started = epoch;
@@ -214,28 +277,31 @@ export function createDemoSession(bridge, view, now = Date.now) {
   }
 
   async function toggleReveal() {
-    if (!pulse() || state.phase !== "open" || state.detail !== "ready" ||
-        state.selected?.kind !== "secure_note") return;
+    if (!pulse() || state.phase !== "open" || state.detail !== "ready" || !state.selected) return;
     const request = ++revealVersion;
     if (state.reveal === "visible" || state.reveal === "loading") {
       state.note = "";
+      state.fields = [];
       state.reveal = "hidden";
       render();
       return;
     }
     const started = epoch;
-    const { id, title } = state.selected;
+    const { id, title, kind } = state.selected;
     state.reveal = "loading";
     render();
     try {
       const detail = await bridge.invoke("demo_reveal", { session, id });
       if (started !== epoch || request !== revealVersion || !pulse()) return;
-      if (detail?.id !== id || detail.title !== title || detail.kind !== "secure_note" ||
-          typeof detail.note !== "string" || detail.note.length > 32768 ||
-          !Array.isArray(detail.fields) || detail.fields.length !== 0) {
+      if (detail?.id !== id || detail.title !== title || detail.kind !== kind ||
+          !Array.isArray(detail.fields) || detail.fields.length > 32 ||
+          (kind === "secure_note"
+            ? typeof detail.note !== "string" || detail.note.length > 32768 || detail.fields.length !== 0
+            : detail.note !== "" || !detail.fields.every(validField))) {
         throw new Error("invalid native result");
       }
       state.note = detail.note;
+      state.fields = detail.fields;
       state.reveal = "visible";
     } catch {
       if (started !== epoch || request !== revealVersion || !pulse()) return;
@@ -246,6 +312,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
 
   return {
     start, unlock, lock, pulse, search, select, toggleReveal, quickAccess,
+    beginNote, cancelNote, saveNote,
     retrySearch: () => search(state.query),
     windowFocused() {
       pulse();
@@ -254,7 +321,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
   };
 }
 
-function createView(doc, local, shortcut, idleSeconds) {
+function createView(doc, local, shortcut, idleSeconds, allowNotes) {
   const element = id => doc.getElementById(id);
   const gate = element("gate");
   const workspace = element("workspace");
@@ -296,6 +363,10 @@ function createView(doc, local, shortcut, idleSeconds) {
     quickButton.setAttribute("aria-describedby", hint.id);
     element("lock").before(quickButton, hint);
   }
+  const composer = element("composer");
+  const draftTitle = element("draft-title");
+  const draftNote = element("draft-note");
+  const error = element("compose-error");
   let lastRows;
 
   function drawRows(rows) {
@@ -339,6 +410,24 @@ function createView(doc, local, shortcut, idleSeconds) {
 
   return {
     quickButton,
+    allowNotes,
+    focusCreated(id) {
+      if (doc.hasFocus()) focusItem([...list.querySelectorAll("button")].find(row => row.dataset.item === id));
+    },
+    readDraft() {
+      const title = draftTitle.value;
+      const note = draftNote.value;
+      const size = text => new TextEncoder().encode(text).length;
+      if (!title.trim() || size(title) > 128 || /[\x00-\x1f\x7f-\x9f]/.test(title)) {
+        error.textContent = "Enter a title of up to 128 UTF-8 bytes without control characters.";
+        draftTitle.focus();
+      } else if (!note.trim() || size(note) > 8192 || /[\x00-\x08\x0b-\x1f\x7f-\x9f]/.test(note)) {
+        error.textContent = "Enter note text of up to 8,192 UTF-8 bytes. Only tabs and line breaks are allowed as controls.";
+        draftNote.focus();
+      } else {
+        return { title, note };
+      }
+    },
     clearPassword() {
       if (password) password.value = "";
     },
@@ -356,6 +445,19 @@ function createView(doc, local, shortcut, idleSeconds) {
       const open = state.phase === "open";
       const opening = state.phase === "opening";
       if (quickButton) quickButton.disabled = !connected || opening || locking;
+      element("new-note").hidden = !open || !allowNotes;
+      const saving = state.composer === "saving";
+      draftTitle.readOnly = draftNote.readOnly = saving || state.composer === "error";
+      element("save-note").disabled = draftTitle.readOnly;
+      element("save-note").textContent = saving ? "Adding…" : "Add to sample vault";
+      element("cancel-note").disabled = saving;
+      element("cancel-note").textContent = state.composer === "error" ? "Close" : "Cancel";
+      if (!state.composer || saving) {
+        draftTitle.value = draftNote.value = error.textContent = "";
+      }
+      if (state.composer === "error") error.textContent = "Couldn’t confirm the note. Check the list before trying again. The sample vault holds 25 items.";
+      if (state.composer && !composer.open) composer.showModal();
+      if (!state.composer && composer.open) composer.close();
       gate.hidden = open;
       workspace.hidden = !open;
       element("lock").hidden = !(open || opening);
@@ -383,7 +485,7 @@ function createView(doc, local, shortcut, idleSeconds) {
       results.textContent = {
         idle: "", loading: "Loading vault items…", error: "Couldn’t load vault items.",
         "too-long": "Search is too long. Shorten the query.",
-        ready: readyWithItems ? state.rows.length + " results" :
+        ready: readyWithItems ? (state.rows.length === 1 ? "1 result" : state.rows.length + " results") :
           state.query ? "No items match this search." : "The sample vault is empty.",
       }[state.search];
 
@@ -400,19 +502,34 @@ function createView(doc, local, shortcut, idleSeconds) {
       element("placeholder-description").hidden = state.detail !== "idle" || !state.rows.length;
       element("detail-status").textContent = state.detail === "error" ? "Couldn’t select that item. Try again." : "";
 
-      element("note-card").hidden = !note;
-      element("unsupported").hidden = !ready || note;
-      element("unsupported").textContent = ready && !note ?
-        kinds[state.selected.kind] + " details are unavailable in this sample vault." : "";
-      const revealed = note && state.reveal === "visible";
+      const subject = note ? "note" : ready ? kinds[state.selected.kind].toLowerCase() + " details" : "";
+      const revealed = ready && state.reveal === "visible";
+      element("note-card").hidden = !ready;
+      element("note-label").textContent = note ? "Secure note" : ready ? kinds[state.selected.kind] + " details" : "";
       const button = element("reveal");
       button.setAttribute("aria-expanded", String(revealed));
-      button.textContent = revealed ? "Hide note" : state.reveal === "loading" ? "Cancel reveal" : "Reveal note";
-      element("note-body").hidden = !revealed;
-      element("note-body").textContent = revealed ? state.note : "";
-      element("note-status").textContent = note ? {
-        hidden: "Note contents are hidden.", visible: "", loading: "Loading note…",
-        error: "Couldn’t reveal the note. Try again.",
+      button.textContent = state.reveal === "loading" ? "Cancel reveal" : (revealed ? "Hide " : "Reveal ") + subject;
+      element("revealed-content").hidden = !revealed;
+      element("note-body").hidden = !revealed || !note;
+      element("note-body").textContent = revealed && note ? state.note : "";
+      const fields = element("item-fields");
+      fields.replaceChildren();
+      fields.hidden = !revealed || note || !state.fields.length;
+      if (!fields.hidden) {
+        for (const { label, value } of state.fields) {
+          const term = doc.createElement("dt");
+          term.textContent = label;
+          const definition = doc.createElement("dd");
+          definition.dir = "auto";
+          definition.textContent = value;
+          fields.append(term, definition);
+        }
+      }
+      element("note-status").textContent = ready ? {
+        hidden: note ? "Note contents are hidden." : "Details are hidden.",
+        visible: !note && !state.fields.length ? "No " + subject + " are available for this item." : "",
+        loading: "Loading " + subject + "…",
+        error: "Couldn’t reveal the " + subject + ". Try again.",
       }[state.reveal] : "";
     },
   };
@@ -421,7 +538,8 @@ function createView(doc, local, shortcut, idleSeconds) {
 function mount(win) {
   const doc = win.document;
   const ipc = win.__TAURI__;
-  const view = createView(doc, win.__DEEPHATCH_LOCAL__ === true, win.__DEEPHATCH_QUICK__, win.__DEEPHATCH_IDLE__);
+  const view = createView(doc, win.__DEEPHATCH_LOCAL__ === true, win.__DEEPHATCH_QUICK__, win.__DEEPHATCH_IDLE__,
+    win.__DEEPHATCH_SAMPLE_NOTES__ === true && win.__DEEPHATCH_LOCAL__ !== true);
   const demo = createDemoSession({
     invoke: (command, fields) => ipc.core.invoke(command, fields),
     listen: (event, callback) => ipc.event.listen(event, callback),
@@ -431,6 +549,10 @@ function mount(win) {
   const workspace = doc.getElementById("workspace");
   const button = id => doc.getElementById(id);
 
+  button("new-note").addEventListener("click", demo.beginNote);
+  button("cancel-note").addEventListener("click", demo.cancelNote);
+  button("composer").addEventListener("cancel", event => { event.preventDefault(); void demo.lock(); });
+  button("note-form").addEventListener("submit", event => { event.preventDefault(); void demo.saveNote(); });
   view.quickButton?.addEventListener("click", demo.quickAccess);
   button("unlock").addEventListener("click", () => { void demo.unlock(); });
   button("lock").addEventListener("click", () => { void demo.lock(); });
@@ -463,7 +585,7 @@ function mount(win) {
       if (!event.repeat) demo.quickAccess();
       return;
     }
-    if (workspace.hidden || event.isComposing) return;
+    if (workspace.hidden || event.isComposing || button("composer").open) return;
     if (event.key.toLowerCase() === "f" && (event.metaKey || event.ctrlKey)) {
       event.preventDefault();
       view.focus("search");
