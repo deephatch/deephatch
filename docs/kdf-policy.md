@@ -26,5 +26,5 @@ From the repository root, run `cargo test --locked --offline --test kdf_policy` 
 
 [1] https://bitwarden.com/help/kdf-algorithms — Bitwarden: Encryption Key Derivation
 [2] https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html — OWASP: Password Storage Cheat Sheet
-[3] https://github.com/bitwarden/sdk-internal/blob/3523f624a9a24591748b4affb28a9c77963ce9b1/crates/bitwarden-crypto/src/keys/kdf.rs — Pinned Bitwarden SDK KDF defaults
-[4] https://github.com/bitwarden/sdk-internal/blob/3523f624a9a24591748b4affb28a9c77963ce9b1/crates/bitwarden-auth/src/login/login_via_password/password_prelogin_response.rs — Pinned SDK modern prelogin response conversion
+[3] https://github.com/deephatch/sdk-internal/blob/578f543ffa90d7bab18e6c3822fd361d541c10fc/crates/bitwarden-crypto/src/keys/kdf.rs — Pinned Bitwarden SDK KDF defaults
+[4] https://github.com/deephatch/sdk-internal/blob/578f543ffa90d7bab18e6c3822fd361d541c10fc/crates/bitwarden-auth/src/login/login_via_password/password_prelogin_response.rs — Pinned SDK modern prelogin response conversion

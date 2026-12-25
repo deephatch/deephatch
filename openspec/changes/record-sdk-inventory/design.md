@@ -2,7 +2,7 @@
 
 ## Reproduce the evidence
 
-The [inventory](../../../docs/sdk-inventory.json) uses the manifests and locked dependencies in this checkout including the [Mac power observer](../observe-local-mac-power/design.md), Cargo 1.100.1 on Apple Silicon and [Bitwarden SDK 3523f624](https://github.com/bitwarden/sdk-internal/commit/3523f624a9a24591748b4affb28a9c77963ce9b1). Run from the repository root with Python 3.9 or newer and a populated Cargo cache. Use the same Cargo version when comparing snapshots.
+The [inventory](../../../docs/sdk-inventory.json) uses the manifests and locked dependencies in this checkout including the [Mac power observer](../observe-local-mac-power/design.md), Cargo 1.100.1 on Apple Silicon and [DeepHatch SDK fork 578f543f](https://github.com/deephatch/sdk-internal/commit/578f543ffa90d7bab18e6c3822fd361d541c10fc). Run from the repository root with Python 3.9 or newer and a populated Cargo cache. Use the same Cargo version when comparing snapshots.
 
 ```sh
 python3 -B dev/sdk_inventory.py
@@ -40,7 +40,7 @@ do
 done
 ```
 
-All three default checks reported nothing to print. All six opt-in checks included chrono through bitwarden-core. Neither result establishes runtime behavior. Advisory checks require separate evidence.
+At the [fork pin](../pin-sdk-time-fork/design.md), all nine active trees exclude Chrono. The shortest metadata paths to Chrono now go through `serde_with` 3.24.0 on the six opt-in profiles. Those profiles use Jiff 0.2.38 through `bitwarden-core`. The earlier upstream pin included an active path to Chrono through `bitwarden-core`. Advisory and runtime checks require separate evidence.
 
 ## Review still required
 

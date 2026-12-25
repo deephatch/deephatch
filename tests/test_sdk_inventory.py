@@ -42,6 +42,19 @@ class InventoryTests(unittest.TestCase):
             self.assertEqual(sdk[name], data["graphs"][name]["sdk_packages"])
             self.assertEqual(sdk[name], 0 if name.startswith("default-") else 23)
 
+    def test_metadata_tracks_fork_time_dependencies_without_activating_compatibility(self):
+        data = json.loads(inv.OUTPUT.read_text(encoding="utf-8"))
+        for name, graph in data["graphs"].items():
+            paths = graph["review_paths"]
+            self.assertTrue(paths["chrono@0.4.45"][-2].startswith("serde_with@"))
+            if name.startswith("default-"):
+                self.assertNotIn("jiff@0.2.38", paths)
+            else:
+                self.assertTrue(paths["jiff@0.2.38"][-2].startswith("bitwarden-core@"))
+        for package, forbidden in (("bitwarden-core@4.0.0", "chrono-compat"), ("schemars@1.2.3", "chrono04")):
+            for selection in data["packages"][package]["selections"]:
+                self.assertNotIn(forbidden, selection["features"])
+
     def test_metadata_is_locked_offline_and_target_specific(self):
         with patch.object(inv.subprocess, "run") as run:
             run.return_value.stdout = b"{}"

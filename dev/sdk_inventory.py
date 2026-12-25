@@ -12,10 +12,10 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "docs/sdk-inventory.json"
-PIN = "3523f624a9a24591748b4affb28a9c77963ce9b1"
+PIN = "578f543ffa90d7bab18e6c3822fd361d541c10fc"
 SOURCES = {
     "registry": "registry+https://github.com/rust-lang/crates.io-index",
-    "sdk": f"git+https://github.com/bitwarden/sdk-internal?rev={PIN}#{PIN}",
+    "sdk": f"git+https://github.com/deephatch/sdk-internal?rev={PIN}#{PIN}",
 }
 LOCAL = {
     "deephatch-core": "Cargo.toml",
@@ -100,7 +100,7 @@ def review_paths(root, edges):
         if key in seen:
             continue
         seen.add(key)
-        if key.split("@")[0] in {"bitwarden-core", "bitwarden-crypto", "chrono", "p521"}:
+        if key.split("@")[0] in {"bitwarden-core", "bitwarden-crypto", "chrono", "jiff", "p521"}:
             paths[key] = path
         for child in sorted(children[key]):
             pending.append(path + [child])

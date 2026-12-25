@@ -10,6 +10,20 @@
           "tauri-utils@2.11.0",
           "serde_with@3.25.0",
           "chrono@0.4.45"
+        ],
+        "jiff@0.2.46": [
+          "deephatch-desktop@0.0.0",
+          "tauri-build@2.8.0",
+          "tauri-utils@2.11.0",
+          "serde_with@3.25.0",
+          "jiff@0.2.46"
+        ],
+        "jiff@1.1.1": [
+          "deephatch-desktop@0.0.0",
+          "tauri-build@2.8.0",
+          "tauri-utils@2.11.0",
+          "serde_with@3.25.0",
+          "jiff@1.1.1"
         ]
       },
       "sdk_packages": 0
@@ -24,6 +38,20 @@
           "tauri-utils@2.11.0",
           "serde_with@3.25.0",
           "chrono@0.4.45"
+        ],
+        "jiff@0.2.46": [
+          "deephatch-desktop@0.0.0",
+          "tauri-build@2.8.0",
+          "tauri-utils@2.11.0",
+          "serde_with@3.25.0",
+          "jiff@0.2.46"
+        ],
+        "jiff@1.1.1": [
+          "deephatch-desktop@0.0.0",
+          "tauri-build@2.8.0",
+          "tauri-utils@2.11.0",
+          "serde_with@3.25.0",
+          "jiff@1.1.1"
         ]
       },
       "sdk_packages": 0
@@ -38,13 +66,27 @@
           "tauri-utils@2.11.0",
           "serde_with@3.25.0",
           "chrono@0.4.45"
+        ],
+        "jiff@0.2.46": [
+          "deephatch-desktop@0.0.0",
+          "tauri-build@2.8.0",
+          "tauri-utils@2.11.0",
+          "serde_with@3.25.0",
+          "jiff@0.2.46"
+        ],
+        "jiff@1.1.1": [
+          "deephatch-desktop@0.0.0",
+          "tauri-build@2.8.0",
+          "tauri-utils@2.11.0",
+          "serde_with@3.25.0",
+          "jiff@1.1.1"
         ]
       },
       "sdk_packages": 0
     },
     "live-linux": {
       "packages": 466,
-      "resolved_sha256": "341f08615fb1429e513ad926323ea45b9eea0510b2a0b1215a1f8045d451f3c5",
+      "resolved_sha256": "b9b921eb38ec4166808b3d24cc6fa1efd43ee9263587d955dfc06847842d71bd",
       "review_paths": {
         "bitwarden-core@4.0.0": [
           "deephatch-native-live@0.0.0",
@@ -58,9 +100,17 @@
         ],
         "chrono@0.4.45": [
           "deephatch-native-live@0.0.0",
+          "deephatch-desktop@0.0.0",
+          "tauri-build@2.8.0",
+          "tauri-utils@2.11.0",
+          "serde_with@3.24.0",
+          "chrono@0.4.45"
+        ],
+        "jiff@0.2.38": [
+          "deephatch-native-live@0.0.0",
           "deephatch-synthetic-client@0.0.0",
           "bitwarden-core@4.0.0",
-          "chrono@0.4.45"
+          "jiff@0.2.38"
         ],
         "p521@0.14.1": [
           "deephatch-native-live@0.0.0",
@@ -74,7 +124,7 @@
     },
     "live-mac": {
       "packages": 453,
-      "resolved_sha256": "97b8d148700dc55a058a01855d81742b0d6c0ef7994a7354f387d4d313a2501a",
+      "resolved_sha256": "afbf9893ab1dec28fcd1eeb9f5f97648ec595b4f6a0d91e6cea23ec9ea71bd86",
       "review_paths": {
         "bitwarden-core@4.0.0": [
           "deephatch-native-live@0.0.0",
@@ -88,9 +138,17 @@
         ],
         "chrono@0.4.45": [
           "deephatch-native-live@0.0.0",
+          "deephatch-desktop@0.0.0",
+          "tauri-build@2.8.0",
+          "tauri-utils@2.11.0",
+          "serde_with@3.24.0",
+          "chrono@0.4.45"
+        ],
+        "jiff@0.2.38": [
+          "deephatch-native-live@0.0.0",
           "deephatch-synthetic-client@0.0.0",
           "bitwarden-core@4.0.0",
-          "chrono@0.4.45"
+          "jiff@0.2.38"
         ],
         "p521@0.14.1": [
           "deephatch-native-live@0.0.0",
@@ -104,7 +162,7 @@
     },
     "live-win": {
       "packages": 445,
-      "resolved_sha256": "990ab9b9f1bb7a7b4b7c90e71f5a5623b8f7a03a43cb5443cd1ab204044d9960",
+      "resolved_sha256": "8e9f6e9b355f238638f73c6995637972ec5649ec5e6a35195abec6580ab2558f",
       "review_paths": {
         "bitwarden-core@4.0.0": [
           "deephatch-native-live@0.0.0",
@@ -118,9 +176,17 @@
         ],
         "chrono@0.4.45": [
           "deephatch-native-live@0.0.0",
+          "deephatch-desktop@0.0.0",
+          "tauri-build@2.8.0",
+          "tauri-utils@2.11.0",
+          "serde_with@3.24.0",
+          "chrono@0.4.45"
+        ],
+        "jiff@0.2.38": [
+          "deephatch-native-live@0.0.0",
           "deephatch-synthetic-client@0.0.0",
           "bitwarden-core@4.0.0",
-          "chrono@0.4.45"
+          "jiff@0.2.38"
         ],
         "p521@0.14.1": [
           "deephatch-native-live@0.0.0",
@@ -134,7 +200,7 @@
     },
     "quick-linux": {
       "packages": 466,
-      "resolved_sha256": "316f1aa6a510d38287bd81c7a8487638c0c2758dd410f196c713877e6fa57d3c",
+      "resolved_sha256": "f9f3d6013f58a985448d7d247f37bf51d70f4baf4a14a0c506652627a602966a",
       "review_paths": {
         "bitwarden-core@4.0.0": [
           "deephatch-native-live@0.0.0",
@@ -148,9 +214,17 @@
         ],
         "chrono@0.4.45": [
           "deephatch-native-live@0.0.0",
+          "deephatch-desktop@0.0.0",
+          "tauri-build@2.8.0",
+          "tauri-utils@2.11.0",
+          "serde_with@3.24.0",
+          "chrono@0.4.45"
+        ],
+        "jiff@0.2.38": [
+          "deephatch-native-live@0.0.0",
           "deephatch-synthetic-client@0.0.0",
           "bitwarden-core@4.0.0",
-          "chrono@0.4.45"
+          "jiff@0.2.38"
         ],
         "p521@0.14.1": [
           "deephatch-native-live@0.0.0",
@@ -164,7 +238,7 @@
     },
     "quick-mac": {
       "packages": 454,
-      "resolved_sha256": "cc38258ca26e438744646d3dca53b477924ec07fe5cd81fd118833fcccdb1cb3",
+      "resolved_sha256": "392f6ab4030b622475c734107b81b106caad85040f86db2ef28dcdb9d6883773",
       "review_paths": {
         "bitwarden-core@4.0.0": [
           "deephatch-native-live@0.0.0",
@@ -178,9 +252,17 @@
         ],
         "chrono@0.4.45": [
           "deephatch-native-live@0.0.0",
+          "deephatch-desktop@0.0.0",
+          "tauri-build@2.8.0",
+          "tauri-utils@2.11.0",
+          "serde_with@3.24.0",
+          "chrono@0.4.45"
+        ],
+        "jiff@0.2.38": [
+          "deephatch-native-live@0.0.0",
           "deephatch-synthetic-client@0.0.0",
           "bitwarden-core@4.0.0",
-          "chrono@0.4.45"
+          "jiff@0.2.38"
         ],
         "p521@0.14.1": [
           "deephatch-native-live@0.0.0",
@@ -194,7 +276,7 @@
     },
     "quick-win": {
       "packages": 445,
-      "resolved_sha256": "59c70e54ccd23ed003dbce61e1ed95bfe8bd069bee656b2e15e27c62aee9790e",
+      "resolved_sha256": "82d373b7c399332745a5d542deff222a5f2e9ae829a8bc18b93c0189883e9ea0",
       "review_paths": {
         "bitwarden-core@4.0.0": [
           "deephatch-native-live@0.0.0",
@@ -208,9 +290,17 @@
         ],
         "chrono@0.4.45": [
           "deephatch-native-live@0.0.0",
+          "deephatch-desktop@0.0.0",
+          "tauri-build@2.8.0",
+          "tauri-utils@2.11.0",
+          "serde_with@3.24.0",
+          "chrono@0.4.45"
+        ],
+        "jiff@0.2.38": [
+          "deephatch-native-live@0.0.0",
           "deephatch-synthetic-client@0.0.0",
           "bitwarden-core@4.0.0",
-          "chrono@0.4.45"
+          "jiff@0.2.38"
         ],
         "p521@0.14.1": [
           "deephatch-native-live@0.0.0",
@@ -239,18 +329,18 @@
     },
     "live": {
       "feature": "native-live",
-      "lock_lf_sha256": "74ee920778ea511a56bcee884f7c4c4b798a4ef282e67ce9abae130724ed9e63",
+      "lock_lf_sha256": "94a8ead735f5e43d8666d68ff8558d1db38964b81c432c50bf3fe2141cfee6c0",
       "manifest": "src-tauri/native-live/Cargo.toml"
     },
     "quick": {
       "feature": "mac-quick-access",
-      "lock_lf_sha256": "74ee920778ea511a56bcee884f7c4c4b798a4ef282e67ce9abae130724ed9e63",
+      "lock_lf_sha256": "94a8ead735f5e43d8666d68ff8558d1db38964b81c432c50bf3fe2141cfee6c0",
       "manifest": "src-tauri/native-live/Cargo.toml"
     }
   },
   "sources": {
     "registry": "registry+https://github.com/rust-lang/crates.io-index",
-    "sdk": "git+https://github.com/bitwarden/sdk-internal?rev=3523f624a9a24591748b4affb28a9c77963ce9b1#3523f624a9a24591748b4affb28a9c77963ce9b1"
+    "sdk": "git+https://github.com/deephatch/sdk-internal?rev=578f543ffa90d7bab18e6c3822fd361d541c10fc#578f543ffa90d7bab18e6c3822fd361d541c10fc"
   },
   "targets": {
     "linux": "x86_64-unknown-linux-gnu",
@@ -516,7 +606,7 @@
     "jiff-tzdb@0.1.10": {"license": "Unlicense OR MIT", "license_file": false, "selections": [{"features": [], "graphs": ["default-win"]}], "source": "registry"},
     "jiff-tzdb@0.1.9": {"license": "Unlicense OR MIT", "license_file": false, "selections": [{"features": [], "graphs": ["live-win", "quick-win"]}], "source": "registry"},
     "jiff-tzdb@1.0.0": {"license": "Unlicense OR MIT", "license_file": false, "selections": [{"features": [], "graphs": ["default-win"]}], "source": "registry"},
-    "jiff@0.2.38": {"license": "Unlicense OR MIT", "license_file": false, "selections": [{"features": ["alloc", "std", "tz-system", "tzdb-bundle-platform", "tzdb-concatenated", "tzdb-zoneinfo"], "graphs": ["live-mac", "live-linux", "live-win", "quick-mac", "quick-linux", "quick-win"]}], "source": "registry"},
+    "jiff@0.2.38": {"license": "Unlicense OR MIT", "license_file": false, "selections": [{"features": ["alloc", "js", "std", "tz-system", "tzdb-bundle-platform", "tzdb-concatenated", "tzdb-zoneinfo"], "graphs": ["live-mac", "live-linux", "live-win", "quick-mac", "quick-linux", "quick-win"]}], "source": "registry"},
     "jiff@0.2.46": {"license": "Unlicense OR MIT", "license_file": false, "selections": [{"features": ["alloc", "std", "tz-system", "tzdb-bundle-platform", "tzdb-concatenated", "tzdb-zoneinfo"], "graphs": ["default-mac", "default-linux", "default-win"]}], "source": "registry"},
     "jiff@1.1.1": {"license": "Unlicense OR MIT", "license_file": false, "selections": [{"features": ["alloc", "std", "tz-system", "tzdb-bundle-platform", "tzdb-concatenated", "tzdb-zoneinfo"], "graphs": ["default-mac", "default-linux", "default-win"]}], "source": "registry"},
     "jobserver@0.1.35": {"license": "MIT OR Apache-2.0", "license_file": false, "selections": [{"features": [], "graphs": ["live-mac", "live-linux", "live-win", "quick-mac", "quick-linux", "quick-win"]}], "source": "registry"},
@@ -643,7 +733,7 @@
     "same-file@1.0.6": {"license": "Unlicense/MIT", "license_file": false, "selections": [{"features": [], "graphs": ["default-mac", "default-linux", "default-win", "live-mac", "live-linux", "live-win", "quick-mac", "quick-linux", "quick-win"]}], "source": "registry"},
     "schemars@0.8.22": {"license": "MIT", "license_file": false, "selections": [{"features": ["default", "derive", "schemars_derive", "url", "uuid1"], "graphs": ["default-mac", "default-linux", "default-win", "live-mac", "live-linux", "live-win", "quick-mac", "quick-linux", "quick-win"]}], "source": "registry"},
     "schemars@0.9.0": {"license": "MIT", "license_file": false, "selections": [{"features": ["std"], "graphs": ["default-mac", "default-linux", "default-win", "live-mac", "live-linux", "live-win", "quick-mac", "quick-linux", "quick-win"]}], "source": "registry"},
-    "schemars@1.2.3": {"license": "MIT", "license_file": false, "selections": [{"features": ["std"], "graphs": ["default-mac", "default-linux", "default-win"]}, {"features": ["chrono04", "default", "derive", "schemars_derive", "std", "uuid1"], "graphs": ["live-mac", "live-linux", "live-win", "quick-mac", "quick-linux", "quick-win"]}], "source": "registry"},
+    "schemars@1.2.3": {"license": "MIT", "license_file": false, "selections": [{"features": ["std"], "graphs": ["default-mac", "default-linux", "default-win"]}, {"features": ["default", "derive", "schemars_derive", "std", "uuid1"], "graphs": ["live-mac", "live-linux", "live-win", "quick-mac", "quick-linux", "quick-win"]}], "source": "registry"},
     "schemars_derive@0.8.22": {"license": "MIT", "license_file": false, "selections": [{"features": [], "graphs": ["default-mac", "default-linux", "default-win", "live-mac", "live-linux", "live-win", "quick-mac", "quick-linux", "quick-win"]}], "source": "registry"},
     "schemars_derive@1.2.3": {"license": "MIT", "license_file": false, "selections": [{"features": [], "graphs": ["live-mac", "live-linux", "live-win", "quick-mac", "quick-linux", "quick-win"]}], "source": "registry"},
     "scopeguard@1.2.0": {"license": "MIT OR Apache-2.0", "license_file": false, "selections": [{"features": [], "graphs": ["default-mac", "default-linux", "default-win", "live-mac", "live-linux", "live-win", "quick-mac", "quick-linux", "quick-win"]}], "source": "registry"},

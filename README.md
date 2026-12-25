@@ -300,7 +300,7 @@ This opt-in test uses disposable loopback TLS servers, not the standing fixture.
 
 ## Offline SDK development probe
 
-Development only under the [#4](https://github.com/deephatch/deephatch/issues/4) SDK exception in [known issues](KNOWN_ISSUES.md). `crates/sdk-development-probe` is a standalone test-only package that exercises the unchanged Bitwarden SDK pinned to upstream `sdk-internal` revision `3523f624a9a24591748b4affb28a9c77963ce9b1` against the reviewed prelogin decoder. It never signs in to a server, uses only synthetic data, and is not linked by the desktop preview, the prelogin crate, or any default workflow. Its ordinary build graph has no dependencies at all; the SDK, the decoder fixture, and the existing core enter only as dev-dependencies of one test target gated behind the off-by-default `sdk-development-probe` feature.
+Development only under the [#4](https://github.com/deephatch/deephatch/issues/4) SDK exception in [known issues](KNOWN_ISSUES.md). `crates/sdk-development-probe` is a standalone test-only package that exercises the [DeepHatch fork of the Bitwarden SDK](https://github.com/deephatch/sdk-internal/commit/578f543ffa90d7bab18e6c3822fd361d541c10fc) pinned to `578f543ffa90d7bab18e6c3822fd361d541c10fc` against the reviewed prelogin decoder. It never signs in to a server, uses only synthetic data, and is not linked by the desktop preview, the prelogin crate, or any default workflow. Its ordinary build graph has no dependencies at all; the SDK, the decoder fixture, and the existing core enter only as dev-dependencies of one test target gated behind the off-by-default `sdk-development-probe` feature.
 
 ```sh
 # The ordinary build graph: this must print only the probe package itself.
@@ -317,7 +317,9 @@ cargo test --manifest-path crates/sdk-development-probe/Cargo.toml --locked --of
   --features sdk-development-probe
 ```
 
-The SDK packages require Rust 1.94.0 or newer. Use Rust 1.100.1 for the development instructions on macOS ARM64. Cargo's `--offline` mode prevents dependency fetching; it does not sandbox the test process. The macOS test binary was also run separately with networking denied by the host.
+The [fork review](openspec/changes/pin-sdk-time-fork/design.md) covers the changes from upstream `3523f624a9a24591748b4affb28a9c77963ce9b1`. The fork uses Jiff for native logging and cached timestamps. Active dependency checks still find Chrono in the development probe and OTP configurations. The SDK-free default desktop stays separate.
+
+The SDK packages require Rust 1.94.0 or newer. Use Rust 1.100.1 for the development instructions on macOS ARM64. Cargo's `--offline` mode prevents dependency fetching; it does not sandbox the test process. The earlier upstream-based macOS test binary was also run separately with networking denied by the host.
 
 The probe exercises KDF and raw-salt agreement, SDK unwrap and read-only decryption of one synthetic note, and denial of stale access after lock. It also confirms a wrong password or a bad envelope never unlocks the test session. Use the checked-in lockfile. The SDK revision includes the [upstream p521 update](https://github.com/bitwarden/sdk-internal/pull/2020) to 0.14.1.
 

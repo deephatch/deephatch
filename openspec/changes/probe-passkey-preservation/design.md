@@ -1,6 +1,6 @@
 # Scope and method
 
-Use the [pinned SDK Login types](https://github.com/bitwarden/sdk-internal/blob/3523f624a9a24591748b4affb28a9c77963ce9b1/crates/bitwarden-vault/src/cipher/login.rs) through the existing development probe. Each run uses an ephemeral SDK symmetric encryption key. The two synthetic entries use distinct fixed markers in place of private keys. They cannot sign. One entry fills all 13 fields. The other omits the four optional user handle, user name, relying-party name and display name fields.
+Use the [pinned SDK Login types](https://github.com/deephatch/sdk-internal/blob/578f543ffa90d7bab18e6c3822fd361d541c10fc/crates/bitwarden-vault/src/cipher/login.rs) through the existing development probe. Each run uses an ephemeral SDK symmetric encryption key. The two synthetic entries use distinct fixed markers in place of private keys. They cannot sign. One entry fills all 13 fields. The other omits the four optional user handle, user name, relying-party name and display name fields.
 
 Exercise field-level Login encryption, serde JSON value conversion and SDK decryption twice, changing only the Login username between passes. Compare every field, entry count and order to the original in memory. Check that each stored field differs from plaintext except the creation timestamp, which the SDK represents as ordinary metadata. This check does not claim confidentiality for the entire record.
 

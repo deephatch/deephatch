@@ -261,7 +261,7 @@ dependencies = [
 [[package]]
 name = "bitwarden-api-api"
 version = "4.0.0"
-source = "git+https://github.com/bitwarden/sdk-internal?rev=3523f624a9a24591748b4affb28a9c77963ce9b1#3523f624a9a24591748b4affb28a9c77963ce9b1"
+source = "git+https://github.com/deephatch/sdk-internal?rev=578f543ffa90d7bab18e6c3822fd361d541c10fc#578f543ffa90d7bab18e6c3822fd361d541c10fc"
 dependencies = [
  "async-trait",
  "bitwarden-api-base",
@@ -277,7 +277,7 @@ dependencies = [
 [[package]]
 name = "bitwarden-api-base"
 version = "4.0.0"
-source = "git+https://github.com/bitwarden/sdk-internal?rev=3523f624a9a24591748b4affb28a9c77963ce9b1#3523f624a9a24591748b4affb28a9c77963ce9b1"
+source = "git+https://github.com/deephatch/sdk-internal?rev=578f543ffa90d7bab18e6c3822fd361d541c10fc#578f543ffa90d7bab18e6c3822fd361d541c10fc"
 dependencies = [
  "http",
  "reqwest",
@@ -296,7 +296,7 @@ dependencies = [
 [[package]]
 name = "bitwarden-api-identity"
 version = "4.0.0"
-source = "git+https://github.com/bitwarden/sdk-internal?rev=3523f624a9a24591748b4affb28a9c77963ce9b1#3523f624a9a24591748b4affb28a9c77963ce9b1"
+source = "git+https://github.com/deephatch/sdk-internal?rev=578f543ffa90d7bab18e6c3822fd361d541c10fc#578f543ffa90d7bab18e6c3822fd361d541c10fc"
 dependencies = [
  "async-trait",
  "bitwarden-api-base",
@@ -312,7 +312,7 @@ dependencies = [
 [[package]]
 name = "bitwarden-api-key-connector"
 version = "4.0.0"
-source = "git+https://github.com/bitwarden/sdk-internal?rev=3523f624a9a24591748b4affb28a9c77963ce9b1#3523f624a9a24591748b4affb28a9c77963ce9b1"
+source = "git+https://github.com/deephatch/sdk-internal?rev=578f543ffa90d7bab18e6c3822fd361d541c10fc#578f543ffa90d7bab18e6c3822fd361d541c10fc"
 dependencies = [
  "async-trait",
  "bitwarden-api-base",
@@ -327,7 +327,7 @@ dependencies = [
 [[package]]
 name = "bitwarden-core"
 version = "4.0.0"
-source = "git+https://github.com/bitwarden/sdk-internal?rev=3523f624a9a24591748b4affb28a9c77963ce9b1#3523f624a9a24591748b4affb28a9c77963ce9b1"
+source = "git+https://github.com/deephatch/sdk-internal?rev=578f543ffa90d7bab18e6c3822fd361d541c10fc#578f543ffa90d7bab18e6c3822fd361d541c10fc"
 dependencies = [
  "async-trait",
  "bitwarden-api-api",
@@ -346,8 +346,8 @@ dependencies = [
  "bitwarden-state-bridge-macro",
  "bitwarden-threading",
  "bitwarden-uuid",
- "chrono",
  "http",
+ "jiff",
  "rand",
  "reqwest",
  "reqwest-middleware",
@@ -368,7 +368,7 @@ dependencies = [
 [[package]]
 name = "bitwarden-core-macro"
 version = "4.0.0"
-source = "git+https://github.com/bitwarden/sdk-internal?rev=3523f624a9a24591748b4affb28a9c77963ce9b1#3523f624a9a24591748b4affb28a9c77963ce9b1"
+source = "git+https://github.com/deephatch/sdk-internal?rev=578f543ffa90d7bab18e6c3822fd361d541c10fc#578f543ffa90d7bab18e6c3822fd361d541c10fc"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -378,7 +378,7 @@ dependencies = [
 [[package]]
 name = "bitwarden-crypto"
 version = "4.0.0"
-source = "git+https://github.com/bitwarden/sdk-internal?rev=3523f624a9a24591748b4affb28a9c77963ce9b1#3523f624a9a24591748b4affb28a9c77963ce9b1"
+source = "git+https://github.com/deephatch/sdk-internal?rev=578f543ffa90d7bab18e6c3822fd361d541c10fc#578f543ffa90d7bab18e6c3822fd361d541c10fc"
 dependencies = [
  "bitwarden-api-key-connector",
  "bitwarden-crypto-primitives",
@@ -414,7 +414,7 @@ dependencies = [
 [[package]]
 name = "bitwarden-crypto-primitives"
 version = "4.0.0"
-source = "git+https://github.com/bitwarden/sdk-internal?rev=3523f624a9a24591748b4affb28a9c77963ce9b1#3523f624a9a24591748b4affb28a9c77963ce9b1"
+source = "git+https://github.com/deephatch/sdk-internal?rev=578f543ffa90d7bab18e6c3822fd361d541c10fc#578f543ffa90d7bab18e6c3822fd361d541c10fc"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -447,7 +447,7 @@ dependencies = [
 [[package]]
 name = "bitwarden-encoding"
 version = "4.0.0"
-source = "git+https://github.com/bitwarden/sdk-internal?rev=3523f624a9a24591748b4affb28a9c77963ce9b1#3523f624a9a24591748b4affb28a9c77963ce9b1"
+source = "git+https://github.com/deephatch/sdk-internal?rev=578f543ffa90d7bab18e6c3822fd361d541c10fc#578f543ffa90d7bab18e6c3822fd361d541c10fc"
 dependencies = [
  "bitwarden-ffi",
  "data-encoding",
@@ -459,7 +459,7 @@ dependencies = [
 [[package]]
 name = "bitwarden-error"
 version = "4.0.0"
-source = "git+https://github.com/bitwarden/sdk-internal?rev=3523f624a9a24591748b4affb28a9c77963ce9b1#3523f624a9a24591748b4affb28a9c77963ce9b1"
+source = "git+https://github.com/deephatch/sdk-internal?rev=578f543ffa90d7bab18e6c3822fd361d541c10fc#578f543ffa90d7bab18e6c3822fd361d541c10fc"
 dependencies = [
  "bitwarden-error-macro",
 ]
@@ -467,7 +467,7 @@ dependencies = [
 [[package]]
 name = "bitwarden-error-macro"
 version = "4.0.0"
-source = "git+https://github.com/bitwarden/sdk-internal?rev=3523f624a9a24591748b4affb28a9c77963ce9b1#3523f624a9a24591748b4affb28a9c77963ce9b1"
+source = "git+https://github.com/deephatch/sdk-internal?rev=578f543ffa90d7bab18e6c3822fd361d541c10fc#578f543ffa90d7bab18e6c3822fd361d541c10fc"
 dependencies = [
  "darling 0.24.1",
  "proc-macro2",
@@ -478,7 +478,7 @@ dependencies = [
 [[package]]
 name = "bitwarden-ffi"
 version = "4.0.0"
-source = "git+https://github.com/bitwarden/sdk-internal?rev=3523f624a9a24591748b4affb28a9c77963ce9b1#3523f624a9a24591748b4affb28a9c77963ce9b1"
+source = "git+https://github.com/deephatch/sdk-internal?rev=578f543ffa90d7bab18e6c3822fd361d541c10fc#578f543ffa90d7bab18e6c3822fd361d541c10fc"
 dependencies = [
  "bitwarden-ffi-macro",
 ]
@@ -486,7 +486,7 @@ dependencies = [
 [[package]]
 name = "bitwarden-ffi-macro"
 version = "4.0.0"
-source = "git+https://github.com/bitwarden/sdk-internal?rev=3523f624a9a24591748b4affb28a9c77963ce9b1#3523f624a9a24591748b4affb28a9c77963ce9b1"
+source = "git+https://github.com/deephatch/sdk-internal?rev=578f543ffa90d7bab18e6c3822fd361d541c10fc#578f543ffa90d7bab18e6c3822fd361d541c10fc"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -496,11 +496,11 @@ dependencies = [
 [[package]]
 name = "bitwarden-logging"
 version = "4.0.0"
-source = "git+https://github.com/bitwarden/sdk-internal?rev=3523f624a9a24591748b4affb28a9c77963ce9b1#3523f624a9a24591748b4affb28a9c77963ce9b1"
+source = "git+https://github.com/deephatch/sdk-internal?rev=578f543ffa90d7bab18e6c3822fd361d541c10fc#578f543ffa90d7bab18e6c3822fd361d541c10fc"
 dependencies = [
  "bitwarden-ffi",
  "bitwarden-logging-macro",
- "chrono",
+ "jiff",
  "serde",
  "serde_json",
  "tracing",
@@ -510,7 +510,7 @@ dependencies = [
 [[package]]
 name = "bitwarden-logging-macro"
 version = "4.0.0"
-source = "git+https://github.com/bitwarden/sdk-internal?rev=3523f624a9a24591748b4affb28a9c77963ce9b1#3523f624a9a24591748b4affb28a9c77963ce9b1"
+source = "git+https://github.com/deephatch/sdk-internal?rev=578f543ffa90d7bab18e6c3822fd361d541c10fc#578f543ffa90d7bab18e6c3822fd361d541c10fc"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -520,7 +520,7 @@ dependencies = [
 [[package]]
 name = "bitwarden-managed-settings-types"
 version = "4.0.0"
-source = "git+https://github.com/bitwarden/sdk-internal?rev=3523f624a9a24591748b4affb28a9c77963ce9b1#3523f624a9a24591748b4affb28a9c77963ce9b1"
+source = "git+https://github.com/deephatch/sdk-internal?rev=578f543ffa90d7bab18e6c3822fd361d541c10fc#578f543ffa90d7bab18e6c3822fd361d541c10fc"
 dependencies = [
  "bitwarden-error",
  "bitwarden-ffi",
@@ -532,7 +532,7 @@ dependencies = [
 [[package]]
 name = "bitwarden-random"
 version = "4.0.0"
-source = "git+https://github.com/bitwarden/sdk-internal?rev=3523f624a9a24591748b4affb28a9c77963ce9b1#3523f624a9a24591748b4affb28a9c77963ce9b1"
+source = "git+https://github.com/deephatch/sdk-internal?rev=578f543ffa90d7bab18e6c3822fd361d541c10fc#578f543ffa90d7bab18e6c3822fd361d541c10fc"
 dependencies = [
  "bitwarden-crypto-primitives",
  "bitwarden-error",
@@ -545,7 +545,7 @@ dependencies = [
 [[package]]
 name = "bitwarden-sensitive-value"
 version = "4.0.0"
-source = "git+https://github.com/bitwarden/sdk-internal?rev=3523f624a9a24591748b4affb28a9c77963ce9b1#3523f624a9a24591748b4affb28a9c77963ce9b1"
+source = "git+https://github.com/deephatch/sdk-internal?rev=578f543ffa90d7bab18e6c3822fd361d541c10fc#578f543ffa90d7bab18e6c3822fd361d541c10fc"
 dependencies = [
  "bitwarden-ffi",
  "serde",
@@ -554,7 +554,7 @@ dependencies = [
 [[package]]
 name = "bitwarden-state"
 version = "4.0.0"
-source = "git+https://github.com/bitwarden/sdk-internal?rev=3523f624a9a24591748b4affb28a9c77963ce9b1#3523f624a9a24591748b4affb28a9c77963ce9b1"
+source = "git+https://github.com/deephatch/sdk-internal?rev=578f543ffa90d7bab18e6c3822fd361d541c10fc#578f543ffa90d7bab18e6c3822fd361d541c10fc"
 dependencies = [
  "async-trait",
  "bitwarden-error",
@@ -574,7 +574,7 @@ dependencies = [
 [[package]]
 name = "bitwarden-state-bridge-macro"
 version = "4.0.0"
-source = "git+https://github.com/bitwarden/sdk-internal?rev=3523f624a9a24591748b4affb28a9c77963ce9b1#3523f624a9a24591748b4affb28a9c77963ce9b1"
+source = "git+https://github.com/deephatch/sdk-internal?rev=578f543ffa90d7bab18e6c3822fd361d541c10fc#578f543ffa90d7bab18e6c3822fd361d541c10fc"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -584,7 +584,7 @@ dependencies = [
 [[package]]
 name = "bitwarden-threading"
 version = "4.0.0"
-source = "git+https://github.com/bitwarden/sdk-internal?rev=3523f624a9a24591748b4affb28a9c77963ce9b1#3523f624a9a24591748b4affb28a9c77963ce9b1"
+source = "git+https://github.com/deephatch/sdk-internal?rev=578f543ffa90d7bab18e6c3822fd361d541c10fc#578f543ffa90d7bab18e6c3822fd361d541c10fc"
 dependencies = [
  "bitwarden-error",
  "bitwarden-ffi",
@@ -598,7 +598,7 @@ dependencies = [
 [[package]]
 name = "bitwarden-uuid"
 version = "4.0.0"
-source = "git+https://github.com/bitwarden/sdk-internal?rev=3523f624a9a24591748b4affb28a9c77963ce9b1#3523f624a9a24591748b4affb28a9c77963ce9b1"
+source = "git+https://github.com/deephatch/sdk-internal?rev=578f543ffa90d7bab18e6c3822fd361d541c10fc#578f543ffa90d7bab18e6c3822fd361d541c10fc"
 dependencies = [
  "bitwarden-ffi",
  "bitwarden-uuid-macro",
@@ -609,7 +609,7 @@ dependencies = [
 [[package]]
 name = "bitwarden-uuid-macro"
 version = "4.0.0"
-source = "git+https://github.com/bitwarden/sdk-internal?rev=3523f624a9a24591748b4affb28a9c77963ce9b1#3523f624a9a24591748b4affb28a9c77963ce9b1"
+source = "git+https://github.com/deephatch/sdk-internal?rev=578f543ffa90d7bab18e6c3822fd361d541c10fc#578f543ffa90d7bab18e6c3822fd361d541c10fc"
 dependencies = [
  "quote",
  "syn 2.0.119",
@@ -2683,10 +2683,12 @@ dependencies = [
  "jiff-core",
  "jiff-static",
  "jiff-tzdb-platform",
+ "js-sys",
  "log",
  "portable-atomic",
  "portable-atomic-util",
  "serde_core",
+ "wasm-bindgen",
  "windows-link",
 ]
 
@@ -4279,7 +4281,6 @@ version = "1.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ab508826f74a77ca9d5aba6ff19b522583ee3eaf28a19384ff3d0e5835fadf6e"
 dependencies = [
- "chrono",
  "dyn-clone",
  "ref-cast",
  "schemars_derive 1.2.3",
