@@ -43,6 +43,8 @@ The checks verify the architecture, README links, and repository license, then e
 
 Foundation and Desktop build each run on `ubuntu-24.04`, `macos-26` (Apple Silicon) and `windows-2025`. These six checks run on pushes to `main` and on pull requests against any base, including stacked branches. Opening, reopening, editing or pushing changes to a PR triggers checks. To get hosted feedback before review, open a draft PR. A feature push alone does not start these matrices. The [synthetic clipboard proof](.github/workflows/clipboard-proof.yml) keeps its own path filters and manual trigger.
 
+For [#4](https://github.com/deephatch/deephatch/issues/4), choose **Actions → Synthetic SDK qualification → Run workflow** on protected `main`. The [manual workflow](.github/workflows/hosted-sdk.yml) tests the synthetic client library offline on all three runners and compiles private debug builds on Linux and macOS, including Quick Access on macOS. Windows skips the Unix-only native wrapper. The [verifier](dev/hosted_sdk.py) checks the SDK source and lockfiles before Cargo fetches dependencies, then rejects active Chrono or any p521 version other than 0.14.1. Record the run URL, revision and each job result. Skipped jobs provide no evidence. No vault, credentials, live sign-in, artifact upload or release is involved. This check leaves the six required jobs and the separate probe and TOTP qualification gaps unchanged.
+
 The [Verify workflow](.github/workflows/verify.yml) tests the default fixture prelogin transport, the opt-in token transport on its own, and the opt-in read-only sync transport on Linux, macOS, and Windows. Sync enables the token feature as well. CI fetches the dependency versions in the checked-in lockfile before running the three configurations with Rust 1.89.0 and `--locked --offline`. The tests use disposable loopback TLS listeners and synthetic responses, with an unusable proxy configured. They require no account, credentials, Docker, or running Vaultwarden. The SDK probes and live sign-in are outside this coverage.
 
 Every change needs test evidence, including documentation and configuration changes. Record it in a GitHub issue and reference that issue in every commit (`Refs #<number>`).
@@ -86,7 +88,26 @@ Press **Command Option K** while the app is running. A background window returns
 
 The adapter observes system sleep, system wake and display sleep. It locks on system sleep and every wake. A separate Lock Screen signal, physical sleep/wake and global key delivery need manual verification. Clipboard integration remains disabled. See the [design and test boundaries](openspec/changes/quick-access/design.md).
 
-The dedicated `native-search-smoke` process uses only 10,000 synthetic rows. It measures broad, narrow and absent title queries from WebView invocation through response deserialization, with 20 warmups and 200 measurements per case. Compare each p95 with the architecture target of 50 ms. The measurement excludes startup, indexing and rendering. On an Apple M3 with 24 GiB of memory running macOS 27.2.1, the debug build without debug symbols measured 5 ms for the first 100 matches, 5 ms for one hit near the end and 4 ms for no matches. These are local observations from the synthetic WebView smoke.
+The dedicated `native-search-smoke` process uses 10,000 synthetic titles. Run it in a focused window. Each case uses 20 warmups followed by 200 timed queries. It reports two [separate p95 measurements](openspec/changes/measure-rendered-search/design.md) in microseconds.
+
+- **Warm IPC** measures invocation through response deserialization for 100, one and zero results. The architecture target of less than 50 ms applies here.
+- **Warm render-ready** measures the input event through the first animation frame with ten, one or zero results and a layout check. Outside the timer, the smoke verifies Down and Up navigation and locks with Escape. These keyboard events stay inside the WebView.
+
+Both series exclude startup and indexing. The second includes frame scheduling and layout. Physical display presentation and global shortcut delivery need separate verification.
+
+### Native search observations
+
+On Apple M3 with 24 GiB of memory and macOS 27.2.1, three consecutive runs of the initial debug benchmark without debug symbols passed keyboard focus and final lock checks. These local p95 observations are in milliseconds.
+
+| Run | IPC 100 hits | IPC 1 hit | IPC no hits | Render-ready 10 hits | Render-ready 1 hit | Render-ready no hits |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 3 | 4 | 3 | 18 | 18 | 19 |
+| 2 | 3 | 5 | 4 | 36 | 21 | 19 |
+| 3 | 6 | 7 | 5 | 23 | 26 | 21 |
+
+The earlier IPC-only run on the same reference configuration measured 5, 5 and 4 ms respectively. An early startup attempt lacked document focus. After the three completed runs above, an independent attempt failed while waiting for rendered results. The original diagnostic did not identify the cause. The revised smoke checks a four-second deadline from dispatch through layout and distinguishes interruptions from result errors without retrying.
+
+With the revised smoke, one launch stopped at the required document focus check before collecting results. A separate foreground run on the same Mac passed keyboard and lock checks. IPC p95 measured 4, 15 and 19 ms. Render-ready p95 measured 46, 18 and 18 ms. These observations do not establish reliable foreground activation.
 
 ## Run the locked desktop preview
 
@@ -300,7 +321,7 @@ This opt-in test uses disposable loopback TLS servers, not the standing fixture.
 
 ## Offline SDK development probe
 
-Development only under the [#4](https://github.com/deephatch/deephatch/issues/4) SDK exception in [known issues](KNOWN_ISSUES.md). `crates/sdk-development-probe` is a standalone test-only package that exercises the unchanged Bitwarden SDK pinned to upstream `sdk-internal` revision `3523f624a9a24591748b4affb28a9c77963ce9b1` against the reviewed prelogin decoder. It never signs in to a server, uses only synthetic data, and is not linked by the desktop preview, the prelogin crate, or any default workflow. Its ordinary build graph has no dependencies at all; the SDK, the decoder fixture, and the existing core enter only as dev-dependencies of one test target gated behind the off-by-default `sdk-development-probe` feature.
+Development only under the [#4](https://github.com/deephatch/deephatch/issues/4) SDK exception in [known issues](KNOWN_ISSUES.md). `crates/sdk-development-probe` is a standalone test-only package that exercises the [DeepHatch fork of the Bitwarden SDK](https://github.com/deephatch/sdk-internal/commit/578f543ffa90d7bab18e6c3822fd361d541c10fc) pinned to `578f543ffa90d7bab18e6c3822fd361d541c10fc` against the reviewed prelogin decoder. It never signs in to a server, uses only synthetic data, and is not linked by the desktop preview, the prelogin crate, or any default workflow. Its ordinary build graph has no dependencies at all; the SDK, the decoder fixture, and the existing core enter only as dev-dependencies of one test target gated behind the off-by-default `sdk-development-probe` feature.
 
 ```sh
 # The ordinary build graph: this must print only the probe package itself.
@@ -317,7 +338,9 @@ cargo test --manifest-path crates/sdk-development-probe/Cargo.toml --locked --of
   --features sdk-development-probe
 ```
 
-The SDK packages require Rust 1.94.0 or newer. Use Rust 1.100.1 for the development instructions on macOS ARM64. Cargo's `--offline` mode prevents dependency fetching; it does not sandbox the test process. The macOS test binary was also run separately with networking denied by the host.
+The [fork review](openspec/changes/pin-sdk-time-fork/design.md) covers the changes from upstream `3523f624a9a24591748b4affb28a9c77963ce9b1`. The fork uses Jiff for native logging and cached timestamps. Active dependency checks still find Chrono in the development probe and OTP configurations. The SDK-free default desktop stays separate.
+
+The SDK packages require Rust 1.94.0 or newer. Use Rust 1.100.1 for the development instructions on macOS ARM64. Cargo's `--offline` mode prevents dependency fetching; it does not sandbox the test process. The earlier upstream-based macOS test binary was also run separately with networking denied by the host.
 
 The probe exercises KDF and raw-salt agreement, SDK unwrap and read-only decryption of one synthetic note, and denial of stale access after lock. It also confirms a wrong password or a bad envelope never unlocks the test session. Use the checked-in lockfile. The SDK revision includes the [upstream p521 update](https://github.com/bitwarden/sdk-internal/pull/2020) to 0.14.1.
 

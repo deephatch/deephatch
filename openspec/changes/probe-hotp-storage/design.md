@@ -1,6 +1,6 @@
 # Scope and method
 
-Use the existing opt-in [SDK development exception](../../../KNOWN_ISSUES.md) and the [pinned Login types](https://github.com/bitwarden/sdk-internal/blob/3523f624a9a24591748b4affb28a9c77963ce9b1/crates/bitwarden-vault/src/cipher/login.rs). The synthetic HOTP URI contains an invalid Base32 placeholder. Its opaque counter text has leading zeros and represents 2^53 + 1, which a JavaScript Number cannot represent exactly. The probe never parses the URI or converts its counter to a number.
+Use the existing opt-in [SDK development exception](../../../KNOWN_ISSUES.md) and the [pinned Login types](https://github.com/deephatch/sdk-internal/blob/578f543ffa90d7bab18e6c3822fd361d541c10fc/crates/bitwarden-vault/src/cipher/login.rs). The synthetic HOTP URI contains an invalid Base32 placeholder. Its opaque counter text has leading zeros and represents 2^53 + 1, which a JavaScript Number cannot represent exactly. The probe never parses the URI or converts its counter to a number.
 
 Use an ephemeral SDK symmetric key for field-level encryption. Serialize the encrypted Login to a JSON value, require the stored field to differ from plaintext and deserialize it with the SDK. The SDK can treat a field decryption error as absence. Require direct field decryption and agreement between the Login view and the exact original marker. Edit only the username and repeat. Compare the complete resulting view with the expected edit in memory.
 

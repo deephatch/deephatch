@@ -158,6 +158,20 @@ class PrivateState(unittest.TestCase):
         path.write_text(data)
         path.chmod(0o600)
 
+    def test_real_tls_generator_publishes_only_the_allowed_files(self):
+        with TemporaryDirectory(dir=self.root.parent) as home:
+            state = Path(home) / ".local/state/deephatch/vaultwarden"
+            tls = state / "tls"
+            script = str(m.HERE / "create-tls.sh")
+            m.run("/bin/sh", script, home=home)
+            self.assertEqual({p.name for p in state.iterdir()}, {"tls"})
+            self.assertEqual({p.name for p in tls.iterdir()}, {"ca.crt", "server.crt", "server.key"})
+            certificate = (tls / "server.crt").read_bytes()
+            m.run("/bin/sh", script, home=home)
+            self.assertTrue((tls / "server.crt").read_bytes() == certificate)
+            tls.rename(self.root / "tls")
+            self.assertEqual(m.inspect_state(), GEN)
+
     def test_legacy_or_symlinked_state_never_removed(self):
         self.save("unknown", "")
         with patch.object(m, "docker") as docker:

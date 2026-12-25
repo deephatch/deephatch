@@ -6,6 +6,6 @@ publish = false
 license = "GPL-3.0-only"
 
 [dependencies]
-bitwarden-crypto = { git = "https://github.com/bitwarden/sdk-internal", rev = "3523f624a9a24591748b4affb28a9c77963ce9b1", default-features = false }
+bitwarden-crypto = { git = "https://github.com/deephatch/sdk-internal", rev = "578f543ffa90d7bab18e6c3822fd361d541c10fc", default-features = false }
 serde_json = "=1.0.157"
 zeroize = { version = "=1.9.2", default-features = false, features = ["alloc"] }

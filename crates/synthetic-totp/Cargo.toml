@@ -10,7 +10,7 @@ publish = false
 synthetic-totp = ["dep:bitwarden-vault"]
 
 [dependencies]
-bitwarden-vault = { git = "https://github.com/bitwarden/sdk-internal", rev = "3523f624a9a24591748b4affb28a9c77963ce9b1", default-features = false, optional = true }
+bitwarden-vault = { git = "https://github.com/deephatch/sdk-internal", rev = "578f543ffa90d7bab18e6c3822fd361d541c10fc", default-features = false, optional = true }
 
 [lints.rust]
 unsafe_code = "forbid"

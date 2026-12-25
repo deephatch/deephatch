@@ -16,8 +16,8 @@ ROOT = Path(__file__).resolve().parents[1]
 PROBE_DIR = ROOT / "crates" / "sdk-development-probe"
 MANIFEST = PROBE_DIR / "Cargo.toml"
 LOCK = PROBE_DIR / "Cargo.lock"
-SDK_REV = "3523f624a9a24591748b4affb28a9c77963ce9b1"
-SDK_GIT = "https://github.com/bitwarden/sdk-internal"
+SDK_REV = "578f543ffa90d7bab18e6c3822fd361d541c10fc"
+SDK_GIT = "https://github.com/deephatch/sdk-internal"
 FEATURE = "sdk-development-probe"
 TEST_TARGET = "offline_sdk_probe"
 # Selected versions for the pinned synthetic SDK graphs. Tracking the
@@ -27,6 +27,7 @@ PINNED_VERSIONS = {
     "url": "2.5.9",
     "base64": "0.23.1",
     "chrono": "0.4.45",
+    "jiff": "0.2.38",
     "p521": "0.14.1",
 }
 
@@ -196,12 +197,31 @@ class ProbeLockfile(unittest.TestCase):
             ROOT / "crates" / "sdk-live-fixture-probe",
             ROOT / "crates" / "synthetic-client",
             ROOT / "src-tauri" / "native-live",
+            ROOT / "crates" / "synthetic-totp",
+            ROOT / "src-tauri" / "sample-otp",
+            ROOT / "dev" / "vaultwarden" / "seed",
         ):
             with self.subTest(path=path):
                 lock = (path / "Cargo.lock").read_text(encoding="utf-8")
                 packages = lock.split("[[package]]")[1:]
                 sdk = [p for p in packages if re.search(r'(?m)^name = "bitwarden-', p)]
                 self.assertTrue(sdk, "missing SDK dependencies")
+                self.assertEqual(
+                    [line for line in lock.splitlines() if "git+" in line],
+                    [expected] * len(sdk),
+                )
+                manifest = (path / "Cargo.toml").read_text(encoding="utf-8")
+                if path.parent.name != "src-tauri":
+                    pins = [line for line in manifest.splitlines() if line.startswith("bitwarden-")]
+                    self.assertTrue(pins)
+                    for pin in pins:
+                        self.assertIn(f'git = "{SDK_GIT}"', pin)
+                        self.assertIn(f'rev = "{SDK_REV}"', pin)
+                        self.assertIn("default-features = false", pin)
+                logging = next(p for p in sdk if 'name = "bitwarden-logging"' in p)
+                self.assertIn(' "jiff",', logging)
+                self.assertNotIn(' "chrono",', logging)
+                self.assertIn('name = "jiff"\nversion = "0.2.38"', lock)
                 for package in sdk:
                     self.assertIn(expected, package.splitlines())
                 self.assertEqual(

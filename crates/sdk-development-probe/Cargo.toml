@@ -11,10 +11,10 @@ publish = false
 # the decoder fixture are dev-dependencies compiled only behind the explicit
 # opt-in feature on the single test target below.
 [dev-dependencies]
-bitwarden-auth = { git = "https://github.com/bitwarden/sdk-internal", rev = "3523f624a9a24591748b4affb28a9c77963ce9b1", default-features = false }
-bitwarden-core = { git = "https://github.com/bitwarden/sdk-internal", rev = "3523f624a9a24591748b4affb28a9c77963ce9b1", default-features = false }
-bitwarden-crypto = { git = "https://github.com/bitwarden/sdk-internal", rev = "3523f624a9a24591748b4affb28a9c77963ce9b1", default-features = false }
-bitwarden-vault = { git = "https://github.com/bitwarden/sdk-internal", rev = "3523f624a9a24591748b4affb28a9c77963ce9b1", default-features = false }
+bitwarden-auth = { git = "https://github.com/deephatch/sdk-internal", rev = "578f543ffa90d7bab18e6c3822fd361d541c10fc", default-features = false }
+bitwarden-core = { git = "https://github.com/deephatch/sdk-internal", rev = "578f543ffa90d7bab18e6c3822fd361d541c10fc", default-features = false }
+bitwarden-crypto = { git = "https://github.com/deephatch/sdk-internal", rev = "578f543ffa90d7bab18e6c3822fd361d541c10fc", default-features = false }
+bitwarden-vault = { git = "https://github.com/deephatch/sdk-internal", rev = "578f543ffa90d7bab18e6c3822fd361d541c10fc", default-features = false }
 serde_json = "=1.0.157"
 url = "=2.5.9"
 deephatch-core = { path = "../.." }

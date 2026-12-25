@@ -71,11 +71,15 @@ class ClipboardProofTests(unittest.TestCase):
         self.assertNotIn("pull_request", workflow)
         self.assertNotIn("secrets.", workflow)
         self.assertEqual(workflow.count("persist-credentials: false"), 2)
-        self.assertEqual(workflow.count("DEEPHATCH_RUNNER_TYPE: ${{ runner.environment }}"), 3)
+        self.assertEqual(workflow.count("DEEPHATCH_RUNNER_TYPE: ${{ runner.environment }}"), 4)
         self.assertIn("xvfb-run -a /usr/bin/python3 -I -B dev/clipboard/gtk_probe.py", workflow)
         self.assertIn("xvfb-run -a dbus-run-session -- /usr/bin/python3 -B tests/run_gnome_smoke.py --clipboard", workflow)
         self.assertIn('export HOME="$session" XDG_RUNTIME_DIR="$session/runtime"', workflow)
         self.assertIn("GSETTINGS_BACKEND: memory", workflow)
+        self.assertIn("unset DISPLAY XAUTHORITY DBUS_SESSION_BUS_ADDRESS", workflow)
+        self.assertIn("dbus-run-session -- /usr/bin/python3 -B tests/run_gnome_smoke.py --clipboard-wayland", workflow)
+        self.assertIn("GDK_BACKEND: wayland", workflow)
+        self.assertNotIn("continue-on-error", workflow)
         actions = re.findall(r"uses: (\S+)", workflow)
         self.assertEqual(len(actions), 3)
         for action in actions:
@@ -90,3 +94,39 @@ class ClipboardProofTests(unittest.TestCase):
         mac = (PROBES / "named.swift").read_text()
         self.assertNotIn(".general", mac)
         self.assertIn('NSPasteboard.Name("org.deephatch.proof." + id.uuidString)', mac)
+
+    def test_wayland_writers_require_focused_escape_pair_before_publishing(self):
+        from unittest.mock import Mock
+
+        gesture = runpy.run_path(str(PROBES / "hosted.py"))["await_write_gesture"]
+
+        def run(events):
+            window, controller = Mock(), Mock()
+            window.is_active.return_value = True
+            callbacks = {}
+            controller.connect.side_effect = callbacks.__setitem__
+
+            def request():
+                window.add_controller.assert_called_once_with(controller)
+                for event, key, focused in events:
+                    window.is_active.return_value = focused
+                    callbacks[event](controller, key, 0, 0)
+
+            def wait(condition, stage):
+                if not condition():
+                    raise RuntimeError(stage)
+
+            try:
+                gesture(window, controller, 1, request, wait)
+            finally:
+                window.remove_controller.assert_called_once_with(controller)
+
+        press = ("key-pressed", 1, True)
+        release = ("key-released", 1, True)
+        run([press, release])
+        for invalid in ([], [press], [release], [release, press],
+                        [("key-pressed", 2, True), release],
+                        [("key-pressed", 1, False), release],
+                        [press, ("key-released", 1, False)]):
+            with self.subTest(invalid=invalid), self.assertRaises(RuntimeError):
+                run(invalid)
