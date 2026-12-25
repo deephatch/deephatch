@@ -537,6 +537,10 @@ h1, h2, p { margin: 0; }
 }
 
 #edit-item { margin-top: 14px; }
+#note-form #copy-help { padding: 9px 12px; border-radius: 8px; background: #eef6ed; color: #184b37; }
+#note-form .compose-actions:has(#copy-note:not([hidden])) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+#note-form .compose-actions:has(#copy-note:not([hidden])) button { padding-inline: 6px; }
+#compose-error { grid-column: 1 / -1; }
 #remove-item { margin-right: auto; color: #91392d; }
 #confirm-remove { color: #fff; background: #91392d; }
 #confirm-remove:hover { background: #73251e; }

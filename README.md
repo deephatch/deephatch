@@ -130,6 +130,8 @@ In the fictional Login editor, choose **Generate password**. The default **Rando
 
 Select an item you added this session and choose **Edit item** to see its fields. Change its title or details and choose **Save changes**. The item stays selected with its details hidden. **Cancel** discards your edits. To delete the selected item, choose **Remove…** and confirm **Remove item**. Choose **Keep editing** to go back without removing it. Removing an imported copy keeps that source row marked as added until lock. Built-in items and live accounts remain read-only.
 
+To keep the original temporary Secure Note, choose **Edit item**, enter a different title, adjust the body if needed and choose **Save as copy**. Titles that differ only in surrounding whitespace or ASCII letter case count as the same. The copy uses a new session item and counts toward the 25-item limit. Both notes disappear on lock. This option also works on temporary notes added from the example imports.
+
 Run `node --test tests/test_native_demo.cjs` for fake-IPC tests of the renderer. For the optional browser keyboard and accessibility tests, set `PLAYWRIGHT_MODULE` to your installed Playwright module and run `node --test tests/test_native_demo_browser.cjs`. Without that variable the browser tests skip. The offline tests use fake IPC and inspect Chromium’s accessibility tree for focus, control names, status messages, keyboard reveal and hide, and removal of revealed values on timeout. They also exercise note validation, cancellation and late replies after lock. The native smoke checks sample card and identity fields, session-only note creation and cleanup, and the local client’s empty states. VoiceOver and the packaged WebView still need a manual screen reader check.
 
 In a logged-in macOS desktop session, run the automated packaged-window smoke as follows. It creates a temporary note, Login, card and identity, checks explicit reveal and verifies that locking discards them. It exits with a fixed pass or failure result.
@@ -312,6 +314,18 @@ cargo test --manifest-path crates/sdk-development-probe/Cargo.toml --locked --of
 ```
 
 This proof covers the narrow offline SDK handoff. It does not exercise sign-in, token validation, UI or secure erasure. The opt-in graph still includes unmaintained `chrono` 0.4.45 ([RUSTSEC-2026-0543](https://rustsec.org/advisories/RUSTSEC-2026-0543)). See [KNOWN_ISSUES.md](KNOWN_ISSUES.md) for the development exception. Keep this probe out of the default jobs and production manifests.
+
+### Verify an encrypted Secure Note copy after restart
+
+With the same pinned SDK dependencies cached, run this offline test.
+
+```sh
+cargo test --offline --locked --manifest-path crates/sdk-development-probe/Cargo.toml --features sdk-development-probe --test offline_sdk_probe note_tests::copy_tests
+```
+
+The parent creates an encrypted fictional note. A child saves a copy with the same Unicode title and a distinct item key, then exits after simulated acknowledgement loss. Two fresh readers verify both records. The harness invokes the ignored child test itself. Only ciphertext goes into the temporary directory. The synthetic wrapping key reaches each child through a private stdin pipe.
+
+This [developer exercise](openspec/changes/check-encrypted-note-copy/design.md) does not enable persistent client storage, server writes or recovery after the parent loses the key.
 
 ## Check the macOS passkey provider API offline
 

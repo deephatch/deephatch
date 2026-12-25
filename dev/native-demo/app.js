@@ -92,6 +92,10 @@ function validPreview(plan, source) {
   return plan.rows.some(selectable) ? /^[a-f0-9]{32}$/.test(plan.preview) : plan.preview === "";
 }
 
+function foldedTitle(value) {
+  return value.trim().replace(/[A-Z]/g, letter => letter.toLowerCase());
+}
+
 function editable(row) {
   return row && (row.kind === "secure_note" ? /^session-note-[0-9a-f]{32}$/ :
     /^session-record-[0-9a-f]{32}$/).test(row.id);
@@ -566,16 +570,24 @@ export function createDemoSession(bridge, view, now = Date.now) {
     }
   }
 
-  async function saveNote() {
+  async function saveNote(copy = false) {
     if (!pulse() || state.composer !== "editing") return;
     discardGenerated();
+    const editing = state.selected;
+    if (copy && (!view.allowNotes || !revision || editing?.kind !== "secure_note" || !editable(editing))) return;
     const draft = view.readDraft();
     if (!draft) return;
+    if (copy) {
+      if (foldedTitle(editing.title) === foldedTitle(draft.title)) {
+        clearDraft(draft);
+        view.requireCopyTitle(editing.title);
+        return;
+      }
+    }
     const started = epoch;
     const current = () => started === epoch && state.composer === "saving";
     const record = Boolean(draft.record);
     const validId = record ? /^session-record-[0-9a-f]{32}$/ : /^session-note-[0-9a-f]{32}$/;
-    const editing = state.selected;
     if (editing) {
       if (!revision || (draft.record?.kind ?? "secure_note") !== editing.kind) return;
       draft.revision = revision;
@@ -588,7 +600,9 @@ export function createDemoSession(bridge, view, now = Date.now) {
     render();
     let id;
     try {
-      id = await navigate(editing ? "demo_update_item" : record ? "demo_create_record" : "demo_create_note", draft, current);
+      const command = copy ? "demo_copy_note" : editing ? "demo_update_item" :
+        record ? "demo_create_record" : "demo_create_note";
+      id = await navigate(command, draft, current);
     } catch {
       // Never retry an unconfirmed create.
     } finally {
@@ -596,7 +610,8 @@ export function createDemoSession(bridge, view, now = Date.now) {
       if (pendingDraft === draft) pendingDraft = undefined;
     }
     if (!current() || !pulse()) return;
-    if (typeof id !== "string" || !validId.test(id) || (editing && editing.id !== id)) {
+    const unexpectedId = copy ? state.rows.some(row => row.id === id) : editing && editing.id !== id;
+    if (typeof id !== "string" || !validId.test(id) || unexpectedId) {
       state.composer = "error";
       render();
       view.focus("cancel-note");
@@ -751,7 +766,8 @@ export function createDemoSession(bridge, view, now = Date.now) {
   return {
     start, unlock, lock, pulse, search, select, toggleReveal, toggleOtp, quickAccess,
     previewImport, closeImport, confirmImport, showGuide, backToPreview,
-    beginNote, cancelNote, saveNote, beginEdit, requestRemoval, generate, useGenerated, discardGenerated,
+    beginNote, cancelNote, beginEdit, requestRemoval, generate, useGenerated, discardGenerated,
+    saveNote: () => saveNote(), copyNote: () => saveNote(true),
     removeItem: () => finishEdit("demo_delete_item"),
     retrySearch: () => search(state.query),
     windowFocused() {
@@ -974,12 +990,21 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
   const draftTitle = element("draft-title");
   const draftNote = element("draft-note");
   const error = element("compose-error");
+  const copyMessage = "Give the copy a different title. Try adding a word or a number.";
+  let conflictingTitle;
+  draftTitle.addEventListener("input", () => {
+    if (error.textContent === copyMessage && draftTitle.value.trim() && foldedTitle(draftTitle.value) !== conflictingTitle) {
+      error.textContent = "";
+      conflictingTitle = undefined;
+    }
+  });
   const draftKind = element("draft-kind");
   const loginTemplate = element("login-template");
   if (allowNotes && !local) loginTemplate.replaceWith(loginTemplate.content.cloneNode(true));
   else draftKind.querySelector('[value="sample_login"]').remove();
   const groups = [...composer.querySelectorAll("[data-kind]")];
   function resetDetails() {
+    conflictingTitle = undefined;
     error.textContent = "";
     for (const group of groups) {
       group.hidden = group.dataset.kind !== draftKind.value;
@@ -1114,6 +1139,11 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
       if (draft.kind === "secure_note") draftNote.value = draft.note;
       else for (const name of recordKeys[draft.kind]) element("draft-" + name).value = draft.record[name];
     },
+    requireCopyTitle(original) {
+      conflictingTitle = foldedTitle(original);
+      error.textContent = copyMessage;
+      draftTitle.focus();
+    },
     readDraft() {
       const title = draftTitle.value;
       const note = draftNote.value;
@@ -1158,6 +1188,9 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
       element("compose-title").textContent = editing ? "Edit item" : "New Item";
       element("type-hint").textContent = editing ? "Item type cannot be changed." : "Changing type clears the details below.";
       element("remove-item").hidden = !editing || state.composer !== "editing";
+      const canCopy = allowNotes && state.composer === "editing" && state.selected?.kind === "secure_note" &&
+        editable(state.selected);
+      element("copy-note").hidden = element("copy-help").hidden = !canCopy;
       element("note-form").hidden = confirming;
       element("remove-confirmation").hidden = !confirming;
       element("remove-help").textContent = confirming ?
@@ -1366,11 +1399,13 @@ function mount(win) {
   button("cancel-note").addEventListener("click", demo.cancelNote);
   button("composer").addEventListener("cancel", event => { event.preventDefault(); void demo.lock(); });
   // Keep fictional credentials outside a submittable browser form.
+  button("copy-note").addEventListener("click", () => { void demo.copyNote(); });
   button("save-note").addEventListener("click", () => { void demo.saveNote(); });
   button("note-form").addEventListener("keydown", event => {
     if (!event.isComposing && event.key === "Enter" && event.target.tagName === "INPUT" && !event.target.closest("#generator")) {
       event.preventDefault();
-      if (!event.repeat) button("save-note").click();
+      // A note edit offers two different write actions. Require a button choice.
+      if (!event.repeat && button("copy-note").hidden) button("save-note").click();
     }
   });
   view.quickButton?.addEventListener("click", demo.quickAccess);

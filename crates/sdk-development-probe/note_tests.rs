@@ -165,3 +165,6 @@ fn incompatible_note_never_reaches_reencryption() {
     duplicate.extend_from_slice(&bytes[1..]);
     assert!(edit(&duplicate, &mut ctx, key).is_none());
 }
+
+#[path = "note_copy_tests.rs"]
+mod copy_tests;

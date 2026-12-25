@@ -141,6 +141,7 @@
         <div class="dialog-content" id="draft-content">
           <h2 id="compose-title">New Item</h2>
           <p id="compose-help">Use made-up data only. Items disappear when you lock or leave the window.</p>
+          <p id="copy-help" hidden>To keep the original, enter a different title and choose Save as copy. Both notes disappear on lock.</p>
           <label for="draft-title">Title</label>
           <input autocomplete="off" id="draft-title" required autofocus maxlength="129" spellcheck="false" autocorrect="off" aria-describedby="compose-error">
           <label for="draft-kind">Item type</label>
@@ -205,6 +206,7 @@
           <p id="compose-error" role="alert"></p>
           <button type="button" id="remove-item" class="button button-quiet" hidden>Remove…</button>
           <button type="button" id="cancel-note" class="button button-quiet">Cancel</button>
+          <button type="button" id="copy-note" class="button button-quiet" aria-describedby="copy-help" hidden>Save as copy</button>
           <button type="button" id="save-note" class="button button-primary">Add to sample vault</button>
         </div>
       </div>
