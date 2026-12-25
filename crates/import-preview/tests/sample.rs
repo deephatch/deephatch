@@ -10,7 +10,11 @@ fn sample_preview_has_one_value_free_row_per_item_and_exact_loss_reasons() {
             Source::OnePassword,
             [
                 (Kind::SecureNote, Mapping::SecureNote, vec![]),
-                (Kind::Login, Mapping::Review, vec![Credentials, History]),
+                (
+                    Kind::Login,
+                    Mapping::Review,
+                    vec![Credentials, History, Hotp, Passkey],
+                ),
                 (
                     Kind::Card,
                     Mapping::Unsupported,
@@ -25,7 +29,11 @@ fn sample_preview_has_one_value_free_row_per_item_and_exact_loss_reasons() {
         (
             Source::Bitwarden,
             [
-                (Kind::Login, Mapping::Review, vec![Credentials]),
+                (
+                    Kind::Login,
+                    Mapping::Review,
+                    vec![Credentials, Totp, Passkey],
+                ),
                 (Kind::SecureNote, Mapping::SecureNote, vec![]),
                 (Kind::SecureNote, Mapping::Review, vec![CustomFields]),
                 (Kind::Identity, Mapping::Unsupported, vec![UnsupportedType]),
@@ -41,6 +49,8 @@ fn sample_preview_has_one_value_free_row_per_item_and_exact_loss_reasons() {
         let text = format!("{rows:?}");
         for marker in [
             "omitted-",
+            "otpauth://",
+            "credentialId",
             "sample ",
             "Synthetic",
             "Example",

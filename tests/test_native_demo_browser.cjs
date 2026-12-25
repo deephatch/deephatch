@@ -81,6 +81,39 @@ test("packaged renderer supports keyboard selection and clears the DOM on lock",
     await page.keyboard.press("Enter");
     await query.waitFor();
     await page.waitForFunction(() => document.activeElement?.id === "search");
+    const filter = page.getByRole("combobox", { name: "Filter by type" });
+    await page.keyboard.press("Tab");
+    assert.equal(await filter.evaluate(el => document.activeElement === el), true);
+    const options = await filter.locator("option").allTextContents();
+    assert.equal(options[0], "All types");
+    assert.equal(options.length, 23);
+    assert.deepEqual(options.slice(1).sort(), (await page.locator("#draft-kind option").allTextContents()).sort());
+    await page.setViewportSize({ width: 320, height: 530 });
+    await filter.selectOption("sample_social_security_number");
+    await page.getByText("No items of this type.").waitFor();
+    assert.equal(await page.locator("#item-count").textContent(), "0");
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+    await filter.press("Home");
+    await filter.press("c");
+    await list.getByText("Sample card").waitFor();
+    assert.equal(await filter.inputValue(), "card");
+    assert.equal(await filter.evaluate(el => document.activeElement === el), true);
+    assert.equal(await list.getByRole("button").count(), 1);
+    assert.equal(await page.locator("#item-count").textContent(), "1");
+    assert.equal(await list.evaluate(el => el.clientHeight >= 43), true);
+    await page.keyboard.press("Tab");
+    assert.match(await focused.innerText(), /Sample card/);
+    await page.keyboard.press("Enter");
+    await page.getByRole("button", { name: "Reveal card details" }).click();
+    await page.locator("#item-fields dd").waitFor();
+    await filter.selectOption("secure_note");
+    assert.equal(await page.locator("#item-fields").textContent(), "");
+    await list.getByText("synthetic-note-north").waitFor();
+    await query.fill("card");
+    await page.getByText("No matches. Change the type or search.").waitFor();
+    assert.equal(await filter.inputValue(), "secure_note");
+    await page.setViewportSize({ width: 860, height: 580 });
+    await query.fill("");
     await page.keyboard.insertText("shared");
     await list.getByText("synthetic-note-south").waitFor();
     await page.keyboard.press("ArrowDown");
@@ -105,6 +138,7 @@ test("packaged renderer supports keyboard selection and clears the DOM on lock",
     await page.waitForFunction(() => document.activeElement?.id === "unlock");
     assert.doesNotMatch(await page.locator("body").textContent(), /Shared title|Synthetic detail/);
     assert.equal(await page.locator("#search").inputValue(), "");
+    assert.equal(await page.locator("#type-filter").inputValue(), "");
 
     await open.click();
     await page.evaluate(() => { window.fixture.holdReveal = false; });
@@ -220,6 +254,7 @@ test("local login clears input on blur, failure, pending lock and successful unl
     assert.equal(await page.locator("#quick-hint").textContent(), "Shortcut unavailable");
     await page.evaluate(() => window.quick());
     assert.equal(await page.evaluate(() => window.attempts), 0);
+    assert.equal(await page.locator("#type-filter").count(), 0);
     assert.equal(await password.getAttribute("type"), "password");
     assert.equal(await password.getAttribute("autocomplete"), "off");
     assert.equal(await page.locator('#draft-kind option[value="sample_password"], #draft-password, #structured-draft, #draft-kind optgroup').count(), 0);
@@ -563,6 +598,8 @@ test("sample item composer validates, selects, masks and purges on lock", { skip
     await button("Cancel").click();
     await draftGone();
     assert.equal(await page.evaluate(() => window.creates), 0);
+    const filter = page.locator("#type-filter");
+    await filter.selectOption("card");
     await add.click();
     await title.fill("Synthetic title");
     await note.fill("Synthetic <b>contents</b>");
@@ -570,8 +607,13 @@ test("sample item composer validates, selects, masks and purges on lock", { skip
     const selected = button("Synthetic title Secure note");
     await button("Reveal note").waitFor();
     assert.equal(await selected.getAttribute("aria-pressed"), "true");
+    assert.equal(await filter.inputValue(), "");
     await draftGone();
     assert.doesNotMatch(await page.locator("body").textContent(), /Synthetic <b>/);
+    await button("Reveal note").click();
+    await page.getByText("Synthetic <b>contents</b>", { exact: true }).waitFor();
+    await filter.selectOption("secure_note");
+    await selected.click();
     await button("Reveal note").click();
     await page.getByText("Synthetic <b>contents</b>", { exact: true }).waitFor();
     const edit = button("Edit item");
@@ -587,8 +629,11 @@ test("sample item composer validates, selects, masks and purges on lock", { skip
     await note.fill("Revised example");
     await save.press("Enter");
     await page.getByRole("heading", { name: "Edited title" }).waitFor();
+    assert.equal(await filter.inputValue(), "");
     assert.equal(await page.locator("#items button[aria-pressed=true]").evaluate(el => el === document.activeElement), true);
     await draftGone();
+    await filter.selectOption("secure_note");
+    await button("Edited title Secure note").click();
     await button("Reveal note").click();
     await page.getByText("Revised example", { exact: true }).waitFor();
     await page.setViewportSize({ width: 320, height: 530 });
@@ -998,7 +1043,8 @@ test("opt-in sample preview imports only selected items, once per source and ord
             const preview = imported ? "" : (one ? "a" : "b").repeat(32);
             expected = { session: "synthetic", source: fields.source, preview };
             const note = { kind: "secure_note", mapping: "secure_note", omissions: [] };
-            const login = { kind: "login", mapping: "review", omissions: one ? ["credentials", "history"] : ["credentials"] };
+            const login = { kind: "login", mapping: "review", omissions: one ?
+              ["credentials", "history", "hotp", "passkey"] : ["credentials", "totp", "passkey"] };
             const unsupported = { kind: one ? "card" : "identity", mapping: "unsupported",
               omissions: one ? ["inactive", "unsupported_type"] : ["unsupported_type"] };
             const review = { kind: "secure_note", mapping: "review", omissions: [one ? "files" : "custom_fields"] };
@@ -1070,6 +1116,7 @@ test("opt-in sample preview imports only selected items, once per source and ord
         assert.equal(await composer.locator("[data-kind]:visible").getAttribute("data-kind"), kind);
       }
       await button("Cancel").click();
+      await page.locator("#type-filter").selectOption("sample_passport");
       await preview.focus();
       await page.keyboard.press("Enter");
       await source.waitFor();
@@ -1081,11 +1128,24 @@ test("opt-in sample preview imports only selected items, once per source and ord
       assert.equal(await choices.count(), 4);
       const warning = "This import cannot transfer one-time password (OTP) setup or passkeys. If you use either, check access separately.";
       const loginChoice = dialog.getByRole("checkbox", { name: "7. Login" });
-      assert.equal(await dialog.getByText(warning, { exact: true }).count(), 2);
+      assert.equal(await dialog.getByText(warning, { exact: true }).count(), 1);
       assert.equal(await loginChoice.getAttribute("aria-describedby"), "login-warning-7");
       const reviewLogin = dialog.getByRole("listitem").filter({ hasText: /Login.*Review separately/ });
       assert.equal(await reviewLogin.getByRole("checkbox").count(), 0);
-      assert.match(await reviewLogin.textContent(), /credentials.*OTP.*passkeys/);
+      const one = key === "one_password";
+      const guidance = reviewLogin.locator(".login-warning");
+      assert.equal(await guidance.getAttribute("id"), one ? "login-warning-2" : "login-warning-1");
+      assert.match(await reviewLogin.textContent(), one ? /credentials, history/ : /credentials/);
+      assert.match(await guidance.textContent(), one ? /Counter-based codes .HOTP./ : /Time-based codes .TOTP./);
+      assert.match(await guidance.textContent(), /and passkeys won’t transfer/);
+      assert.match(await guidance.textContent(), one ? /instructions.*advance the counter/ : /set up and verify/);
+      assert.match(await guidance.textContent(), /new passkey.*test/i);
+      assert.doesNotMatch(await dialog.locator("#import-rows").textContent(), one ? /TOTP/ : /HOTP/);
+      await page.setViewportSize({ width: 320, height: 530 });
+      assert.equal(await guidance.evaluate(el => el.scrollWidth <= el.clientWidth), true);
+      assert.equal(await dialog.locator("#preview-panel").evaluate(el => el.scrollWidth <= el.clientWidth), true);
+      await page.setViewportSize({ width, height: width === 320 ? 530 : 580 });
+      assert.equal(await reviewLogin.locator("a, button, input").count(), 0);
       assert.doesNotMatch(await dialog.textContent(), /Private|mock.example.invalid/);
       assert.equal(await dialog.getByRole("checkbox", { checked: true }).count(), 0);
       assert.equal(await confirm.isDisabled(), true);
@@ -1182,6 +1242,7 @@ test("opt-in sample preview imports only selected items, once per source and ord
       assert.equal(await confirm.evaluate(el => el === document.activeElement), true);
       await page.keyboard.press("Enter");
       await page.getByRole("heading", { name: name + " sample note" }).waitFor();
+      assert.equal(await page.locator("#type-filter").inputValue(), "");
       const selected = page.locator('#items button[aria-pressed="true"]');
       assert.equal(await selected.evaluate(el => el === document.activeElement), true);
       assert.equal(await page.locator("#note-body").isHidden(), true);
@@ -1228,7 +1289,7 @@ test("opt-in sample preview imports only selected items, once per source and ord
       await page.getByText(/All 4 eligible items added/).waitFor();
       assert.equal(await choices.count(), 0);
       assert.equal(await dialog.getByText("Already added", { exact: true }).count(), 4);
-      assert.equal(await dialog.getByText(warning, { exact: true }).count(), 2);
+      assert.equal(await dialog.getByText(warning, { exact: true }).count(), 1);
       assert.doesNotMatch(await page.locator("body").textContent(), /Private|mock.example.invalid/);
       assert.equal(await confirm.isDisabled(), true);
       await button("Close").click();
@@ -1275,6 +1336,7 @@ test("opt-in sample preview imports only selected items, once per source and ord
     await open.waitFor();
     assert.equal(await page.locator("#import-count").textContent(), "");
     assert.equal(await page.locator("#import-rows li").count(), 0);
+    assert.doesNotMatch(await page.locator("#import-dialog").textContent(), /HOTP|TOTP|new passkey/);
     assert.equal(await page.locator("#import-confirm").isDisabled(), true);
 
     await page.evaluate(() => window.seedMatches());

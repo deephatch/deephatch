@@ -328,7 +328,8 @@ test("malformed or mismatched field payloads never reach the view", async () => 
 function importPlan({ source = "one_password" } = {}) {
   const one = source === "one_password";
   const note = { kind: "secure_note", mapping: "secure_note", omissions: [] };
-  const login = { kind: "login", mapping: "review", omissions: one ? ["credentials", "history"] : ["credentials"] };
+  const login = { kind: "login", mapping: "review", omissions: one ?
+    ["credentials", "history", "hotp", "passkey"] : ["credentials", "totp", "passkey"] };
   const unsupported = { kind: one ? "card" : "identity", mapping: "unsupported",
     omissions: one ? ["inactive", "unsupported_type"] : ["unsupported_type"] };
   const review = { kind: "secure_note", mapping: "review", omissions: [one ? "files" : "custom_fields"] };
@@ -378,6 +379,40 @@ test("ordinary sample cannot preview and malformed decisions cannot enable impor
     assert.equal(f.state().importPlan.rows, undefined);
     await f.client.confirmImport([5]);
     assert.equal(f.commands.some(c => c.command === "demo_import_note"), false);
+  }
+});
+
+test("sign-in warnings require exact markers on the blocked Login for each source", async () => {
+  for (const source of ["one_password", "bitwarden"]) {
+    const one = source === "one_password";
+    for (const change of [
+      null,
+      row => row.omissions.pop(),
+      row => row.omissions.splice(-2, 1),
+      row => row.omissions.splice(0, 1),
+      row => row.omissions.reverse(),
+      row => row.omissions.push("passkey"),
+      row => row.omissions.push("files"),
+      row => { row.omissions[row.omissions.length - 2] = one ? "totp" : "hotp"; },
+      row => { row.omissions[0] = { credentials: "private" }; },
+      (row, rows) => { rows[2].omissions.push("passkey"); },
+      (row, rows) => { rows[3].omissions.push(one ? "hotp" : "totp"); },
+      (row, rows) => { rows[6].omissions.push("passkey"); },
+      (row, rows) => { Object.assign(rows[3], { kind: "login", mapping: "review", omissions: [...row.omissions] }); },
+    ]) {
+      const plan = importPlan({ source });
+      const valid = change === null;
+      if (change) change(plan.rows[one ? 1 : 0], plan.rows);
+      const f = await fixture({ demo_import_preview: () => plan }, true);
+      await f.started;
+      await f.client.unlock();
+      await f.client.previewImport(source);
+      assert.equal(f.state().importPlan.phase, valid ? "ready" : "error");
+      if (!valid) assert.equal(f.state().importPlan.rows, undefined);
+      await f.client.confirmImport([one ? 2 : 1]);
+      if (!valid) await f.client.confirmImport([5]);
+      assert.equal(f.commands.some(c => c.command === "demo_import_note"), false);
+    }
   }
 });
 
@@ -1030,4 +1065,75 @@ test("structured edit replies clear their nested values after invalid data or la
     assert.equal(values.every(value => value === ""), true);
     assert.equal(late ? f.state().phase : f.state().composer, late ? "locked" : "error");
   }
+});
+
+test("type filter restricts only validated offline rows, preserves search and retry, resets on Quick Access", async () => {
+  const live = await fixture();
+  await live.started;
+  await live.client.unlock();
+  await settled();
+  const before = live.commands.length;
+  await live.client.filterByType("card");
+  assert.equal(live.commands.length, before);
+  assert.deepEqual(live.state().rows, notes);
+
+  let rows = notes;
+  const f = await fixture({ demo_search: () => rows }, false, { allowNotes: true });
+  await f.started;
+  await f.client.unlock();
+  await settled();
+  await f.client.search("sample");
+  const count = f.commands.length;
+  for (const type of ["other", "__proto__", "constructor", ["card"]]) await f.client.filterByType(type);
+  assert.equal(f.commands.length, count);
+  await f.client.filterByType("card");
+  assert.deepEqual(f.commands.at(-1), { command: "demo_search", fields: { session: "synthetic-session", query: "sample" } });
+  assert.deepEqual(f.state().rows, [notes[2]]);
+  await f.client.select(notes[0].id);
+  assert.equal(f.state().selected, null);
+  rows = [...notes, { ...notes[0], kind: "unknown" }];
+  await f.client.search("test");
+  assert.equal(f.state().search, "error");
+  rows = notes;
+  await f.client.retrySearch();
+  assert.equal(f.state().query, "test");
+  assert.deepEqual(f.state().rows, [notes[2]]);
+  f.client.beginNote();
+  await f.client.filterByType("identity");
+  f.client.cancelNote();
+  assert.equal(f.state().filter, "card");
+  f.client.quickAccess();
+  await settled();
+  assert.equal(f.state().filter, "");
+  assert.equal(f.state().query, "");
+  assert.deepEqual(f.state().rows, notes);
+});
+
+test("type filter drops late reveal and stale results, then clears on lock", async () => {
+  const reveal = deferred();
+  const search = deferred();
+  let delay = false;
+  const f = await fixture({ demo_reveal: () => reveal.promise, demo_search: () => delay ? search.promise : notes },
+    false, { allowNotes: true });
+  await f.started;
+  await f.client.unlock();
+  await settled();
+  await f.client.select(notes[0].id);
+  const late = f.client.toggleReveal();
+  delay = true;
+  const pending = f.client.filterByType("card");
+  await settled();
+  assert.equal(f.state().selected, null);
+  assert.deepEqual(f.state().rows, []);
+  delay = false;
+  const latest = f.client.filterByType("secure_note");
+  search.resolve([notes[2]]);
+  reveal.resolve({ ...notes[0], note: "private", fields: [] });
+  await Promise.all([late, pending, latest]);
+  assert.deepEqual(f.state().rows, notes.slice(0, 2));
+  assert.equal(f.state().note, "");
+  assert.equal(f.state().reveal, "hidden");
+  f.revoke();
+  assert.equal(f.state().filter, "");
+  assert.deepEqual(f.state().rows, []);
 });

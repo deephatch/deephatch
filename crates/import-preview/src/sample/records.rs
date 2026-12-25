@@ -1,5 +1,5 @@
 //! Exact fixture shapes only. The general archive planner still defers these types.
-use super::{INVALID, Kind, Object, PreviewError, SessionNote};
+use super::{INVALID, Kind, Object, Omission, PreviewError, SessionNote};
 use crate::{LossCode, LossCounts};
 use serde::Deserialize;
 
@@ -108,7 +108,7 @@ impl Identity {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Section {
-    fields: [Object<Field>; 3],
+    fields: Vec<Object<Field>>,
 }
 
 #[derive(Deserialize)]
@@ -124,9 +124,73 @@ enum FieldValue {
     String(String),
     CreditCardNumber(String),
     MonthYear(u32),
+    Otp(String),
+    Passkey(Object<PasskeyMarker>),
+}
+
+// The sample accepts only inert markers, never an OTP seed, counter or key.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct PasskeyMarker {
+    credential_id: String,
+}
+
+fn otp_marker(value: &str) -> Result<Omission, PreviewError> {
+    match value {
+        "otpauth://hotp/omitted-example" => Ok(Omission::Hotp),
+        "otpauth://totp/omitted-example" => Ok(Omission::Totp),
+        _ => Err(INVALID),
+    }
+}
+
+fn warnings(
+    otp: Option<&str>,
+    passkey: Option<&PasskeyMarker>,
+    omissions: &mut Vec<Omission>,
+) -> Result<(), PreviewError> {
+    if let Some(uri) = otp {
+        omissions.push(otp_marker(uri)?);
+    }
+    if let Some(marker) = passkey {
+        if marker.credential_id != "omitted-marker" {
+            return Err(INVALID);
+        }
+        omissions.push(Omission::Passkey);
+    }
+    Ok(())
 }
 
 impl Section {
+    pub(super) fn login_warnings(
+        &self,
+        losses: &LossCounts,
+        omissions: &mut Vec<Omission>,
+    ) -> Result<(), PreviewError> {
+        if self.fields.is_empty() {
+            return Err(INVALID);
+        }
+        let mut otp = None;
+        let mut passkey = None;
+        for Object(field) in &self.fields {
+            match (field.id.as_str(), &field.value.0) {
+                ("factor", FieldValue::Otp(uri)) if otp.is_none() => otp = Some(uri.as_str()),
+                ("credential", FieldValue::Passkey(Object(marker))) if passkey.is_none() => {
+                    passkey = Some(marker)
+                }
+                _ => return Err(INVALID),
+            }
+        }
+        warnings(otp, passkey, omissions)?;
+        if losses.count(LossCode::OtpDeferred) != usize::from(otp.is_some())
+            || losses.count(LossCode::HotpDeferred)
+                != usize::from(omissions.contains(&Omission::Hotp))
+            || losses.count(LossCode::PasskeyDeferred) != usize::from(passkey.is_some())
+        {
+            return Err(INVALID);
+        }
+        Ok(())
+    }
+
     // Account for exactly the category, title and three fields that the
     // general planner does not map. Any additional loss blocks handoff.
     pub(super) fn check_losses(&self, losses: &LossCounts) -> Result<(), PreviewError> {
@@ -144,7 +208,7 @@ impl Section {
     }
 
     pub(super) fn validate(self, kind: Kind, title: String) -> Result<SessionItem, PreviewError> {
-        let [Object(a), Object(b), Object(c)] = self.fields;
+        let [Object(a), Object(b), Object(c)] = self.fields.try_into().map_err(|_| INVALID)?;
         let ids = (a.id.as_str(), b.id.as_str(), c.id.as_str());
         let values = (a.value.0, b.value.0, c.value.0);
         use FieldValue::{CreditCardNumber, MonthYear, String as Text};
@@ -211,9 +275,20 @@ fn login(
     })
 }
 
+// A missing marker is allowed, an explicit null is a malformed marker.
+pub(super) fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    decoder: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(decoder).map(Some)
+}
+
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(super) struct BitwardenLogin {
+    #[serde(default, deserialize_with = "present")]
+    totp: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    fido2_credentials: Option<[Object<PasskeyMarker>; 1]>,
     username: Option<String>,
     password: Option<String>,
     uris: Option<[Object<Uri>; 1]>,
@@ -225,10 +300,25 @@ struct Uri {
 }
 
 impl BitwardenLogin {
-    pub(super) fn validate(self, title: String) -> Result<Option<SessionItem>, PreviewError> {
+    pub(super) fn validate(
+        self,
+        title: String,
+        omissions: &mut Vec<Omission>,
+    ) -> Result<Option<SessionItem>, PreviewError> {
         let Some([Object(uri)]) = self.uris else {
+            omissions.push(Omission::Credentials);
+            warnings(
+                self.totp.as_deref(),
+                self.fido2_credentials
+                    .as_ref()
+                    .map(|[Object(marker)]| marker),
+                omissions,
+            )?;
             return Ok(None);
         };
+        if self.totp.is_some() || self.fido2_credentials.is_some() {
+            return Err(INVALID);
+        }
         login(
             title,
             uri.uri,

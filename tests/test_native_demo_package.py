@@ -12,6 +12,22 @@ from dev import package_native_demo as wrapper
 
 
 class LocalVaultPackageTests(unittest.TestCase):
+    def test_guarded_windows_request_content_protection_at_creation(self):
+        root = Path(__file__).resolve().parents[1] / "src-tauri"
+        for folder in ("native-demo", "native-live"):
+            with self.subTest(folder=folder):
+                path = root / folder / "tauri.conf.json"
+                app = json.loads(path.read_text(encoding="utf-8"))["app"]
+                window, = app["windows"]
+                self.assertEqual(window["label"], "main")
+                self.assertIs(window["create"], False)
+                self.assertIs(window.get("contentProtected"), True)
+                capability, = app["security"]["capabilities"]
+                self.assertCountEqual(
+                    capability["permissions"],
+                    ["core:event:allow-listen", "core:event:allow-unlisten"],
+                )
+
     def test_live_window_retains_the_offline_demo_restrictions(self):
         root = Path(__file__).resolve().parents[1] / "src-tauri"
 

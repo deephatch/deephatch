@@ -38,6 +38,15 @@ class SampleImportHostTests(unittest.TestCase):
         self.assertEqual(desktop["features"], ["sample-import-host"])
         self.assertTrue(all(dep["optional"] for dep in manifest["dependencies"].values()))
 
+    def test_both_samples_share_the_value_free_warning_adapter(self):
+        otp = (DESKTOP / "sample-otp" / "main.rs").read_text(encoding="utf-8")
+        self.assertIn('#[path = "../sample-import/backend.rs"]', otp)
+        bridge = (WRAPPER / "backend.rs").read_text(encoding="utf-8")
+        for name in ("Passkey", "Hotp", "Totp"):
+            with self.subTest(name=name):
+                self.assertIn(f'Omission::{name} => "{name.lower()}"', bridge)
+        self.assertNotIn("otpauth://", bridge.lower())
+
     def test_only_separate_otp_wrapper_adds_the_vault_sdk(self):
         wrapper = DESKTOP / "sample-otp"
         manifest = read(wrapper, "Cargo.toml")

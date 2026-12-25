@@ -48,6 +48,7 @@ fn lock_labels(payload: &str) -> Option<(&'static str, &'static str)> {
         "unlock results",
         "unlock focus",
         "search",
+        "filter",
         "reveal",
         "otp",
         "create",
@@ -88,6 +89,7 @@ fn lock_labels(payload: &str) -> Option<(&'static str, &'static str)> {
 #[test]
 fn unexpected_lock_diagnostics_only_accept_known_labels() {
     assert_eq!(lock_labels("edit draft|blur"), Some(("edit draft", "blur")));
+    assert_eq!(lock_labels("filter|blur"), Some(("filter", "blur")));
     for payload in [
         "arbitrary|none",
         "copy|arbitrary",
@@ -215,6 +217,7 @@ pub(super) fn document_title_changed(window: WebviewWindow, title: String) {
         "DeepHatch native demo smoke: failed initial lock" => finish(app, false, "initial lock"),
         "DeepHatch native demo smoke: failed unlock" => finish(app, false, "unlock"),
         "DeepHatch native demo smoke: failed search" => finish(app, false, "search"),
+        "DeepHatch native demo smoke: failed filter" => finish(app, false, "filter"),
         "DeepHatch native demo smoke: failed reveal" => finish(app, false, "reveal"),
         "DeepHatch native demo smoke: failed structured" => finish(app, false, "structured"),
         "DeepHatch native demo smoke: failed create" => finish(app, false, "create"),
