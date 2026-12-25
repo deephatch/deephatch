@@ -78,7 +78,7 @@
       </section>
     </div>
     <dialog id="import-dialog" aria-labelledby="import-title" aria-describedby="import-help">
-      <div class="dialog-content">
+      <div class="dialog-content" id="preview-panel">
         <h2 id="import-title">Import a sample</h2>
         <p id="import-help">Explore a built-in example. No files are opened. Only the eligible note can be added. Locking removes it.</p>
         <label for="import-source">Sample source</label>
@@ -86,10 +86,29 @@
           <option value="one_password">1Password · 1PUX</option>
           <option value="bitwarden">Bitwarden · JSON</option>
         </select>
+        <button type="button" class="button button-quiet" id="open-guide">Migration guide</button>
         <p id="import-status" role="status"></p>
         <ol id="import-rows" aria-label="Import decisions"></ol>
       </div>
-      <div class="compose-actions">
+      <section class="dialog-content" id="guide-panel" aria-labelledby="guide-title" hidden>
+        <h2 id="guide-title">Migration guide</h2>
+        <p id="guide-help">Explore 1Password categories and sign-in checks. DeepHatch only imports built-in examples.</p>
+        <p id="guide-status" role="status"></p>
+        <div id="guide-data" hidden>
+          <label for="guide-category">1Password category</label>
+          <select id="guide-category" aria-controls="guide-detail"></select>
+          <div id="guide-reading" role="region" aria-label="Category details and migration checks" tabindex="0">
+            <dl id="guide-detail" aria-live="polite" aria-atomic="true"></dl>
+            <h3>Check these separately</h3>
+            <p>Review all six, even if the export shows no trace of them.</p>
+            <div id="guide-checks"></div>
+          </div>
+        </div>
+      </section>
+      <div class="compose-actions" id="guide-actions" hidden>
+        <button id="guide-back" type="button" class="button button-primary">Back to preview</button>
+      </div>
+      <div class="compose-actions" id="preview-actions">
         <button id="import-close" type="button" class="button button-quiet">Close</button>
         <button id="import-confirm" type="button" class="button button-primary" disabled>Add 1 note</button>
       </div>

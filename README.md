@@ -156,8 +156,11 @@ cargo run --locked --manifest-path src-tauri/sample-import/Cargo.toml --features
 ```
 
 1. Unlock the sample vault and choose **Import sample**. Switch between 1Password 1PUX and Bitwarden JSON. Adding any item invalidates a pending preview. Each preview shows four source records with proposed actions and omissions. No original titles, credentials or note bodies are shown in the preview.
-2. Choose **Add 1 note** to add just the eligible Secure Note. Two items need review and one has an unsupported type. Each of those three stays out of the vault. The imported title is searchable. Choose **Reveal note** to read the body.
-3. Reopen the same source to see that it was already added. You can add each source once per unlock. Lock or leave the window to discard both imports and restore the six original items on the next unlock.
+2. Open **Migration guide** from either preview. Choose any of the 22 [1Password categories](https://support.1password.com/item-categories/), Custom category or Unknown category. Check what the sample can display or create and what needs separate handling. Tab to the details and scroll through all six migration checks. **Back to preview** keeps the selected source and adds nothing.
+3. Choose **Add 1 note** to add just the eligible Secure Note. Two items need review and one has an unsupported type. Each of those three stays out of the vault. The imported title is searchable. Choose **Reveal note** to read the body.
+4. Reopen the same source to see that it was already added. You can add each source once per unlock. Lock or leave the window to discard both imports and restore the six original items on the next unlock.
+
+Keep your original sign-in methods until you have verified replacements. A desktop 1PUX cannot establish passkey access. Use [supported mobile Credential Exchange](https://support.1password.com/export/) or register a replacement passkey at the service and test it. Verify fresh one-time codes separately. The [category guide design](openspec/changes/import-category-coverage/design.md) describes the evidence and limits.
 
 Both examples use the same 25-item limit as manual notes. The default desktop, ordinary sample and local Vaultwarden client do not offer import. The [sample import design](openspec/changes/sample-import-preview/design.md) describes the accepted fixture shapes and limits. Run these checks from the repository root. The last command requires a logged-in graphical session.
 
