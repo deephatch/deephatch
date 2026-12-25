@@ -308,6 +308,18 @@ cargo test --manifest-path crates/sdk-development-probe/Cargo.toml --locked --of
 
 This proof covers the narrow offline SDK handoff. It does not exercise sign-in, token validation, UI or secure erasure. The opt-in graph still includes unmaintained `chrono` 0.4.45 ([RUSTSEC-2026-0543](https://rustsec.org/advisories/RUSTSEC-2026-0543)). See [KNOWN_ISSUES.md](KNOWN_ISSUES.md) for the development exception. Keep this probe out of the default jobs and production manifests.
 
+## Check the macOS passkey provider API offline
+
+On macOS 15 or later with a Swift 6 toolchain and macOS 15 or newer SDK, run this command from the repository root.
+
+```sh
+sh dev/passkey-provider/check.sh
+```
+
+This developer check typechecks a subclass of Apple’s [ASCredentialProviderViewController](https://developer.apple.com/documentation/authenticationservices/ascredentialproviderviewcontroller). A separate command-line test uses synthetic request kinds to check registration, assertion and list routing, cancellation and invalidation after a simulated lock. It never starts the controller or returns a credential.
+
+The check needs no signing identity or developer account. It does not register an extension, configure AutoFill, access a vault or test sign-in. [Provider integration remains disabled](openspec/changes/check-macos-provider-api/design.md).
+
 ## Run the live synthetic SDK proof on macOS
 
 The [#16 developer probe](https://github.com/deephatch/deephatch/issues/16) uses only the dedicated loopback fixture described above, already provisioned with the single synthetic round-trip account and one Secure Note. It requires the fixture's private local `roundtrip-password` file and public CA under `$HOME/.local/state/deephatch/vaultwarden`; the command does not take the password, a server URL or an account as arguments. Do not substitute real data or credentials, and do not start or change registrations to make this check pass. Run from the repository root with Rust 1.100.1 (verified on macOS ARM64), after fetching locked dependencies if necessary:
