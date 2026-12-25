@@ -478,3 +478,10 @@ h1, h2, p { margin: 0; }
   .masthead:has(#sample-import:not([hidden])) { flex-wrap: wrap; padding-block: 8px; }
   #import-rows li { grid-template-columns: 1fr; gap: 3px; }
 }
+
+#edit-item { margin-top: 14px; }
+#remove-item { margin-right: auto; color: #91392d; }
+#confirm-remove { color: #fff; background: #91392d; }
+#confirm-remove:hover { background: #73251e; }
+#remove-help { overflow-wrap: anywhere; margin-top: 10px; line-height: 1.5; }
+#remove-confirmation { max-height: calc(90vh - 2px); overflow: auto; }

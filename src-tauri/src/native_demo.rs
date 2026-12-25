@@ -41,6 +41,8 @@ mod local;
 #[cfg(feature = "native-local-host")]
 pub use local::run_local;
 
+#[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
+mod edits;
 #[cfg(all(
     feature = "sample-import-host",
     not(any(feature = "native-local-host", feature = "native-search-smoke"))
@@ -124,6 +126,10 @@ fn kind_name(kind: BrowseItemKind) -> &'static str {
 }
 
 struct DemoSession {
+    #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
+    editable: std::collections::BTreeSet<String>,
+    #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
+    edit: Option<edits::Revision>,
     #[cfg(all(
         feature = "sample-import-host",
         not(any(feature = "native-local-host", feature = "native-search-smoke"))
@@ -139,7 +145,8 @@ struct DemoSession {
 
 #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
 impl DemoSession {
-    fn invalidate_after_creation(&mut self) {
+    fn invalidate_after_change(&mut self) {
+        self.edit = None;
         #[cfg(feature = "sample-import-host")]
         {
             self.imports.pending = None;
@@ -257,6 +264,10 @@ impl DemoOwner {
         }
         let response = json!({ "session": &token });
         self.session = Some(DemoSession {
+            #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
+            editable: Default::default(),
+            #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
+            edit: None,
             #[cfg(all(
                 feature = "sample-import-host",
                 not(any(feature = "native-local-host", feature = "native-search-smoke"))
@@ -277,6 +288,10 @@ impl DemoOwner {
             .session
             .as_mut()
             .filter(|session| session.token == token)?;
+        #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
+        {
+            active.edit = None;
+        }
         active.selected = None;
         active.visible.clear();
         if query.len() > MAX_TITLE_QUERY_BYTES {
@@ -317,6 +332,10 @@ impl DemoOwner {
             .session
             .as_mut()
             .filter(|session| session.token == token)?;
+        #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
+        {
+            active.edit = None;
+        }
         active.selected = active.visible.get_key_value(id).map(|(id, _)| id.clone());
         active.selected.as_ref()?;
         Some(Value::Null)
@@ -391,6 +410,8 @@ enum Command {
     Import(imports::Action),
     #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
     CreateRecord,
+    #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
+    Edit(edits::Action),
     Search,
     Select,
     Reveal,
@@ -439,6 +460,14 @@ impl Command {
             "demo_import_note" => Self::Import(imports::Action::Confirm),
             #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
             "demo_create_record" => Self::CreateRecord,
+            #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
+            "demo_begin_edit" => Self::Edit(edits::Action::Begin),
+            #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
+            "demo_cancel_edit" => Self::Edit(edits::Action::Cancel),
+            #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
+            "demo_update_item" => Self::Edit(edits::Action::Update),
+            #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
+            "demo_delete_item" => Self::Edit(edits::Action::Delete),
             "demo_search" => Self::Search,
             "demo_select" => Self::Select,
             "demo_reveal" => Self::Reveal,
@@ -468,6 +497,8 @@ impl Command {
             Self::Import(action) => owner.import(action, body),
             #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
             Self::CreateRecord => owner.create_record(body),
+            #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
+            Self::Edit(action) => owner.edit(action, body),
             Self::Search => {
                 let args = SearchArgs::deserialize(body).ok()?;
                 owner.search(&args.session, &args.query)
@@ -679,6 +710,14 @@ mod tests {
     fn creation_is_absent_from_read_only_builds() {
         assert!(Command::parse("demo_create_note").is_none());
         assert!(Command::parse("demo_create_record").is_none());
+        for name in [
+            "demo_begin_edit",
+            "demo_cancel_edit",
+            "demo_update_item",
+            "demo_delete_item",
+        ] {
+            assert!(Command::parse(name).is_none());
+        }
     }
 
     fn token(owner: &mut DemoOwner) -> String {

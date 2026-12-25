@@ -47,9 +47,26 @@ function validPreview(plan) {
   return eligible === 1;
 }
 
+function editable(row) {
+  return row && row.kind !== "sample_login" && (row.kind === "secure_note" ? /^session-note-[0-9a-f]{32}$/ :
+    /^session-record-[0-9a-f]{32}$/).test(row.id);
+}
+
+const recordKeys = { card: ["holder", "digits", "month", "year"], identity: ["first", "last", "alias"] };
+
+function validEdit(row, draft) {
+  if (!draft || Object.keys(draft).length !== 4 || draft.title !== row.title ||
+      draft.kind !== row.kind || typeof draft.revision !== "string" || !/^[a-f0-9]{32}$/.test(draft.revision)) return false;
+  if (row.kind === "secure_note") return typeof draft.note === "string" && draft.note.length <= 8192;
+  const keys = recordKeys[row.kind];
+  return draft.record?.kind === row.kind && Object.keys(draft.record).length === keys.length + 1 &&
+    keys.every(key => typeof draft.record[key] === "string" && draft.record[key].length <= 128);
+}
+
 function clearDraft(draft) {
   if (!draft) return;
   draft.title = draft.session = "";
+  if (draft.revision) draft.revision = "";
   if (draft.record) {
     for (const key of Object.keys(draft.record)) draft.record[key] = "";
   } else draft.note = "";
@@ -59,6 +76,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
   let state = emptyState();
   let session = null;
   let pendingDraft;
+  let revision;
   let previewToken;
   let pendingImport;
   let pendingPassword;
@@ -90,6 +108,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
 
   async function lock(message = "", notifyNative = true) {
     clearPassword();
+    revision = undefined;
     clearDraft(pendingDraft);
     pendingDraft = undefined;
     previewToken = undefined;
@@ -282,11 +301,92 @@ export function createDemoSession(bridge, view, now = Date.now) {
     render();
   }
 
-  function cancelNote() {
-    if (!state.composer || state.composer === "saving") return;
-    state.composer = null;
+  async function beginEdit() {
+    const row = state.selected;
+    if (!view.allowNotes || !pulse() || state.phase !== "open" || state.composer ||
+        state.detail !== "ready" || !editable(row)) return;
+    revealVersion++;
+    state.note = "";
+    state.fields = [];
+    state.reveal = "hidden";
+    state.composer = "opening";
     render();
-    view.focus("new-note");
+    const current = () => state.selected === row && state.composer === "opening";
+    try {
+      const draft = await navigate("demo_begin_edit", { session, id: row.id }, current);
+      if (!current() || !pulse()) return;
+      if (!validEdit(row, draft)) throw new Error("Invalid edit");
+      revision = draft.revision;
+      state.composer = "editing";
+      render();
+      view.fillEdit(draft);
+      view.focus("draft-title");
+    } catch {
+      if (state.selected !== row || !pulse()) return;
+      revision = undefined;
+      state.composer = "error";
+      render();
+      view.focus("cancel-note");
+    }
+  }
+
+  function requestRemoval(confirming) {
+    if (!pulse() || !revision || state.composer !== (confirming ? "editing" : "confirming")) return;
+    state.composer = confirming ? "confirming" : "editing";
+    render();
+    view.focus(confirming ? "keep-item" : "remove-item");
+  }
+
+  async function finishEdit(command) {
+    if (!pulse() || !revision) return;
+    const removing = command === "demo_delete_item";
+    if (state.composer !== (removing ? "confirming" : "editing")) return;
+    const row = state.selected;
+    const args = { session, id: row.id, revision };
+    if (removing) args.confirm = true;
+    revision = undefined;
+    state.composer = "saving";
+    pendingDraft = args;
+    render();
+    const current = () => state.selected === row && state.composer === "saving";
+    let result;
+    try {
+      result = await navigate(command, args, current);
+    } catch {
+      // A rejected or interrupted operation must never be replayed.
+    } finally {
+      clearDraft(args);
+      if (pendingDraft === args) pendingDraft = undefined;
+    }
+    if (!current() || !pulse()) return;
+    if (result !== null) {
+      state.composer = "error";
+      render();
+      view.focus("cancel-note");
+      return;
+    }
+    state.composer = null;
+    if (removing) {
+      void search(state.query);
+      if (state.phase === "open") view.focus("search");
+    } else {
+      render();
+      view.focus("edit-item");
+    }
+  }
+
+  function cancelNote() {
+    if (state.composer !== "editing" && state.composer !== "error") return;
+    if (revision) return finishEdit("demo_cancel_edit");
+    const refresh = Boolean(state.selected);
+    state.composer = null;
+    if (refresh) {
+      void search(state.query);
+      if (state.phase === "open") view.focus("search");
+    } else {
+      render();
+      view.focus("new-note");
+    }
   }
 
   async function saveNote() {
@@ -297,13 +397,20 @@ export function createDemoSession(bridge, view, now = Date.now) {
     const current = () => started === epoch && state.composer === "saving";
     const record = Boolean(draft.record);
     const validId = record ? /^session-record-[0-9a-f]{32}$/ : /^session-note-[0-9a-f]{32}$/;
+    const editing = state.selected;
+    if (editing) {
+      if (!revision || (draft.record?.kind ?? "secure_note") !== editing.kind) return;
+      draft.revision = revision;
+      draft.id = editing.id;
+      revision = undefined;
+    }
     pendingDraft = draft;
     draft.session = session;
     state.composer = "saving";
     render();
     let id;
     try {
-      id = await navigate(record ? "demo_create_record" : "demo_create_note", draft, current);
+      id = await navigate(editing ? "demo_update_item" : record ? "demo_create_record" : "demo_create_note", draft, current);
     } catch {
       // Never retry an unconfirmed create.
     } finally {
@@ -311,7 +418,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
       if (pendingDraft === draft) pendingDraft = undefined;
     }
     if (!current() || !pulse()) return;
-    if (typeof id !== "string" || !validId.test(id)) {
+    if (typeof id !== "string" || !validId.test(id) || (editing && editing.id !== id)) {
       state.composer = "error";
       render();
       view.focus("cancel-note");
@@ -387,7 +494,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
   }
 
   async function toggleReveal() {
-    if (!pulse() || state.phase !== "open" || state.detail !== "ready" || !state.selected) return;
+    if (!pulse() || state.composer || state.phase !== "open" || state.detail !== "ready" || !state.selected) return;
     const request = ++revealVersion;
     if (state.reveal === "visible" || state.reveal === "loading") {
       state.note = "";
@@ -425,7 +532,8 @@ export function createDemoSession(bridge, view, now = Date.now) {
   return {
     start, unlock, lock, pulse, search, select, toggleReveal, quickAccess,
     previewImport, closeImport, confirmImport,
-    beginNote, cancelNote, saveNote,
+    beginNote, cancelNote, saveNote, beginEdit, requestRemoval,
+    removeItem: () => finishEdit("demo_delete_item"),
     retrySearch: () => search(state.query),
     windowFocused() {
       pulse();
@@ -533,7 +641,7 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport) 
       group.hidden = group.dataset.kind !== draftKind.value;
       for (const input of group.querySelectorAll("input, textarea")) {
         input.value = "";
-        input.disabled = group.hidden || draftKind.disabled;
+        input.disabled = group.hidden || draftTitle.readOnly;
       }
     }
   }
@@ -542,7 +650,7 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport) 
 
   function readRecord(title, kind) {
     const record = { kind };
-    const names = kind === "card" ? ["holder", "digits", "month", "year"] : ["first", "last", "alias"];
+    const names = recordKeys[kind];
     const rules = {
       digits: [/^[0-9]{4}$/, "Invent exactly four digits."],
       month: [/^(0[1-9]|1[0-2])$/, "Enter a month from 01 to 12."],
@@ -609,6 +717,13 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport) 
     focusCreated(id) {
       if (doc.hasFocus()) focusItem([...list.querySelectorAll("button")].find(row => row.dataset.item === id));
     },
+    fillEdit(draft) {
+      draftKind.value = draft.kind;
+      draftTitle.value = draft.title;
+      resetDetails();
+      if (draft.kind === "secure_note") draftNote.value = draft.note;
+      else for (const name of recordKeys[draft.kind]) element("draft-" + name).value = draft.record[name];
+    },
     readDraft() {
       const title = draftTitle.value;
       const note = draftNote.value;
@@ -645,11 +760,25 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport) 
       element("sample-import").hidden = !open || !allowImport;
       renderImport(state.importPlan);
       element("new-note").hidden = !open || !allowNotes;
-      const saving = state.composer === "saving";
+      const editing = Boolean(state.composer && state.selected);
+      const confirming = state.composer === "confirming";
+      const openingEdit = state.composer === "opening";
+      const saving = state.composer === "saving" || openingEdit;
+      element("edit-item").hidden = !open || !allowNotes || state.detail !== "ready" || !editable(state.selected);
+      element("compose-title").textContent = editing ? "Edit item" : "New Item";
+      element("type-hint").textContent = editing ? "Item type cannot be changed." : "Changing type clears the details below.";
+      element("remove-item").hidden = !editing || state.composer !== "editing";
+      element("note-form").hidden = confirming;
+      element("remove-confirmation").hidden = !confirming;
+      element("remove-help").textContent = confirming ?
+        "“" + state.selected.title + "” will be removed from this sample session. This cannot be undone." : "";
+      composer.setAttribute("aria-labelledby", confirming ? "remove-heading" : "compose-title");
+      composer.setAttribute("aria-describedby", confirming ? "remove-help" : "compose-help");
       draftTitle.readOnly = draftNote.readOnly = saving || state.composer === "error";
-      draftKind.disabled = draftTitle.readOnly;
+      draftKind.disabled = editing || draftTitle.readOnly;
       element("save-note").disabled = draftTitle.readOnly;
-      element("save-note").textContent = saving ? "Adding…" : "Add to sample vault";
+      element("save-note").textContent = openingEdit ? "Opening…" :
+        editing ? (saving ? "Working…" : "Save changes") : saving ? "Adding…" : "Add to sample vault";
       element("cancel-note").disabled = saving;
       element("cancel-note").textContent = state.composer === "error" ? "Close" : "Cancel";
       if (!state.composer || saving) {
@@ -657,7 +786,8 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport) 
         if (!state.composer) draftKind.value = "secure_note";
         resetDetails();
       }
-      if (state.composer === "error") error.textContent = "Couldn’t confirm the item. Check the list before trying again. The sample vault holds 25 items.";
+      if (state.composer === "error") error.textContent = editing ?
+        "Couldn’t verify this item. Close and select it again." : "Couldn’t confirm the item. Check the list before trying again. The sample vault holds 25 items.";
       if (state.composer && !composer.open) composer.showModal();
       if (!state.composer && composer.open) composer.close();
       gate.hidden = open;
@@ -761,6 +891,10 @@ function mount(win) {
   button("import-dialog").addEventListener("cancel", event => { event.preventDefault(); void demo.lock(); });
   button("import-close").addEventListener("click", demo.closeImport);
   button("import-confirm").addEventListener("click", () => { void demo.confirmImport(); });
+  button("edit-item").addEventListener("click", () => { void demo.beginEdit(); });
+  button("remove-item").addEventListener("click", () => demo.requestRemoval(true));
+  button("keep-item").addEventListener("click", () => demo.requestRemoval(false));
+  button("confirm-remove").addEventListener("click", () => { void demo.removeItem(); });
   button("new-note").addEventListener("click", demo.beginNote);
   button("cancel-note").addEventListener("click", demo.cancelNote);
   button("composer").addEventListener("cancel", event => { event.preventDefault(); void demo.lock(); });

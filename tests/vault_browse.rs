@@ -737,3 +737,56 @@ fn record_values_require_known_unique_fields_and_bounded_text() {
         assert_eq!(record(fields).err(), Some(BrowseInputError::InvalidFields));
     }
 }
+
+#[test]
+fn selection_changes_require_the_exact_snapshot_id_and_kind() {
+    let mut service = Service::new();
+    let permit = unlock(&mut service);
+    assert!(service.complete_sync(&permit, fixture_collection()));
+    let id = "synthetic-note-north";
+    let selection = choose(&service, &permit, id);
+    let next = service
+        .with_session(&permit, |_, snapshot| {
+            let current = snapshot.unwrap();
+            assert!(
+                current
+                    .with_selection_change(&selection, "synthetic-note-south", None)
+                    .is_none()
+            );
+            assert!(
+                current
+                    .with_selection_change(&selection, id, Some(note("new-id", "Title", "Body")))
+                    .is_none()
+            );
+            let card = BrowseItem::Record {
+                id: id.into(),
+                title: "Title".into(),
+                kind: deephatch_core::vault_browse::RecordKind::Card,
+                fields: vec![],
+            };
+            assert!(
+                current
+                    .with_selection_change(&selection, id, Some(card))
+                    .is_none()
+            );
+            current
+                .with_selection_change(&selection, id, Some(note(id, "New", "Body")))
+                .unwrap()
+        })
+        .unwrap();
+    assert!(next.with_selection_change(&selection, id, None).is_none());
+    assert!(service.complete_sync(&permit, next));
+    let fresh = choose(&service, &permit, id);
+    service
+        .publish_browse_detail(&permit, &fresh, |detail| {
+            assert!(matches!(
+                detail,
+                BrowseDetail::SecureNote {
+                    title: "New",
+                    notes: "Body",
+                    ..
+                }
+            ));
+        })
+        .unwrap();
+}
