@@ -64,10 +64,13 @@ impl Category {
     }
 
     pub const fn sample_creatable(self) -> bool {
-        matches!(
-            self,
-            Self::SecureNote | Self::CreditCard | Self::Identity | Self::Login | Self::Password
-        )
+        match self {
+            Custom | Unknown => false,
+            Login | SecureNote | CreditCard | Identity | Password | Document | ApiCredential
+            | BankAccount | CryptoWallet | Database | DriverLicense | EmailAccount
+            | MedicalRecord | Membership | OutdoorLicense | Passport | RewardProgram | SshKey
+            | Server | SocialSecurityNumber | SoftwareLicense | WirelessRouter => true,
+        }
     }
 }
 
@@ -79,18 +82,20 @@ const fn row(
     action: &'static str,
 ) -> Coverage {
     let display = match category {
-        Category::Login | Category::Password => "Masked offline sample with explicit reveal",
         Category::SecureNote | Category::CreditCard | Category::Identity => {
             "Offline sample with explicit reveal"
         }
-        Category::CryptoWallet | Category::Custom => "Guide example only · unverified category ID",
+        Category::CryptoWallet => {
+            "Masked offline sample with explicit reveal · unverified category ID"
+        }
+        Category::Custom => "Guide example only · unverified category ID",
         Category::Unknown => "Unclassified count only",
-        _ => "Guide example only · no transfer",
+        _ => "Masked offline sample with explicit reveal",
     };
-    let creation = if category.sample_creatable() {
-        "Session only"
-    } else {
-        "Unavailable"
+    let creation = match category {
+        Document | CryptoWallet | MedicalRecord | SshKey => "Session only · metadata only",
+        _ if category.sample_creatable() => "Session only",
+        _ => "Unavailable",
     };
     let preservation = match category {
         Category::Login => "Built-in example only · title, inert site, username and password",

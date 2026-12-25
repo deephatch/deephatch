@@ -925,23 +925,64 @@ mod tests {
         );
     }
 
+    const STRUCTURED: [(&str, usize); 17] = [
+        ("sample_document", 2),
+        ("sample_api_credential", 3),
+        ("sample_bank_account", 3),
+        ("sample_crypto_wallet", 2),
+        ("sample_database", 3),
+        ("sample_driver_license", 3),
+        ("sample_email_account", 3),
+        ("sample_medical_record", 2),
+        ("sample_membership", 3),
+        ("sample_outdoor_license", 3),
+        ("sample_passport", 3),
+        ("sample_reward_program", 3),
+        ("sample_ssh_key", 2),
+        ("sample_server", 3),
+        ("sample_social_security_number", 3),
+        ("sample_software_license", 3),
+        ("sample_wireless_router", 3),
+    ];
+
     #[test]
-    fn standalone_password_editor_does_not_authorize_any_import_row() {
-        for source in [ImportSource::OnePassword, ImportSource::Bitwarden] {
-            for ordinal in 1..=8 {
-                for kind in ["password", "sample_password"] {
-                    for mapping in [kind, "login", "secure_note"] {
-                        let row = ImportRow {
-                            collision: false,
-                            ordinal,
-                            kind,
-                            mapping,
-                            omissions: vec![],
-                        };
-                        assert!(row.eligible(source).is_none());
+    fn temporary_editor_types_do_not_authorize_any_import_row() {
+        for (sample, _) in STRUCTURED.into_iter().chain([
+            ("sample_password", 1),
+            ("sample_unknown", 0),
+            ("sample_custom", 0),
+        ]) {
+            for kind in [sample.strip_prefix("sample_").unwrap(), sample] {
+                for source in [ImportSource::OnePassword, ImportSource::Bitwarden] {
+                    for ordinal in 1..=8 {
+                        for mapping in [kind, "login", "secure_note", "card", "identity"] {
+                            let row = ImportRow {
+                                collision: false,
+                                ordinal,
+                                kind,
+                                mapping,
+                                omissions: vec![],
+                            };
+                            assert!(row.eligible(source).is_none());
+                        }
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn structured_creation_invalidates_pending_previews() {
+        let (mut owner, session) = opened();
+        for (kind, count) in STRUCTURED {
+            let confirm = preview(&mut owner, &session, "bitwarden");
+            let record = json!({"kind":kind,"values":vec!["Example";count]});
+            let create = json!({"session":session,"title":"Sample item","record":record});
+            assert!(
+                run(&mut owner, "demo_create_record", create).is_some(),
+                "{kind}"
+            );
+            assert!(run(&mut owner, NOTE, confirm).is_none());
         }
     }
 

@@ -771,6 +771,39 @@ fn standalone_password_requires_exactly_one_bounded_password_field() {
 }
 
 #[test]
+fn structured_sample_snapshot_validates_exact_order_and_preserves_distinct_kinds() {
+    use deephatch_core::vault_browse::{RecordKind, SampleSchema};
+    let database = SampleSchema::from_wire("sample_database").unwrap();
+    let server = SampleSchema::from_wire("sample_server").unwrap();
+    assert_eq!(database.labels(), server.labels());
+    assert_ne!(database, server);
+    assert!(SampleSchema::from_wire("sample_custom").is_none());
+    let record = |fields| {
+        BrowseCollection::try_new(vec![BrowseItem::Record {
+            id: "demo".into(),
+            title: "Practice".into(),
+            kind: RecordKind::Structured(database),
+            fields,
+        }])
+    };
+    let valid: Vec<_> = database
+        .labels()
+        .iter()
+        .map(|label| ((*label).to_owned(), "é".repeat(64)))
+        .collect();
+    assert!(record(valid.clone()).is_ok());
+    let mut swapped = valid.clone();
+    swapped.swap(0, 1);
+    let mut too_long = valid.clone();
+    too_long[1].1.push('a');
+    let mut duplicated = valid.clone();
+    duplicated.push(valid[0].clone());
+    for fields in [vec![], valid[..2].to_vec(), swapped, too_long, duplicated] {
+        assert_eq!(record(fields).err(), Some(BrowseInputError::InvalidFields));
+    }
+}
+
+#[test]
 fn selection_changes_require_the_exact_snapshot_id_and_kind() {
     let mut service = Service::new();
     let permit = unlock(&mut service);

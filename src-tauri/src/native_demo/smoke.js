@@ -261,7 +261,8 @@
     const importing = window.__DEEPHATCH_IMPORT__ === true && !live;
     assert(byId("sample-import").hidden === !importing);
     if (live) {
-      assert(byId("new-note").hidden && !byId("draft-password") && !byId("generator"));
+      assert(byId("new-note").hidden && !byId("draft-password") && !byId("generator") &&
+        !byId("structured-draft") && !byId("draft-kind").querySelector("optgroup"));
     } else {
       stage = "create";
       byId("new-note").click();
@@ -472,6 +473,48 @@
       await waitFor(() => !byId("composer").open && rows().length === initialCount + 2 && document.activeElement === search);
       assert(draftEmpty() && rows().every(row => row.dataset.item !== passwordId));
 
+      for (const [kind, values] of [
+        ["sample_api_credential", ["Sample service", "Read only", " fictional token "]],
+        ["sample_ssh_key", ["Sample project", "demo.example.invalid"]],
+      ]) {
+        stage = "structured";
+        byId("new-note").click();
+        chooseType(kind);
+        const inputs = () => [...byId("structured-draft").querySelectorAll("input")];
+        const draft = inputs();
+        assert(draft.length === values.length && draft.every(input => input.autocomplete === "off") &&
+          !openGenerator.getClientRects().length);
+        if (kind === "sample_ssh_key") assert(byId("structured-hint").textContent.includes("Metadata only"));
+        else assert(draft[2].type === "password");
+        byId("draft-title").value = "Structured example";
+        draft.forEach((input, index) => { input.value = values[index]; });
+        byId("save-note").click();
+        await waitFor(() => !byId("composer").open && byId("detail-title").textContent === "Structured example" &&
+          document.activeElement?.dataset.item === byId("item-id").textContent);
+        const id = byId("item-id").textContent;
+        addedRecords.push(id);
+        assert(id.startsWith("session-record-") && draft.every(input => !input.value && !input.isConnected) &&
+          !fields.childElementCount && !byId("login-mask").hidden && byId("otp-card").hidden);
+        reveal.click();
+        await waitFor(() => fields.childElementCount === values.length * 2);
+        assert([...fields.querySelectorAll("dd")].every((node, index) => node.textContent === values[index]));
+        await edit();
+        stage = "structured";
+        assert(inputs().length === values.length && inputs().every((input, index) => input.value === values[index]));
+        inputs()[0].value = "Revised sample";
+        await update(id, "Revised example");
+        stage = "structured";
+        assert(!byId("login-mask").hidden && !inputs().length);
+        reveal.click();
+        await waitFor(() => fields.querySelector("dd")?.textContent === "Revised sample");
+        await edit();
+        stage = "structured";
+        byId("remove-item").click();
+        byId("confirm-remove").click();
+        await waitFor(() => !byId("composer").open && rows().length === initialCount + 2 && document.activeElement === search);
+        assert(draftEmpty() && !inputs().length && rows().every(row => row.dataset.item !== id));
+      }
+
       rows().find(row => row.dataset.item === created).click();
       await waitFor(() => byId("item-id").textContent === created);
       await edit();
@@ -544,7 +587,10 @@
                 guide.includes("Keep the source · no transfer") && example.textContent.includes("Not included"));
             }
             if (picker.value === "Login") assert(example.textContent.includes("gallery.example.invalid"));
-            if (picker.value === "SSH Key") assert(example.textContent.includes("Demo repository access"));
+            if (picker.value === "SSH Key") {
+              assert(example.textContent.includes("Demo repository access"));
+              assert(byId("guide-detail").textContent.includes("Session only · metadata only"));
+            }
             if (index === 22) assert(example.textContent.includes("Sample equipment loan"));
           }
           picker.selectedIndex = 23;

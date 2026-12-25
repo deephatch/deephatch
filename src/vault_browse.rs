@@ -25,8 +25,71 @@ pub enum UnsupportedItemKind {
     Other,
 }
 
+/// Fixed offline forms. A caller can only obtain a schema by exact lookup.
+/// Labels are also the canonical native keys, never supplied by the renderer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SampleSchema(&'static str, &'static [&'static str]);
+
+impl SampleSchema {
+    pub fn from_wire(name: &str) -> Option<Self> {
+        const SCHEMAS: &[SampleSchema] = &[
+            SampleSchema("sample_document", &["Format", "Description"]),
+            SampleSchema("sample_api_credential", &["Service", "Scope", "Token"]),
+            SampleSchema(
+                "sample_bank_account",
+                &["Institution", "Account number", "Routing number"],
+            ),
+            SampleSchema("sample_crypto_wallet", &["Wallet", "Network"]),
+            SampleSchema("sample_database", &["Host", "Username", "Password"]),
+            SampleSchema(
+                "sample_driver_license",
+                &["Holder", "Region", "License number"],
+            ),
+            SampleSchema(
+                "sample_email_account",
+                &["Address", "Incoming server", "Outgoing server"],
+            ),
+            SampleSchema("sample_medical_record", &["Provider", "Record type"]),
+            SampleSchema("sample_membership", &["Organization", "Level", "Member ID"]),
+            SampleSchema(
+                "sample_outdoor_license",
+                &["Permit type", "Region", "Permit number"],
+            ),
+            SampleSchema(
+                "sample_passport",
+                &["Holder", "Issuing country", "Passport number"],
+            ),
+            SampleSchema("sample_reward_program", &["Program", "Tier", "Member ID"]),
+            SampleSchema("sample_ssh_key", &["Purpose", "Host"]),
+            SampleSchema("sample_server", &["Host", "Username", "Password"]),
+            SampleSchema(
+                "sample_social_security_number",
+                &["Name", "Issuing agency", "Identifier"],
+            ),
+            SampleSchema(
+                "sample_software_license",
+                &["Product", "Edition", "License key"],
+            ),
+            SampleSchema(
+                "sample_wireless_router",
+                &["Network", "Network password", "Admin password"],
+            ),
+        ];
+        SCHEMAS.iter().copied().find(|schema| schema.wire() == name)
+    }
+
+    pub fn wire(self) -> &'static str {
+        self.0
+    }
+
+    pub fn labels(self) -> &'static [&'static str] {
+        self.1
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RecordKind {
+    Structured(SampleSchema),
     /// Offline demonstration only. Unrelated to unsupported server Login items.
     SampleLogin,
     /// Standalone password in the offline sample only.
@@ -37,6 +100,9 @@ pub enum RecordKind {
 impl RecordKind {
     pub fn label(self, key: &str) -> Option<&'static str> {
         match (self, key) {
+            (Self::Structured(schema), key) => {
+                schema.labels().iter().copied().find(|label| *label == key)
+            }
             (Self::SampleLogin, "website") => Some("Website"),
             (Self::SampleLogin, "username") => Some("Username"),
             (Self::SampleLogin | Self::SamplePassword, "password") => Some("Password"),
@@ -131,6 +197,14 @@ impl BrowseCollection {
 
         for item in &items {
             if let BrowseItem::Record { kind, fields, .. } = item {
+                if let RecordKind::Structured(schema) = kind {
+                    let ordered = fields.iter().map(|(key, _)| key.as_str());
+                    if !ordered.eq(schema.labels().iter().copied())
+                        || fields.iter().any(|(_, value)| value.len() > 128)
+                    {
+                        return Err(BrowseInputError::InvalidFields);
+                    }
+                }
                 if *kind == RecordKind::SamplePassword
                     && (fields.len() != 1 || fields[0].1.len() > 128)
                 {

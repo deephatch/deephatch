@@ -1,18 +1,17 @@
 //! Synthetic sample only. Construct inert example sites and addresses natively.
 use super::*;
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RecordArgs<'a> {
-    session: &'a str,
-    title: &'a str,
-    #[serde(borrow)]
-    record: Draft<'a>,
-}
+use deephatch_core::vault_browse::SampleSchema;
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum Draft<'a> {
+    // Parsed separately so only the fixed native schema can assign labels.
+    #[serde(skip)]
+    Structured {
+        schema: SampleSchema,
+        values: &'a [Value],
+    },
     SamplePassword {
         password: &'a str,
     },
@@ -32,6 +31,18 @@ pub(super) enum Draft<'a> {
         last: &'a str,
         alias: &'a str,
     },
+}
+
+impl<'a> Draft<'a> {
+    pub(super) fn parse(record: &'a Value) -> Option<Self> {
+        let fields = record.as_object()?;
+        if let Some(schema) = SampleSchema::from_wire(fields.get("kind")?.as_str()?) {
+            let values = fields.get("values")?.as_array()?;
+            return (fields.len() == 2 && values.len() == schema.labels().len())
+                .then_some(Self::Structured { schema, values });
+        }
+        Self::deserialize(record).ok()
+    }
 }
 
 fn clean(value: &str) -> bool {
@@ -56,6 +67,18 @@ pub(super) fn validated_record(id: String, title: &str, draft: Draft<'_>) -> Opt
         return None;
     }
     let (kind, fields) = match draft {
+        Draft::Structured { schema, values } if values.len() == schema.labels().len() => {
+            let fields = schema
+                .labels()
+                .iter()
+                .zip(values)
+                .map(|(label, value)| {
+                    let value = value.as_str()?;
+                    clean(value).then(|| ((*label).to_owned(), value.to_owned()))
+                })
+                .collect::<Option<Vec<_>>>()?;
+            (RecordKind::Structured(schema), fields)
+        }
         Draft::SamplePassword { password } if clean(password) => (
             RecordKind::SamplePassword,
             vec![("password".into(), password.into())],
@@ -134,8 +157,15 @@ pub(super) fn validated_record(id: String, title: &str, draft: Draft<'_>) -> Opt
 
 impl DemoOwner {
     pub(super) fn create_record(&mut self, body: &Value) -> Option<Value> {
-        let args = RecordArgs::deserialize(body).ok()?;
-        self.insert_record(args.session, args.title, args.record)
+        let args = body.as_object()?;
+        if args.len() != 3 {
+            return None;
+        }
+        self.insert_record(
+            args.get("session")?.as_str()?,
+            args.get("title")?.as_str()?,
+            Draft::parse(args.get("record")?)?,
+        )
     }
 
     pub(super) fn insert_record(
@@ -395,3 +425,6 @@ mod tests {
         assert!(create(&mut owner, body, true).is_none());
     }
 }
+
+#[cfg(test)]
+mod structured_tests;
