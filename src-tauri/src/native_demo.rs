@@ -315,6 +315,14 @@ impl DemoOwner {
         let mut result = None;
         let visible = &mut active.visible;
         let mut publish = |summaries: &[BrowseSummary<'_>]| {
+            // Only the benchmark unlocks 10,000 items. Its initial blank browse
+            // must fit the renderer bound without limiting indexed queries.
+            #[cfg(feature = "native-search-smoke")]
+            let summaries = if smoke::BENCHMARK && query.trim().is_empty() {
+                &summaries[..summaries.len().min(32)]
+            } else {
+                summaries
+            };
             let rows = summaries
                 .iter()
                 .map(|summary| {

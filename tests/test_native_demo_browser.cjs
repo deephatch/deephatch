@@ -1714,3 +1714,96 @@ test("structured sample editors create, mask, update, remove and clear at 320px"
     await browser.close();
   }
 });
+
+test("warm search smoke uses the real renderer and checks keyboard focus before locking", { skip: !playwright }, async () => {
+  const browser = await require(playwright).chromium.launch();
+  try {
+    const context = await browser.newContext({ offline: true, viewport: { width: 860, height: 580 } });
+    const page = await context.newPage();
+    page.setDefaultTimeout(3500);
+    const errors = [];
+    page.on("pageerror", error => errors.push(error.message));
+    await page.route("**/*", route => {
+      const url = new URL(route.request().url());
+      const asset = files[url.pathname];
+      if (url.origin !== "https://native-demo.test" || !asset) {
+        errors.push(url.pathname);
+        return route.abort();
+      }
+      return route.fulfill({ contentType: asset[1], body: readFileSync(path.join(assets, asset[0])) });
+    });
+    await page.addInitScript(() => {
+      const listeners = [];
+      const counts = window.calls = {};
+      window.keys = {};
+      document.addEventListener("keydown", ({ key }) => {
+        window.keys[key] = (window.keys[key] ?? 0) + 1;
+      }, true);
+      const sample = Array.from({ length: 10_000 }, (_, i) => {
+        const n = String(i).padStart(5, "0");
+        return { id: "note-" + n, title: "Synthetic title " + n, kind: "secure_note" };
+      });
+      let session = 0;
+      window.__TAURI__ = {
+        event: { listen: async (name, handler) => {
+          if (name === "demo-locked") listeners.push(handler);
+          return () => {};
+        } },
+        core: { async invoke(command, fields) {
+          if (command === "demo_unlock") return { session: String(++session) };
+          if (command === "demo_lock") {
+            setTimeout(() => listeners.forEach(listener => listener({})), 10);
+            return null;
+          }
+          if (command !== "demo_search" || fields.session !== String(session)) throw new Error("invalid command");
+          const key = session + "/" + fields.query;
+          counts[key] = (counts[key] ?? 0) + 1;
+          if (key === "2/title 0998" && window.fault) {
+            if (counts[key] > 1) throw new Error("unexpected retry");
+            if (window.fault === "stalled") return new Promise(() => {});
+            if (window.fault === "error") throw new Error("synthetic failure");
+            if (window.fault === "wrong count") return [];
+            if (window.fault === "lock") listeners.forEach(listener => listener({}));
+            if (window.fault === "focus") document.getElementById("lock").focus();
+            if (window.fault === "late") {
+              const now = performance.now.bind(performance);
+              performance.now = () => now() + 4100;
+            }
+          }
+          return sample.filter(item => item.title.toLowerCase().includes(fields.query)).slice(0, fields.query ? 100 : 32);
+        } },
+      };
+    });
+    const script = readFileSync(path.join(assets, "../../src-tauri/src/native_demo/search_smoke.js"), "utf8");
+    async function run(fault) {
+      await page.goto("https://native-demo.test/");
+      await page.evaluate(value => { window.fault = value; }, fault);
+      await page.addScriptTag({ content: script });
+      await page.waitForFunction(() => document.title.startsWith("DeepHatch search smoke: "), null, { timeout: 60_000 });
+    }
+    for (const [fault, reason] of [
+      ["late", "results deadline"], ["stalled", "results deadline"],
+      ["error", "results rejected"], ["wrong count", "results count"],
+      ["lock", "results locked"], ["focus", "results focus"],
+    ]) {
+      await run(fault);
+      assert.equal(await page.title(), "DeepHatch search smoke: failed " + reason);
+      assert.equal(await page.evaluate(() => window.calls["2/title 0998"]), 1);
+      assert.deepEqual(await page.evaluate(() => window.keys), {});
+    }
+    await run(null);
+    const report = JSON.parse((await page.title()).split(": ")[1]);
+    assert.equal(report.length, 6);
+    assert.equal(report.every(n => Number.isSafeInteger(n) && n >= 0), true);
+    assert.deepEqual(await page.evaluate(() => window.calls), {
+      "1/synthetic": 220, "1/09999": 220, "1/absent": 220, "2/": 1,
+      "2/title 0998": 220, "2/09999": 220, "2/absent": 220,
+    });
+    assert.deepEqual(await page.evaluate(() => window.keys), { ArrowDown: 660, ArrowUp: 440, Escape: 1 });
+    assert.equal(await page.locator("#workspace").isHidden(), true);
+    assert.equal(await page.locator("#items li").count(), 0);
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+});

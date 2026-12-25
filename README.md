@@ -86,7 +86,26 @@ Press **Command Option K** while the app is running. A background window returns
 
 The adapter observes system sleep, system wake and display sleep. It locks on system sleep and every wake. A separate Lock Screen signal, physical sleep/wake and global key delivery need manual verification. Clipboard integration remains disabled. See the [design and test boundaries](openspec/changes/quick-access/design.md).
 
-The dedicated `native-search-smoke` process uses only 10,000 synthetic rows. It measures broad, narrow and absent title queries from WebView invocation through response deserialization, with 20 warmups and 200 measurements per case. Compare each p95 with the architecture target of 50 ms. The measurement excludes startup, indexing and rendering. On an Apple M3 with 24 GiB of memory running macOS 27.2.1, the debug build without debug symbols measured 5 ms for the first 100 matches, 5 ms for one hit near the end and 4 ms for no matches. These are local observations from the synthetic WebView smoke.
+The dedicated `native-search-smoke` process uses 10,000 synthetic titles. Run it in a focused window. Each case uses 20 warmups followed by 200 timed queries. It reports two [separate p95 measurements](openspec/changes/measure-rendered-search/design.md) in microseconds.
+
+- **Warm IPC** measures invocation through response deserialization for 100, one and zero results. The architecture target of less than 50 ms applies here.
+- **Warm render-ready** measures the input event through the first animation frame with ten, one or zero results and a layout check. Outside the timer, the smoke verifies Down and Up navigation and locks with Escape. These keyboard events stay inside the WebView.
+
+Both series exclude startup and indexing. The second includes frame scheduling and layout. Physical display presentation and global shortcut delivery need separate verification.
+
+### Native search observations
+
+On Apple M3 with 24 GiB of memory and macOS 27.2.1, three consecutive runs of the initial debug benchmark without debug symbols passed keyboard focus and final lock checks. These local p95 observations are in milliseconds.
+
+| Run | IPC 100 hits | IPC 1 hit | IPC no hits | Render-ready 10 hits | Render-ready 1 hit | Render-ready no hits |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 3 | 4 | 3 | 18 | 18 | 19 |
+| 2 | 3 | 5 | 4 | 36 | 21 | 19 |
+| 3 | 6 | 7 | 5 | 23 | 26 | 21 |
+
+The earlier IPC-only run on the same reference configuration measured 5, 5 and 4 ms respectively. An early startup attempt lacked document focus. After the three completed runs above, an independent attempt failed while waiting for rendered results. The original diagnostic did not identify the cause. The revised smoke checks a four-second deadline from dispatch through layout and distinguishes interruptions from result errors without retrying.
+
+With the revised smoke, one launch stopped at the required document focus check before collecting results. A separate foreground run on the same Mac passed keyboard and lock checks. IPC p95 measured 4, 15 and 19 ms. Render-ready p95 measured 46, 18 and 18 ms. These observations do not establish reliable foreground activation.
 
 ## Run the locked desktop preview
 
