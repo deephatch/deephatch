@@ -96,4 +96,175 @@ class GnomeSmokeTests(unittest.TestCase):
             with patch.object(smoke, "verify") as verify:
                 smoke.main(["--clipboard"])
                 start.assert_called_once_with(["gnome-shell"])
-                verify.assert_called_once_with(start.return_value.__enter__.return_value, clipboard=True)
+                verify.assert_called_once_with(start.return_value.__enter__.return_value, clipboard=True, wayland=False)
+
+    @patch.object(smoke, "query")
+    def test_wayland_requires_same_socket_and_bus_owner(self, query):
+        query.side_effect = ["(uint32 11,)", "(uint32 10,)", "(uint32 10,)", "(<'46.0'>,)"]
+        with patch.object(smoke, "wayland_peer", side_effect=[11, 10]):
+            self.assertIsNone(smoke.shell_version(10, wayland=True))
+            self.assertIsNone(smoke.shell_version(10, wayland=True))
+            self.assertEqual(smoke.shell_version(10, wayland=True), "(<'46.0'>,)")
+        self.assertTrue(all(call.args[0] == "gdbus" for call in query.call_args_list))
+
+    @patch.object(smoke, "shell_version", side_effect=["46", "47"])
+    @patch.object(smoke, "wayland_probe")
+    @patch("builtins.print")
+    def test_wayland_fails_on_shell_change_after_probe(self, output, run, version):
+        shell = Mock(pid=10)
+        shell.poll.return_value = None
+        with self.assertRaisesRegex(SystemExit, "lost"):
+            smoke.verify(shell, clipboard=True, wayland=True)
+        run.assert_called_once_with(shell, [
+            smoke.sys.executable, "-I", "-B", str(smoke.CLIPBOARD / "gtk_probe.py"),
+        ], "46")
+        self.assertEqual(version.call_count, 2)
+
+    @patch.object(smoke, "private_keyboard")
+    @patch.object(smoke.subprocess, "Popen")
+    @patch.object(smoke.select, "select", return_value=([1], [], []))
+    @patch.object(smoke, "shell_version")
+    @patch("builtins.print")
+    def test_focus_cycle_requires_request_and_live_compositor(self, output, version, ready, start, keyboard):
+        shell = Mock(pid=10)
+        shell.poll.return_value = None
+        probe = start.return_value.__enter__.return_value
+        probe.poll.return_value = None
+        gesture, cycle = Mock(), Mock()
+        keyboard.return_value.__enter__.return_value = gesture, cycle
+        probe.stdout.read.return_value = b""
+        with self.assertRaisesRegex(SystemExit, "request"):
+            smoke.wayland_probe(shell, ["probe"], "46")
+        probe.stdout.read.return_value = b"F"
+        with self.assertRaisesRegex(SystemExit, "request"):
+            smoke.wayland_probe(shell, ["probe"], "46")
+        probe.stdout.read.return_value = b"I"
+        version.return_value = None
+        with self.assertRaisesRegex(SystemExit, "Lost"):
+            smoke.wayland_probe(shell, ["probe"], "46")
+        gesture.assert_not_called()
+        cycle.assert_not_called()
+        version.side_effect = ["46", None]
+        probe.stdout.read.side_effect = [b"I", b"R"]
+        with self.assertRaisesRegex(SystemExit, "Lost"):
+            smoke.wayland_probe(shell, ["probe"], "46")
+        gesture.assert_called_once_with()
+        cycle.assert_not_called()
+        gesture.reset_mock()
+        version.side_effect = None
+        version.return_value = "46"
+        probe.stdout.read.side_effect = [b"I", b"R", b""]
+        with self.assertRaisesRegex(SystemExit, "request"):
+            smoke.wayland_probe(shell, ["probe"], "46")
+        self.assertEqual(gesture.call_count, 2)
+        cycle.assert_not_called()
+        gesture.reset_mock()
+        probe.stdout.read.side_effect = [b"I", b"R", b"F"]
+        probe.wait.return_value = 0
+        smoke.wayland_probe(shell, ["probe"], "46")
+        self.assertEqual(gesture.call_count, 2)
+        cycle.assert_called_once_with()
+        self.assertEqual(start.call_args.kwargs["env"]["WAYLAND_DISPLAY"], "wayland-deephatch")
+        self.assertEqual(start.call_args.kwargs["env"]["DEEPHATCH_SHELL_PID"], "10")
+        probe.stdout.read.side_effect = [b"I", b"R", b"F"]
+        probe.wait.return_value = 1
+        with self.assertRaisesRegex(SystemExit, "verification failed"):
+            smoke.wayland_probe(shell, ["probe"], "46")
+
+    def test_wayland_rejects_inherited_displays_and_missing_isolation(self):
+        env = {
+            "GITHUB_ACTIONS": "true", "XDG_RUNTIME_DIR": "/tmp/test/runtime",
+            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/test/bus",
+            "GITHUB_REPOSITORY": "deephatch/deephatch", "DEEPHATCH_RUNNER_TYPE": "github-hosted",
+            "RUNNER_OS": "Linux", "DEEPHATCH_CLIPBOARD_PROOF": "hosted-synthetic",
+            "HOME": "/tmp/test", "GDK_BACKEND": "wayland", "XDG_SESSION_TYPE": "wayland",
+            "XDG_CURRENT_DESKTOP": "GNOME", "GSETTINGS_BACKEND": "memory",
+        }
+        with patch.dict(os.environ, env, clear=True), patch.object(smoke.subprocess, "Popen") as start:
+            for key in ("DISPLAY", "WAYLAND_SOCKET", "XAUTHORITY"):
+                with self.subTest(key=key), patch.dict(os.environ, {key: "inherited"}):
+                    with self.assertRaises(RuntimeError):
+                        smoke.main(["--clipboard-wayland"])
+            for key, value in env.items():
+                with self.subTest(key=key):
+                    del os.environ[key]
+                    with self.assertRaises(RuntimeError):
+                        smoke.main(["--clipboard-wayland"])
+                    os.environ[key] = value
+            start.assert_not_called()
+
+    def test_wayland_refuses_existing_socket_and_uses_no_x11(self):
+        path = Mock()
+        path.name = "wayland-deephatch"
+        path.exists.side_effect = [True, False]
+        path.is_symlink.return_value = False
+        guard = {"check_private_wayland": lambda: path}
+        with patch.dict(os.environ, {}, clear=True), patch.object(smoke.runpy, "run_path", return_value=guard), \
+                patch.object(smoke.subprocess, "Popen") as start, patch.object(smoke, "verify") as verify:
+            with self.assertRaisesRegex(SystemExit, "unused"):
+                smoke.main(["--clipboard-wayland"])
+            start.assert_not_called()
+            smoke.main(["--clipboard-wayland"])
+            start.assert_called_once_with(["gnome-shell", "--headless", "--wayland", "--no-x11",
+                                           "--virtual-monitor", "1280x800", "--wayland-display", path.name])
+            verify.assert_called_once_with(start.return_value.__enter__.return_value, clipboard=True, wayland=True)
+
+    @patch.object(smoke.time, "sleep")
+    def test_keyboard_uses_verified_unique_peer_and_stops_on_failure(self, sleep):
+        call = Mock(side_effect=[(":1.4",), (10,), ("/session",), (), (), (), ()])
+        with self.assertRaisesRegex(RuntimeError, "probe failed"):
+            with smoke.keyboard_session(10, call):
+                raise RuntimeError("probe failed")
+        calls = [entry.args for entry in call.call_args_list]
+        self.assertEqual(calls[1][-1], (":1.4",))
+        self.assertTrue(all(args[0] == ":1.4" for args in calls[2:]))
+        self.assertEqual([args[3] for args in calls[2:]], [
+            "CreateSession", "Start", "NotifyKeyboardKeycode", "NotifyKeyboardKeycode", "Stop",
+        ])
+        self.assertEqual([args[-1] for args in calls[4:6]], [(1, True), (1, False)])
+
+    def test_keyboard_rejects_wrong_service_owner_before_input(self):
+        call = Mock(side_effect=[(":1.4",), (11,)])
+        with self.assertRaisesRegex(SystemExit, "owner"):
+            with smoke.keyboard_session(10, call):
+                self.fail("Unexpected keyboard")
+        self.assertEqual(call.call_count, 2)
+
+    @patch.object(smoke.time, "sleep")
+    def test_one_fixed_focus_cycle_targets_same_unique_keyboard_session(self, sleep):
+        call = Mock(side_effect=[(":1.4",), (10,), ("/session",), (), (), (), (10,), (), (), (), (), ()])
+        with smoke.keyboard_session(10, call) as (_, cycle):
+            cycle()
+        calls = [entry.args for entry in call.call_args_list]
+        self.assertEqual(calls[6][-1], (":1.4",))
+        self.assertEqual([args[-1] for args in calls[7:11]],
+                         [(56, True), (1, True), (1, False), (56, False)])
+        for args in calls[7:11]:
+            self.assertEqual(args[:2], (":1.4", "/session"))
+            self.assertEqual(args[3], "NotifyKeyboardKeycode")
+        self.assertEqual(calls[-1][3], "Stop")
+
+    @patch.object(smoke.time, "sleep")
+    def test_no_focus_cycle_after_keyboard_owner_change(self, sleep):
+        call = Mock(side_effect=[(":1.4",), (10,), ("/session",), (), (), (), (11,), ()])
+        with self.assertRaisesRegex(SystemExit, "owner"):
+            with smoke.keyboard_session(10, call) as (_, cycle):
+                cycle()
+        self.assertEqual(call.call_count, 8)
+        self.assertEqual(call.call_args.args[3], "Stop")
+
+    @patch.object(smoke.time, "sleep")
+    def test_fixed_write_gesture_revalidates_unique_owner(self, sleep):
+        call = Mock(side_effect=[(":1.4",), (10,), ("/session",), (), (), (), (10,), (), (), (11,), ()])
+        with self.assertRaisesRegex(SystemExit, "owner"):
+            with smoke.keyboard_session(10, call) as (gesture, _):
+                gesture()
+                gesture()
+        calls = [entry.args for entry in call.call_args_list]
+        self.assertEqual(calls[6][-1], (":1.4",))
+        self.assertEqual(calls[9][-1], (":1.4",))
+        self.assertEqual([args[-1] for args in calls[7:9]], [(1, True), (1, False)])
+        for args in calls[7:9]:
+            self.assertEqual(args[:2], (":1.4", "/session"))
+            self.assertEqual(args[3], "NotifyKeyboardKeycode")
+        self.assertEqual(calls[-1][3], "Stop")

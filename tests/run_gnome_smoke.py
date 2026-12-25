@@ -1,9 +1,11 @@
-"""Exercise the locked preview or hosted synthetic clipboard probe inside an isolated GNOME Shell on Xvfb."""
+"""Exercise the locked preview or hosted synthetic clipboard probe inside an isolated GNOME Shell on Xvfb or headless Wayland."""
 
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import re
 import runpy
+import select
 import sys
 import subprocess
 import time
@@ -18,7 +20,11 @@ def query(*args):
     return result.stdout.strip() if result.returncode == 0 else ""
 
 
-def shell_version(pid):
+def wayland_peer():
+    return runpy.run_path(str(CLIPBOARD / "hosted.py"))["wayland_peer"]()
+
+
+def shell_version(pid, *, wayland=False):
     # Check the process on the private bus and the window manager on our display.
     bus = ("gdbus", "call", "--session", "--dest")
     owner = query(
@@ -27,10 +33,14 @@ def shell_version(pid):
     )
     if owner != f"(uint32 {pid},)":
         return None
-    wm = query("xprop", "-root", "_NET_SUPPORTING_WM_CHECK")
-    window = re.search(r"window id # (0x[0-9a-fA-F]+)$", wm)
-    if not window or query("xprop", "-id", window[1], "_NET_WM_NAME").split(" = ")[-1] != '"GNOME Shell"':
-        return None
+    if wayland:
+        if wayland_peer() != pid:
+            return None
+    else:
+        wm = query("xprop", "-root", "_NET_SUPPORTING_WM_CHECK")
+        window = re.search(r"window id # (0x[0-9a-fA-F]+)$", wm)
+        if not window or query("xprop", "-id", window[1], "_NET_WM_NAME").split(" = ")[-1] != '"GNOME Shell"':
+            return None
     version = query(
         *bus, "org.gnome.Shell", "--object-path", "/org/gnome/Shell",
         "--method", "org.freedesktop.DBus.Properties.Get", "org.gnome.Shell", "ShellVersion",
@@ -38,36 +48,131 @@ def shell_version(pid):
     return version or None
 
 
-def verify(shell, *, clipboard=False):
+@contextmanager
+def keyboard_session(pid, call):
+    # Pin all requests to the unique bus connection of the launched Shell.
+    dbus = ("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus")
+    service = "org.gnome.Mutter.RemoteDesktop"
+    owner, = call(*dbus, "GetNameOwner", "(s)", (service,))
+    actual, = call(*dbus, "GetConnectionUnixProcessID", "(s)", (owner,))
+    if not owner.startswith(":") or actual != pid:
+        raise SystemExit("Unexpected virtual keyboard service owner.")
+    path, = call(owner, "/org/gnome/Mutter/RemoteDesktop", service, "CreateSession")
+    session = (owner, path, service + ".Session")
+    try:
+        call(*session, "Start")
+        # Shell owns its bus name before the startup animation completes.
+        # Escape creates the virtual seat keyboard and leaves the overview.
+        time.sleep(2)
+        for pressed in (True, False):
+            call(*session, "NotifyKeyboardKeycode", "(ub)", (1, pressed))
+        time.sleep(0.5)
+
+        def verify_owner():
+            current, = call(*dbus, "GetConnectionUnixProcessID", "(s)", (owner,))
+            if current != pid:
+                raise SystemExit("Changed virtual keyboard service owner.")
+
+        def write_gesture():
+            verify_owner()
+            for pressed in (True, False):
+                call(*session, "NotifyKeyboardKeycode", "(ub)", (1, pressed))
+
+        def cycle_windows():
+            verify_owner()
+            # GNOME cycle-windows, Alt+Escape. Never accept arbitrary input.
+            for code, pressed in ((56, True), (1, True), (1, False), (56, False)):
+                call(*session, "NotifyKeyboardKeycode", "(ub)", (code, pressed))
+
+        yield write_gesture, cycle_windows
+    finally:
+        call(*session, "Stop")
+
+
+def private_keyboard(shell):
+    if shell.poll() is not None or wayland_peer() != shell.pid:
+        raise SystemExit("Lost private compositor before keyboard setup.")
+    from gi.repository import Gio, GLib
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+
+    def call(owner, path, interface, method, signature=None, values=()):
+        params = GLib.Variant(signature, values) if signature else None
+        return bus.call_sync(
+            owner, path, interface, method, params, None,
+            Gio.DBusCallFlags.NO_AUTO_START, 5000, None,
+        ).unpack()
+
+    return keyboard_session(shell.pid, call)
+
+
+def wayland_probe(shell, command, version):
+    env = dict(os.environ, WAYLAND_DISPLAY="wayland-deephatch",
+               DEEPHATCH_SHELL_PID=str(shell.pid))
+    with private_keyboard(shell) as (gesture, cycle), subprocess.Popen(
+        command, stdout=subprocess.PIPE, env=env,
+    ) as probe:
+        try:
+            # One fixed key pair per focused writer. The final focus cycle
+            # still requires cancellation of the first writer's source.
+            deadline = time.monotonic() + 25
+            for marker, action in ((b"I", gesture), (b"R", gesture), (b"F", cycle)):
+                remaining = deadline - time.monotonic()
+                if (remaining <= 0 or not select.select([probe.stdout], [], [], remaining)[0]
+                        or probe.stdout.read(1) != marker):
+                    raise SystemExit("Missing verified Wayland keyboard request.")
+                if (probe.poll() is not None or shell.poll() is not None
+                        or shell_version(shell.pid, wayland=True) != version):
+                    raise SystemExit("Lost private compositor or probe before keyboard input.")
+                action()
+            if probe.wait(timeout=15) != 0:
+                raise SystemExit("Wayland replacement verification failed.")
+            print("GTK Wayland focus return and replacement offer verified.")
+        finally:
+            if probe.poll() is None:
+                probe.kill()
+
+
+def verify(shell, *, clipboard=False, wayland=False):
+    backend = "headless Wayland" if wayland else "X11"
     deadline = time.monotonic() + 45
     while shell.poll() is None:
-        version = shell_version(shell.pid)
+        version = shell_version(shell.pid, wayland=wayland)
         if version:
             break
         if time.monotonic() >= deadline:
-            raise SystemExit("GNOME Shell did not become ready on X11 and D-Bus.")
+            raise SystemExit(f"GNOME Shell did not become ready on {backend} and D-Bus.")
         time.sleep(0.5)
     else:
         raise SystemExit("GNOME Shell exited before startup completed.")
-    print(f"GNOME Shell ready on X11, version {version}", flush=True)
+    print(f"GNOME Shell ready on {backend}, version {version}", flush=True)
     if clipboard:
-        subprocess.run(
-            [sys.executable, "-I", "-B", str(CLIPBOARD / "gtk_probe.py")],
-            check=True, timeout=30,
-        )
+        command = [sys.executable, "-I", "-B", str(CLIPBOARD / "gtk_probe.py")]
+        if wayland:
+            wayland_probe(shell, command, version)
+        else:
+            subprocess.run(command, check=True, timeout=30)
     else:
         run_desktop_smoke.main(["--offline"])
-    if shell.poll() is not None or shell_version(shell.pid) != version:
+    if shell.poll() is not None or shell_version(shell.pid, wayland=wayland) != version:
         raise SystemExit("GNOME Shell was lost during the probe.")
     probe = "Synthetic GTK clipboard" if clipboard else "Locked WebKitGTK preview"
-    print(f"{probe} passed under GNOME Shell on Xvfb.")
+    print(f"{probe} passed under GNOME Shell on {backend}.")
 
 
 def main(args=()):
-    clipboard = list(args) == ["--clipboard"]
+    wayland = list(args) == ["--clipboard-wayland"]
+    clipboard = wayland or list(args) == ["--clipboard"]
     if args and not clipboard:
         raise SystemExit("Unknown GNOME probe.")
-    if clipboard:
+    command = ["gnome-shell"]
+    if wayland:
+        guard = runpy.run_path(str(CLIPBOARD / "hosted.py"))
+        path = guard["check_private_wayland"]()
+        if "WAYLAND_DISPLAY" in os.environ or path.exists() or path.is_symlink():
+            raise SystemExit("Requires an unused private Wayland display.")
+        command.extend(["--headless", "--wayland", "--no-x11", "--virtual-monitor", "1280x800",
+                        "--wayland-display", path.name])
+    elif clipboard:
         guard = runpy.run_path(str(CLIPBOARD / "hosted.py"))
         guard["check_virtual_x11"]()
         home = os.environ.get("HOME")
@@ -77,13 +182,13 @@ def main(args=()):
                 and os.environ.get("GSETTINGS_BACKEND") == "memory"
                 and "WAYLAND_DISPLAY" not in os.environ):
             raise SystemExit("Requires a private GNOME profile.")
-    if os.environ.get("GITHUB_ACTIONS") != "true" or not all(
+    if not wayland and (os.environ.get("GITHUB_ACTIONS") != "true" or not all(
         os.environ.get(key) for key in ("DISPLAY", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR")
-    ):
+    )):
         raise SystemExit("Requires the isolated hosted X11 and D-Bus workflow.")
-    with subprocess.Popen(["gnome-shell"]) as shell:
+    with subprocess.Popen(command) as shell:
         try:
-            verify(shell, clipboard=clipboard)
+            verify(shell, clipboard=clipboard, wayland=wayland)
         finally:
             if shell.poll() is None:
                 shell.terminate()

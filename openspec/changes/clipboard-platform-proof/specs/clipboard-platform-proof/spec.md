@@ -62,3 +62,29 @@ The hosted Linux job SHALL retain the plain GTK check and repeat it with a fresh
 
 - **WHEN** hosted isolation conditions are missing, the probe fails or the expected shell disappears
 - **THEN** the harness fails without claiming GNOME clipboard evidence
+
+### Requirement: Verify a separate native Wayland observation
+
+The hosted Linux proof SHALL run a dedicated headless GNOME Wayland session without X11 fallback. The private socket peer and session bus owner SHALL match the launched compositor before and after the proof. Both writers SHALL verify their actual GTK backend and private display before writing.
+
+#### Scenario: Two focused writers
+
+- **WHEN** the second activated window observes remote text and advisory formats and publishes the same fixture
+- **THEN** the first window must regain activation and observe both formats with remote ownership while the second process remains alive
+
+#### Scenario: Missing or ambiguous evidence
+
+- **WHEN** isolation, focus, ownership, display identity or format verification fails
+- **THEN** the workflow fails without substituting the X11 result or enabling application copy
+
+#### Scenario: Fresh Wayland writer input
+
+- **WHEN** either focused writer is ready to publish in the private headless session
+- **THEN** the harness revalidates the compositor and keyboard service owner and sends a fixed Escape press and release
+- **AND** the writer must observe both events in order while active before publishing
+- **AND** a missing or out-of-order request, changed owner or incomplete gesture fails the proof
+
+#### Scenario: Return focus remains conditional on cancellation
+
+- **WHEN** the first writer has lost activation but still reports local ownership
+- **THEN** the harness must withhold the return shortcut and fail if cancellation never arrives
