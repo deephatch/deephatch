@@ -475,3 +475,5 @@ Run `cargo test --locked --offline --test clipboard_expiry` for the synthetic cl
 ## License
 
 DeepHatch is licensed under the GNU General Public License, version 3 only: [GPL-3.0-only](LICENSE).
+
+The optional Mac power observer uses a [modified copy of nsworkspace 0.2.0](vendor/nsworkspace-0.2.0/README.md) under its [upstream MIT license](vendor/nsworkspace-0.2.0/LICENSE).

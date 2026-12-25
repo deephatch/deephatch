@@ -55,7 +55,8 @@ def preflight():
         client = tomllib.load(manifest)
     deps = {name: client["dependencies"].pop(name) for name in REQUIRED}
     reject_overrides(client)
-    for directory in (".", "crates/prelogin", "crates/fixture-prelogin", "src-tauri", NATIVE):
+    for directory in (".", "crates/prelogin", "crates/fixture-prelogin", "src-tauri", NATIVE,
+                      "vendor/nsworkspace-0.2.0"):
         with (ROOT / directory / "Cargo.toml").open("rb") as manifest:
             reject_overrides(tomllib.load(manifest))
     for directory in (CLIENT, NATIVE):
@@ -70,6 +71,8 @@ def verify_tree(tree):
             continue
         name, version, *_ = line.split()
         versions.setdefault(name, set()).add(version)
+    if "dispatch" in versions:
+        raise ValueError("Unexpected legacy dispatch dependency")
     if not REQUIRED <= versions.keys() or "chrono" in versions or versions.get("p521") != {"v0.14.1"}:
         raise ValueError("Expected active SDK with only p521 0.14.1 and no Chrono")
 

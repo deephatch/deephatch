@@ -18,6 +18,7 @@ SOURCES = {
     "sdk": f"git+https://github.com/deephatch/sdk-internal?rev={PIN}#{PIN}",
 }
 LOCAL = {
+    "deephatch-nsworkspace": "vendor/nsworkspace-0.2.0/Cargo.toml",
     "deephatch-core": "Cargo.toml",
     "deephatch-desktop": "src-tauri/Cargo.toml",
     "deephatch-native-live": "src-tauri/native-live/Cargo.toml",

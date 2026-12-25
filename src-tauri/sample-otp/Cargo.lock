@@ -1368,9 +1368,9 @@ name = "deephatch-desktop"
 version = "0.0.0"
 dependencies = [
  "deephatch-core",
+ "deephatch-nsworkspace",
  "getrandom 0.3.4",
  "global-hotkey",
- "nsworkspace",
  "serde",
  "serde_json",
  "tauri",
@@ -1385,6 +1385,18 @@ dependencies = [
  "serde",
  "serde_json",
  "zip",
+]
+
+[[package]]
+name = "deephatch-nsworkspace"
+version = "0.2.0"
+dependencies = [
+ "bitmask-enum",
+ "dispatch2",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -1548,12 +1560,6 @@ dependencies = [
  "redox_users",
  "windows-sys 0.61.2",
 ]
-
-[[package]]
-name = "dispatch"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bd0c93bb4b0c6d9b77f4435b0ae98c24d17f1c45b2ff844c6151a07256ca923b"
 
 [[package]]
 name = "dispatch2"
@@ -3254,20 +3260,6 @@ dependencies = [
  "cfg-if",
  "cfg_aliases",
  "libc",
-]
-
-[[package]]
-name = "nsworkspace"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f2cd6096b7a45767ae315b982256036ba353a7356eebf9c35a2b3a34e24df5bf"
-dependencies = [
- "bitmask-enum",
- "dispatch",
- "objc2",
- "objc2-app-kit",
- "objc2-foundation",
- "thiserror 2.0.21",
 ]
 
 [[package]]
