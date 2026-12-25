@@ -150,6 +150,13 @@
       assert(!search.value && byId("note-body").hidden && !byId("note-body").textContent);
     }
 
+    const addedRecords = [];
+    const draftEmpty = () => [...byId("composer").querySelectorAll("input, textarea")].every(input => !input.value);
+    const chooseType = (kind) => {
+      const select = byId("draft-kind");
+      select.value = kind;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    };
     const importing = window.__DEEPHATCH_IMPORT__ === true && !live;
     assert(byId("sample-import").hidden === !importing);
     if (live) {
@@ -175,6 +182,35 @@
       await waitFor(() => !byId("note-card").hidden);
       byId("reveal").click();
       await waitFor(() => byId("note-body").textContent === "Synthetic ephemeral body");
+      for (const [kind, draft, expected] of [
+        ["card", { holder: "Example Tester", digits: "0123", month: "08", year: "2030" },
+          ["Example Tester", "0000000000000123", "08", "2030"]],
+        ["identity", { first: "Example", last: "Tester", alias: "practice" },
+          ["Example", "Tester", "practice@example.invalid"]],
+      ]) {
+        byId("new-note").click();
+        assert(byId("composer").open && draftEmpty());
+        chooseType(kind);
+        const title = "Synthetic session item " + kind;
+        byId("draft-title").value = title;
+        for (const [key, value] of Object.entries(draft)) {
+          const input = byId("draft-" + key);
+          assert(!input.disabled && input.getClientRects().length > 0);
+          input.value = value;
+        }
+        byId("save-note").click();
+        await waitFor(() => !byId("composer").open && rows().length === 7 + addedRecords.length &&
+          byId("detail-title").textContent === title);
+        const id = byId("item-id").textContent;
+        assert(id.startsWith("session-record-") && document.activeElement.dataset.item === id);
+        addedRecords.push(id);
+        assert(draftEmpty() && !fields.childElementCount && reveal.textContent === "Reveal " + kind + " details");
+        reveal.click();
+        await waitFor(() => reveal.getAttribute("aria-expanded") === "true");
+        const values = [...fields.querySelectorAll("dd")].map(node => node.textContent);
+        assert(!fields.hidden && values.length === expected.length && expected.every(value => values.includes(value)));
+        assert(byId("note-body").hidden && !byId("note-body").textContent);
+      }
       if (importing) {
         stage = "import";
         const source = byId("import-source");
@@ -203,14 +239,18 @@
         }
       }
       byId("new-note").click();
+      assert(!fields.childElementCount);
       byId("draft-note").value = "Discard this draft";
+      chooseType("identity");
+      assert(!byId("draft-note").value);
+      byId("draft-alias").value = "discard";
     }
 
     stage = "lock";
     key(document.activeElement, "Escape");
     await waitFor(() => locked() && !byId("unlock").disabled);
 
-    assert(!byId("composer").open && !byId("draft-title").value && !byId("draft-note").value);
+    assert(!byId("composer").open && draftEmpty());
     stage = "stale unlock";
     // Exercise an actual, formerly authorized identifier through the same
     // bridge without adding token access to the renderer or smoke IPC.
@@ -218,6 +258,8 @@
     if (!live) {
       const afterLock = await core.invoke("demo_search", { session, query: "session item" });
       assert(afterLock.length === 0);
+      const fresh = await core.invoke("demo_search", { session, query: "" });
+      assert(fresh.length === 5 && fresh.every(row => !addedRecords.includes(row.id)));
       if (importing) {
         stage = "stale preview";
         assert((await core.invoke("demo_search", { session, query: "sample note" })).length === 0);

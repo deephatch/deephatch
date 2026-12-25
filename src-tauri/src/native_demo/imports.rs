@@ -231,6 +231,22 @@ mod tests {
     }
 
     #[test]
+    fn successful_record_creation_invalidates_an_outstanding_preview() {
+        let (mut owner, session) = opened();
+        for record in [
+            json!({"kind":"card","holder":"Example","digits":"1234","month":"12","year":"2030"}),
+            json!({"kind":"identity","first":"Test","last":"Example","alias":"test"}),
+        ] {
+            let confirm = preview(&mut owner, &session, "bitwarden");
+            let create = json!({"session":session,"title":"Sample item","record":record});
+            assert!(run(&mut owner, "demo_create_record", create).is_some());
+            assert!(run(&mut owner, NOTE, confirm).is_none());
+        }
+        let fresh = preview(&mut owner, &session, "bitwarden");
+        assert!(run(&mut owner, NOTE, fresh).is_some());
+    }
+
+    #[test]
     fn no_ambient_access_or_reuse_after_lock_or_collection_change() {
         let (mut owner, session) = opened();
         let request = json!({"session":session,"source":"bitwarden"});

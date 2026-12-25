@@ -159,11 +159,16 @@ impl BrowseCollection {
         notes: String,
         max_items: usize,
     ) -> Option<Self> {
+        self.with_added_item(BrowseItem::SecureNote { id, title, notes }, max_items)
+    }
+
+    /// Validate a fresh snapshot and invalidate all existing selection handles.
+    pub fn with_added_item(&self, item: BrowseItem, max_items: usize) -> Option<Self> {
         if self.items.len() >= max_items {
             return None;
         }
         let mut items = self.items.clone();
-        items.push(BrowseItem::SecureNote { id, title, notes });
+        items.push(item);
         Self::try_new(items).ok()
     }
 

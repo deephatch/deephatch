@@ -37,12 +37,7 @@ impl DemoOwner {
         if !self.vault.complete_sync(&active.permit, next) {
             return None;
         }
-        #[cfg(feature = "sample-import-host")]
-        {
-            active.imports.pending = None;
-        }
-        active.visible.clear();
-        active.selected = None;
+        active.invalidate_after_creation();
         Some(Value::String(id))
     }
 }

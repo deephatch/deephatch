@@ -113,7 +113,7 @@ test("packaged renderer supports keyboard selection and clears the DOM on lock",
     assert.doesNotMatch(await page.locator("body").textContent(), /Sample name/);
     await page.keyboard.press("Enter");
     await page.locator("#item-fields dd").waitFor();
-    await page.getByRole("button", { name: "New Secure Note" }).click();
+    await page.getByRole("button", { name: "New Item" }).click();
     assert.equal(await page.locator("#item-fields").textContent(), "");
     assert.equal(await page.locator("#note-body").textContent(), "");
     await page.getByRole("button", { name: "Cancel" }).click();
@@ -391,7 +391,7 @@ test("local renderer exposes keyboard focus and revocation in Chromium's accessi
     }
   });
 
-test("sample note composer validates, selects, masks and purges on lock", { skip: !playwright }, async () => {
+test("sample item composer validates, selects, masks and purges on lock", { skip: !playwright }, async () => {
   const browser = await require(playwright).chromium.launch();
   try {
     const context = await browser.newContext({ offline: true, viewport: { width: 450, height: 540 } });
@@ -417,6 +417,20 @@ test("sample note composer validates, selects, masks and purges on lock", { skip
         core: { async invoke(command, fields) {
           if (command === "demo_unlock") return { session: "sample" };
           if (command === "demo_lock") saved = undefined;
+          if (command === "demo_create_record") {
+            window.creates++;
+            const { kind, digits, alias } = fields.record;
+            if (fields.title === "Wait") {
+              window.waitingRecord = fields;
+              await new Promise(resolve => { window.releaseRecord = resolve; });
+              return "session-record-" + "1".repeat(32);
+            }
+            const field = kind === "card"
+              ? { label: "Number", value: "000000000000" + digits }
+              : { label: "Email", value: alias + "@example.invalid" };
+            saved = { title: fields.title, kind, id: "session-record-" + "a".repeat(32), note: "", fields: [field] };
+            return saved.id;
+          }
           if (command === "demo_create_note") {
             window.creates++;
             if (fields.title === "Delayed") {
@@ -429,14 +443,14 @@ test("sample note composer validates, selects, masks and purges on lock", { skip
           }
           if (command === "demo_search") return saved && saved.title.includes(fields.query)
             ? [{ id: saved.id, title: saved.title, kind: saved.kind }] : [];
-          if (command === "demo_reveal" && fields.id === saved.id) return { ...saved, fields: [] };
+          if (command === "demo_reveal" && fields.id === saved.id) return { fields: [], ...saved };
         } },
       };
     });
     await page.goto("https://native-demo.test/");
     const button = name => page.getByRole("button", { name, exact: true });
     const open = button("Unlock sample vault");
-    const add = button("New Secure Note");
+    const add = button("New Item");
     const submit = button("Add to sample vault");
     const title = page.getByLabel("Title", { exact: true });
     const note = page.getByLabel("Note", { exact: true });
@@ -448,7 +462,7 @@ test("sample note composer validates, selects, masks and purges on lock", { skip
     await page.keyboard.press("Shift+Tab");
     assert.equal(await add.evaluate(element => element === document.activeElement), true);
     await page.keyboard.press("Enter");
-    await page.getByRole("dialog", { name: "New Secure Note" }).waitFor();
+    await page.getByRole("dialog", { name: "New Item" }).waitFor();
     assert.equal(await title.evaluate(element => element === document.activeElement), true);
     await title.fill("é".repeat(65));
     await submit.click();
@@ -477,6 +491,70 @@ test("sample note composer validates, selects, masks and purges on lock", { skip
     await open.waitFor();
     await draftGone();
     assert.doesNotMatch(await page.locator("body").textContent(), /Synthetic title|Synthetic <b>/);
+    await open.click();
+    await add.click();
+    const type = page.getByLabel("Item type");
+    const digits = page.getByLabel("Four digits");
+    const alias = page.getByLabel("Email alias");
+    const assertClean = async () => assert.equal(await page.locator("#composer input, #composer textarea")
+      .evaluateAll(inputs => inputs.every(input => !input.value)), true);
+    await title.fill("Example plastic");
+    await type.selectOption("card");
+    await page.getByLabel("Fictional cardholder").fill("Sample Name");
+    await digits.fill("ab12");
+    await submit.click();
+    assert.match(await page.getByRole("alert").textContent(), /four digits/);
+    await digits.fill("12345");
+    await submit.click();
+    assert.match(await page.getByRole("alert").textContent(), /four digits/);
+    await digits.fill("0123");
+    await page.getByLabel("Month (MM)").fill("13");
+    await submit.click();
+    assert.match(await page.getByRole("alert").textContent(), /01 to 12/);
+    await page.getByLabel("Month (MM)").fill("08");
+    await page.getByLabel("Year (YYYY)").fill("2031");
+    await submit.click();
+    await button("Reveal card details").waitFor();
+    await assertClean();
+    assert.doesNotMatch(await page.locator("body").textContent(), /0000000000000123/);
+    await button("Reveal card details").click();
+    await page.getByText("0000000000000123", { exact: true }).waitFor();
+    await add.click();
+    await type.selectOption("card");
+    await digits.fill("4321");
+    await type.selectOption("identity");
+    await assertClean();
+    await title.fill("Fictional contact");
+    await page.getByLabel("First name").fill("Test");
+    await page.getByLabel("Last name").fill("Example");
+    await alias.fill("bad@host");
+    await submit.click();
+    assert.match(await page.getByRole("alert").textContent(), /alias/);
+    await alias.fill("invented");
+    await submit.click();
+    await button("Reveal identity details").waitFor();
+    await assertClean();
+    assert.doesNotMatch(await page.locator("body").textContent(), /invented@example.invalid/);
+    await button("Reveal identity details").click();
+    await page.getByText("invented@example.invalid", { exact: true }).waitFor();
+    await add.click();
+    await type.selectOption("identity");
+    await alias.fill("discard");
+    await button("Cancel").click();
+    await assertClean();
+    await add.click();
+    await type.selectOption("identity");
+    await title.fill("Wait");
+    await page.getByLabel("First name").fill("Test");
+    await page.getByLabel("Last name").fill("Example");
+    await alias.fill("invented");
+    await submit.click();
+    await page.waitForFunction(() => window.releaseRecord);
+    await page.keyboard.press("Escape");
+    await open.waitFor();
+    await page.evaluate(() => window.releaseRecord());
+    await assertClean();
+    assert.equal(await page.evaluate(() => Object.values(window.waitingRecord.record).every(v => !v)), true);
     await open.click();
     await add.click();
     await title.fill("Delayed");
@@ -531,7 +609,7 @@ test("opt-in sample preview imports only confirmed notes, once per source", { sk
             expected = { session: "synthetic", source: fields.source, preview };
             const note = { kind: "secure_note", mapping: "secure_note", omissions: [] };
             const login = { kind: "login", mapping: "review", omissions: ["credentials"] };
-            const unsupported = { kind: "identity", mapping: "unsupported", omissions: ["unsupported_type"] };
+            const unsupported = { kind: "identity", mapping: "unsupported", omissions: one ? ["unsupported_type"] : ["inactive", "unsupported_type"] };
             const review = { kind: "secure_note", mapping: "review", omissions: [one ? "files" : "custom_fields"] };
             return { imported, preview, rows: (one ? [note, login, unsupported, review] : [login, note, review, unsupported])
               .map((row, i) => ({ ordinal: i + 1, ...row })) };
@@ -557,8 +635,23 @@ test("opt-in sample preview imports only confirmed notes, once per source", { sk
     const status = page.locator("#import-status");
     const dialog = page.getByRole("dialog", { name: "Import a sample" });
     await open.click();
-    for (const [width, key, name] of [[800, "one_password", "1Password"], [320, "bitwarden", "Bitwarden"]]) {
-      await page.setViewportSize({ width, height: 530 });
+    for (const [width, key, name] of [[860, "one_password", "1Password"], [320, "bitwarden", "Bitwarden"]]) {
+      await page.setViewportSize({ width, height: width === 320 ? 530 : 580 });
+      await button("New Item").click();
+      const composer = page.locator("#composer");
+      for (const kind of ["card", "identity", "secure_note"]) {
+        await page.getByLabel("Item type").selectOption(kind);
+        assert.equal(await composer.locator(".dialog-content").evaluate(el => el.scrollWidth <= el.clientWidth), true);
+        const last = composer.locator("[data-kind]:visible :is(input,textarea)").last();
+        await last.focus();
+        assert.equal(await last.evaluate(input => {
+          const field = input.getBoundingClientRect();
+          const footer = document.querySelector("#composer .compose-actions").getBoundingClientRect();
+          return field.bottom <= footer.top && footer.bottom <= innerHeight;
+        }), true);
+        assert.equal(await composer.locator("[data-kind]:visible").getAttribute("data-kind"), kind);
+      }
+      await button("Cancel").click();
       await preview.focus();
       await page.keyboard.press("Enter");
       await source.waitFor();
@@ -566,9 +659,13 @@ test("opt-in sample preview imports only confirmed notes, once per source", { sk
       await source.selectOption(key);
       await page.getByText("4 items · 1 eligible · 3 omitted").waitFor();
       assert.equal(await dialog.getByRole("listitem").count(), 4);
+      const unsupported = dialog.locator("li span").filter({ hasText: "Type not supported" });
+      assert.equal(await unsupported.textContent(), key === "bitwarden" ?
+        "Type not supported · inactive item" : "Type not supported");
       assert.match(await dialog.textContent(), key === "bitwarden" ? /custom fields/ : /files/);
       assert.doesNotMatch(await dialog.textContent(), /sample note|a{32}|b{32}/);
-      assert.equal(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth), true);
+      assert.equal(await dialog.locator(".dialog-content").evaluate(el => el.scrollWidth <= el.clientWidth), true);
+      assert.equal(await confirm.evaluate(el => el.getBoundingClientRect().bottom <= innerHeight), true);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
       assert.equal(await page.evaluate(k => window.additions.includes(k), key), false);
       await page.keyboard.press("Tab");

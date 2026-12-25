@@ -48,6 +48,8 @@ pub use local::run_local;
 pub mod imports;
 #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
 mod notes;
+#[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
+mod records;
 
 const DATASET: &str = include_str!("../../dev/vaultwarden/synthetic-dataset.json");
 const DENIED: &str = "Native demo command denied";
@@ -132,6 +134,18 @@ struct DemoSession {
     permit: SessionPermit,
     visible: BTreeMap<String, BrowseSelection>,
     selected: Option<String>,
+}
+
+#[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
+impl DemoSession {
+    fn invalidate_after_creation(&mut self) {
+        #[cfg(feature = "sample-import-host")]
+        {
+            self.imports.pending = None;
+        }
+        self.visible.clear();
+        self.selected = None;
+    }
 }
 
 #[derive(Default)]
@@ -367,6 +381,8 @@ enum Command {
         not(any(feature = "native-local-host", feature = "native-search-smoke"))
     ))]
     Import(imports::Action),
+    #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
+    CreateRecord,
     Search,
     Select,
     Reveal,
@@ -413,6 +429,8 @@ impl Command {
                 not(any(feature = "native-local-host", feature = "native-search-smoke"))
             ))]
             "demo_import_note" => Self::Import(imports::Action::Confirm),
+            #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
+            "demo_create_record" => Self::CreateRecord,
             "demo_search" => Self::Search,
             "demo_select" => Self::Select,
             "demo_reveal" => Self::Reveal,
@@ -440,6 +458,8 @@ impl Command {
                 not(any(feature = "native-local-host", feature = "native-search-smoke"))
             ))]
             Self::Import(action) => owner.import(action, body),
+            #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
+            Self::CreateRecord => owner.create_record(body),
             Self::Search => {
                 let args = SearchArgs::deserialize(body).ok()?;
                 owner.search(&args.session, &args.query)
@@ -650,6 +670,7 @@ mod tests {
     #[test]
     fn creation_is_absent_from_read_only_builds() {
         assert!(Command::parse("demo_create_note").is_none());
+        assert!(Command::parse("demo_create_record").is_none());
     }
 
     fn token(owner: &mut DemoOwner) -> String {
