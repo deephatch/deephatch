@@ -34,6 +34,8 @@ pub enum Kind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mapping {
     SecureNote,
+    Card,
+    Identity,
     Review,
     Unsupported,
 }
@@ -63,10 +65,13 @@ pub struct SessionNote {
     pub notes: String,
 }
 
+mod records;
+pub use records::SessionItem;
+
 #[derive(Default)]
 struct Plan {
     rows: Vec<Row>,
-    note: Option<SessionNote>,
+    eligible: Vec<(usize, SessionItem)>,
 }
 
 impl Plan {
@@ -74,31 +79,40 @@ impl Plan {
         &mut self,
         kind: Kind,
         mut omissions: Vec<Omission>,
-        candidate: Option<SessionNote>,
+        candidate: Option<SessionItem>,
     ) -> Result<(), PreviewError> {
-        let mapping = match kind {
-            Kind::SecureNote if omissions.is_empty() => {
-                let note = candidate.ok_or(INVALID)?;
-                if self.note.is_some()
-                    || note.title.trim().is_empty()
-                    || note.title.len() > 128
-                    || note.notes.trim().is_empty()
-                    || note.notes.len() > 4096
-                    || note
-                        .title
-                        .chars()
-                        .chain(note.notes.chars())
-                        .any(char::is_control)
+        let mapping = if let Some(item) = candidate {
+            let mapping = match (&item, kind) {
+                (SessionItem::SecureNote(note), Kind::SecureNote)
+                    if !note.title.trim().is_empty()
+                        && note.title.len() <= 128
+                        && !note.notes.trim().is_empty()
+                        && note.notes.len() <= 4096
+                        && !note
+                            .title
+                            .chars()
+                            .chain(note.notes.chars())
+                            .any(char::is_control) =>
                 {
-                    return Err(INVALID);
+                    Mapping::SecureNote
                 }
-                self.note = Some(note);
-                Mapping::SecureNote
+                (SessionItem::Card { .. }, Kind::Card) => Mapping::Card,
+                (SessionItem::Identity { .. }, Kind::Identity) => Mapping::Identity,
+                _ => return Err(INVALID),
+            };
+            if !omissions.is_empty() || self.rows.iter().any(|row| row.mapping == mapping) {
+                return Err(INVALID);
             }
-            Kind::Login | Kind::SecureNote => Mapping::Review,
-            _ => {
-                omissions.push(Omission::UnsupportedType);
-                Mapping::Unsupported
+            self.eligible.push((self.rows.len() + 1, item));
+            mapping
+        } else {
+            match kind {
+                Kind::SecureNote if omissions.is_empty() => return Err(INVALID),
+                Kind::Login | Kind::SecureNote => Mapping::Review,
+                _ => {
+                    omissions.push(Omission::UnsupportedType);
+                    Mapping::Unsupported
+                }
             }
         };
         self.rows.push(Row {
@@ -125,7 +139,23 @@ pub fn preview(source: Source) -> Result<Vec<Row>, PreviewError> {
 
 /// Revalidate the same built-in fixture. Require exactly one unambiguous note.
 pub fn session_note(source: Source) -> Result<SessionNote, PreviewError> {
-    plan(source)?.note.ok_or(INVALID)
+    plan(source)?
+        .eligible
+        .into_iter()
+        .find_map(|(_, item)| match item {
+            SessionItem::SecureNote(note) => Some(note),
+            _ => None,
+        })
+        .ok_or(INVALID)
+}
+
+/// Resolve only an eligible 1-based row from the same built-in source.
+pub fn session_item(source: Source, ordinal: usize) -> Result<SessionItem, PreviewError> {
+    plan(source)?
+        .eligible
+        .into_iter()
+        .find_map(|(index, item)| (index == ordinal).then_some(item))
+        .ok_or(INVALID)
 }
 
 fn preflight(bytes: &[u8]) -> Result<(), PreviewError> {
@@ -152,8 +182,8 @@ struct Item {
     notes: Option<String>,
     secure_note: Option<Object<NoteType>>,
     login: Option<Object<IgnoredAny>>,
-    identity: Option<Object<IgnoredAny>>,
-    card: Option<Object<IgnoredAny>>,
+    identity: Option<Object<records::Identity>>,
+    card: Option<Object<records::Card>>,
     #[serde(default)]
     fields: Vec<Object<IgnoredAny>>,
     #[serde(default)]
@@ -168,7 +198,7 @@ struct NoteType {
 }
 
 // Closed subset of the synthetic plaintext JSON format. Opaque dictionaries
-// are consumed only on records that cannot produce a session note.
+// are consumed only on records that cannot produce a session item.
 fn bitwarden(bytes: &[u8]) -> Result<Plan, PreviewError> {
     preflight(bytes)?;
     let Object(export): Object<Export> = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
@@ -207,11 +237,18 @@ fn bitwarden(bytes: &[u8]) -> Result<Plan, PreviewError> {
         if kind != Kind::SecureNote && item.notes.is_some() {
             return Err(INVALID);
         }
-        let note = item.notes.map(|notes| SessionNote {
-            title: item.name,
-            notes,
-        });
-        result.add(kind, omissions, note)?;
+        let candidate = match (item.card, item.identity) {
+            (Some(Object(card)), None) => Some(card.validate(item.name)?),
+            (None, Some(Object(identity))) => identity.validate(item.name)?,
+            _ if omissions.is_empty() => item.notes.map(|notes| {
+                SessionItem::SecureNote(SessionNote {
+                    title: item.name,
+                    notes,
+                })
+            }),
+            _ => None,
+        };
+        result.add(kind, omissions, candidate)?;
     }
     Ok(result)
 }
@@ -241,8 +278,7 @@ struct OneItem {
     category_uuid: String,
     overview: Option<Object<Overview>>,
     details: Object<Details>,
-    #[serde(rename = "state")]
-    _state: String,
+    state: String,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -253,6 +289,7 @@ struct Overview {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Details {
     notes_plain: Option<String>,
+    sections: Option<[Object<records::Section>; 1]>,
     #[serde(default)]
     login_fields: Vec<Object<IgnoredAny>>,
     #[serde(default)]
@@ -313,6 +350,15 @@ fn onepassword(bytes: &[u8]) -> Result<Plan, PreviewError> {
         if details.document_attributes.is_some() {
             omissions.push(Omission::Files);
         }
+        if let Some([Object(section)]) = details.sections {
+            if !omissions.is_empty() || details.notes_plain.is_some() || item.state != "active" {
+                return Err(INVALID);
+            }
+            section.check_losses(&row.losses)?;
+            let candidate = section.validate(kind, item.overview.ok_or(INVALID)?.0.title)?;
+            result.add(kind, omissions, Some(candidate))?;
+            continue;
+        }
         for (code, _) in row.losses.iter() {
             match code {
                 LossCode::NonActiveItem => omissions.push(Omission::Inactive),
@@ -329,10 +375,10 @@ fn onepassword(bytes: &[u8]) -> Result<Plan, PreviewError> {
             {
                 return Err(INVALID);
             }
-            Some(SessionNote {
+            Some(SessionItem::SecureNote(SessionNote {
                 title: item.overview.ok_or(INVALID)?.0.title,
                 notes: details.notes_plain.ok_or(INVALID)?,
-            })
+            }))
         } else {
             None
         };
@@ -389,6 +435,58 @@ mod tests {
     }
 
     #[test]
+    fn reject_extra_ambiguous_or_unrepresentable_structured_values() {
+        for (from, to) in [
+            ("0000000000001405", "0000000000011405"),
+            ("203105", "203113"),
+            ("203105", "203100"),
+            ("203105", "203105,\"otp\":\"omitted-secret\""),
+            ("cardholder", "ccnum"),
+            ("creditCardNumber", "string"),
+            ("firstname", "omitted-id"),
+            ("ada-sample@example.invalid", "ada@example.com"),
+            ("Ada Example", " Ada Example"),
+            (
+                "\"sections\":",
+                "\"notesPlain\":\"omitted-body\",\"sections\":",
+            ),
+            ("\"sections\":", "\"documentAttributes\":{},\"sections\":"),
+            ("\"sections\":", "\"passwordHistory\":[{}],\"sections\":"),
+            ("\"fields\":[", "\"title\":\"omitted-title\",\"fields\":["),
+            ("\"id\":\"ccnum\"", "\"id\":\"ccnum\",\"id\":\"ccnum\""),
+            (
+                "\"002\",\"state\":\"active\"",
+                "\"002\",\"state\":\"archived\"",
+            ),
+        ] {
+            assert_eq!(onepassword(&altered(ONE, from, to)).err(), Some(INVALID));
+        }
+        for (from, to) in [
+            ("0000000000002607", "00000000000026x7"),
+            ("0000000000002607", "2607"),
+            ("2032", "2100"),
+            ("\"07\"", "\"7\""),
+            ("Robin Example", "Robin Example "),
+            ("Robin Example", &"a".repeat(129)),
+            ("robin-sample", "robin+sample"),
+            ("robin-sample", &"a".repeat(33)),
+            ("\"number\":", "\"code\":\"omitted-code\",\"number\":"),
+            (
+                "\"email\":",
+                "\"email\":\"other@example.invalid\",\"email\":",
+            ),
+            ("\"card\":", "\"fields\":[{}],\"card\":"),
+            ("\"card\":", "\"notes\":\"omitted-body\",\"card\":"),
+            ("\"card\":", "\"passwordHistory\":[{}],\"card\":"),
+        ] {
+            assert_eq!(
+                bitwarden(&altered(BITWARDEN, from, to)).err(),
+                Some(INVALID)
+            );
+        }
+    }
+
+    #[test]
     fn bound_input_depth_and_item_count() {
         for decode in [onepassword, bitwarden] {
             assert_eq!(
@@ -407,7 +505,7 @@ mod tests {
             let result = bitwarden(bytes.as_bytes());
             assert_eq!(result.is_ok(), count == MAX_ITEMS);
             if let Ok(plan) = result {
-                assert!(plan.note.is_none());
+                assert!(plan.eligible.is_empty());
             }
         }
     }

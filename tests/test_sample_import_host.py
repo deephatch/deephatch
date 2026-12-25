@@ -14,7 +14,7 @@ def read(directory, filename):
 
 
 class SampleImportHostTests(unittest.TestCase):
-    def test_only_private_wrapper_resolves_the_importer(self):
+    def test_default_and_live_do_not_resolve_the_importer(self):
         name = "deephatch-import-preview"
         for directory in (DESKTOP, DESKTOP / "native-live"):
             with self.subTest(directory=directory.name):
@@ -37,3 +37,20 @@ class SampleImportHostTests(unittest.TestCase):
         desktop = manifest["dependencies"]["deephatch-desktop"]
         self.assertEqual(desktop["features"], ["sample-import-host"])
         self.assertTrue(all(dep["optional"] for dep in manifest["dependencies"].values()))
+
+    def test_only_separate_otp_wrapper_adds_the_vault_sdk(self):
+        wrapper = DESKTOP / "sample-otp"
+        manifest = read(wrapper, "Cargo.toml")
+        self.assertFalse(manifest["package"]["publish"])
+        self.assertEqual(manifest["bin"][0]["required-features"], ["sample-otp"])
+        self.assertFalse(manifest["features"].get("default"))
+        self.assertTrue(all(dep["optional"] for dep in manifest["dependencies"].values()))
+        packages = {pkg["name"] for pkg in read(wrapper, "Cargo.lock")["package"]}
+        self.assertTrue({"deephatch-import-preview", "deephatch-synthetic-totp",
+                         "bitwarden-vault"}.issubset(packages))
+        self.assertNotIn("deephatch-synthetic-client", packages)
+        for directory in (DESKTOP, WRAPPER, DESKTOP / "native-live"):
+            with self.subTest(directory=directory.name):
+                names = {pkg["name"] for pkg in read(directory, "Cargo.lock")["package"]}
+                self.assertNotIn("deephatch-synthetic-totp", names)
+                self.assertNotIn("bitwarden-vault", names)

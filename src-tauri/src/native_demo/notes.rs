@@ -9,6 +9,17 @@ struct NoteArgs<'a> {
     note: &'a str,
 }
 
+pub(super) fn valid_note(title: &str, note: &str) -> bool {
+    title.len() <= 128
+        && !title.trim().is_empty()
+        && !title.chars().any(char::is_control)
+        && note.len() <= 8192
+        && !note.trim().is_empty()
+        && note
+            .chars()
+            .all(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+}
+
 impl DemoOwner {
     pub(super) fn create_note(&mut self, body: &Value) -> Option<Value> {
         let args = NoteArgs::deserialize(body).ok()?;
@@ -17,15 +28,7 @@ impl DemoOwner {
 
     pub(super) fn insert_note(&mut self, session: &str, title: &str, note: &str) -> Option<Value> {
         let active = self.session.as_mut().filter(|s| s.token == session)?;
-        if title.len() > 128
-            || title.trim().is_empty()
-            || title.chars().any(char::is_control)
-            || note.len() > 8192
-            || note.trim().is_empty()
-            || note
-                .chars()
-                .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
-        {
+        if !valid_note(title, note) {
             return None;
         }
         let mut nonce = [0_u8; 16];
@@ -37,7 +40,8 @@ impl DemoOwner {
         if !self.vault.complete_sync(&active.permit, next) {
             return None;
         }
-        active.invalidate_after_creation();
+        active.editable.insert(id.clone());
+        active.invalidate_after_change();
         Some(Value::String(id))
     }
 }
@@ -89,7 +93,7 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .len(),
-            5
+            6
         );
         assert!(owner.select(next.as_str().unwrap(), &id).is_none());
     }
@@ -116,7 +120,7 @@ mod tests {
             invalid[key] = json!(value);
             assert!(create(&mut owner, invalid, true).is_none());
         }
-        for _ in 0..20 {
+        for _ in 0..19 {
             assert!(create(&mut owner, body.clone(), true).is_some());
         }
         assert!(create(&mut owner, body, true).is_none());

@@ -1,4 +1,6 @@
-use deephatch_import_preview::sample::{Kind, Mapping, Omission, Source, preview, session_note};
+use deephatch_import_preview::sample::{
+    Kind, Mapping, Omission, SessionItem, Source, preview, session_item, session_note,
+};
 
 #[test]
 fn sample_preview_has_one_value_free_row_per_item_and_exact_loss_reasons() {
@@ -15,6 +17,8 @@ fn sample_preview_has_one_value_free_row_per_item_and_exact_loss_reasons() {
                     vec![Inactive, UnsupportedType],
                 ),
                 (Kind::SecureNote, Mapping::Review, vec![Files]),
+                (Kind::Card, Mapping::Card, vec![]),
+                (Kind::Identity, Mapping::Identity, vec![]),
             ],
         ),
         (
@@ -24,6 +28,8 @@ fn sample_preview_has_one_value_free_row_per_item_and_exact_loss_reasons() {
                 (Kind::SecureNote, Mapping::SecureNote, vec![]),
                 (Kind::SecureNote, Mapping::Review, vec![CustomFields]),
                 (Kind::Identity, Mapping::Unsupported, vec![UnsupportedType]),
+                (Kind::Card, Mapping::Card, vec![]),
+                (Kind::Identity, Mapping::Identity, vec![]),
             ],
         ),
     ] {
@@ -31,7 +37,14 @@ fn sample_preview_has_one_value_free_row_per_item_and_exact_loss_reasons() {
         assert_eq!(rows.len(), expected.len());
         assert_eq!(rows, preview(source).unwrap());
         let text = format!("{rows:?}");
-        for marker in ["omitted-", "sample note", "Synthetic"] {
+        for marker in [
+            "omitted-",
+            "sample ",
+            "Synthetic",
+            "Example",
+            "000000000000",
+            "example.invalid",
+        ] {
             assert!(!text.contains(marker));
         }
         for (index, (row, expected)) in rows.into_iter().zip(expected).enumerate() {
@@ -60,5 +73,66 @@ fn explicit_action_returns_only_the_eligible_note_from_that_source() {
             note.notes,
             format!("Synthetic {name} note for this session only.")
         );
+    }
+}
+
+#[test]
+fn only_eligible_ordinals_round_trip_the_exact_synthetic_fields() {
+    for (source, name, note, person, number, expiry, email) in [
+        (
+            Source::OnePassword,
+            "1Password",
+            1,
+            "Ada",
+            "0000000000001405",
+            "203105",
+            "ada-sample@example.invalid",
+        ),
+        (
+            Source::Bitwarden,
+            "Bitwarden",
+            2,
+            "Robin",
+            "0000000000002607",
+            "203207",
+            "robin-sample@example.invalid",
+        ),
+    ] {
+        for index in [0, 1, 2, 3, 4, 7, usize::MAX] {
+            if index != note {
+                assert!(session_item(source, index).is_err());
+            }
+        }
+        let SessionItem::SecureNote(item) = session_item(source, note).unwrap() else {
+            panic!("expected note")
+        };
+        assert_eq!(item.title, format!("{name} sample note"));
+        let SessionItem::Card {
+            title,
+            holder,
+            digits,
+            month,
+            year,
+        } = session_item(source, 5).unwrap()
+        else {
+            panic!("expected card")
+        };
+        assert_eq!(title, format!("{name} sample card"));
+        assert_eq!(holder, format!("{person} Example"));
+        assert_eq!(format!("000000000000{digits}"), number);
+        assert_eq!(format!("{year}{month}"), expiry);
+        let SessionItem::Identity {
+            title,
+            first,
+            last,
+            alias,
+        } = session_item(source, 6).unwrap()
+        else {
+            panic!("expected identity")
+        };
+        assert_eq!(title, format!("{name} sample identity"));
+        assert_eq!(first, person);
+        assert_eq!(last, "Example");
+        assert_eq!(format!("{alias}@example.invalid"), email);
     }
 }

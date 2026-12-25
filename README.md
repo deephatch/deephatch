@@ -120,7 +120,11 @@ cargo run --locked --manifest-path src-tauri/Cargo.toml --features native-demo
 
 Choose **Unlock sample vault** to start browsing. The sample unlock needs no password. Search titles, use the arrow keys to move between results, and press **Enter** to select. Item IDs distinguish matching titles. Use **Reveal note** to see Secure Note text and **Hide note** to clear it. Select **Sample card** or **Sample identity**, then press **Tab** and **Space** to reveal the synthetic fields. Use **Hide card details** or **Hide identity details** to remove the values. Searching, selecting another item and locking also clear them. Press **Escape** or choose **Lock** to clear the view. The demo also locks on window focus loss, native session revocation, and a detected renderer timing pause. macOS sleep and wake delivery still needs verification on a physical host.
 
-In the offline sample, choose **+ New item** and use made-up data only. Choose Secure note, Card or Identity. For a card, invent four digits and the sample adds twelve leading zeros. For an identity, enter a fictional alias and the sample adds `@example.invalid`. Changing type clears the previous details. Select **Add to sample vault** to open the new item with its contents hidden. Search by title or use the item ID to distinguish duplicates. **Locking or leaving the window discards every added item and draft.** Nothing is saved to disk or sent to a server by this feature. The sample holds 25 items including the five fixtures. Titles allow 128 UTF-8 bytes and notes allow 8,192. The local Vaultwarden client remains read-only.
+Search for **Sample login** in the offline sample. The fixed mask conceals the password. Choose **Reveal login and password** to see the example website, fictional username and password together. **Hide login and password** removes all three. The website is plain text. This example cannot sign in, autofill or open a site. The local Vaultwarden fixture still has five items and no login example.
+
+In the offline sample, choose **+ New item** and use made-up data only. Choose Secure note, Card or Identity. For a card, invent four digits and the sample adds twelve leading zeros. For an identity, enter a fictional alias and the sample adds `@example.invalid`. Changing type clears the previous details. Select **Add to sample vault** to open the new item with its contents hidden. Search by title or use the item ID to distinguish duplicates. **Locking or leaving the window discards every added item and draft.** Nothing is saved to disk or sent to a server by this feature. The sample holds 25 items including the six fixtures. Titles allow 128 UTF-8 bytes and notes allow 8,192. The local Vaultwarden client remains read-only.
+
+Select an item you added this session and choose **Edit item** to see its fields. Change its title or details and choose **Save changes**. The item stays selected with its details hidden. **Cancel** discards your edits. To delete the selected item, choose **Remove…** and confirm **Remove item**. Choose **Keep editing** to go back without removing it. Removing an imported copy keeps that source row marked as added until lock. Built-in items and live accounts remain read-only.
 
 Run `node --test tests/test_native_demo.cjs` for fake-IPC tests of the renderer. For the optional browser keyboard and accessibility tests, set `PLAYWRIGHT_MODULE` to your installed Playwright module and run `node --test tests/test_native_demo_browser.cjs`. Without that variable the browser tests skip. The offline tests use fake IPC and inspect Chromium’s accessibility tree for focus, control names, status messages, keyboard reveal and hide, and removal of revealed values on timeout. They also exercise note validation, cancellation and late replies after lock. The native smoke checks sample card and identity fields, session-only note creation and cleanup, and the local client’s empty states. VoiceOver and the packaged WebView still need a manual screen reader check.
 
@@ -151,16 +155,38 @@ This separate debug build includes two built-in examples. It opens no personal e
 cargo run --locked --manifest-path src-tauri/sample-import/Cargo.toml --features sample-import
 ```
 
-1. Unlock the sample vault and choose **Import sample**. Switch between 1Password 1PUX and Bitwarden JSON. Adding any item invalidates a pending preview. Each preview shows four source records with proposed actions and omissions. No original titles, credentials or note bodies are shown in the preview.
-2. Choose **Add 1 note** to add just the eligible Secure Note. Two items need review and one has an unsupported type. Each of those three stays out of the vault. The imported title is searchable. Choose **Reveal note** to read the body.
-3. Reopen the same source to see that it was already added. You can add each source once per unlock. Lock or leave the window to discard both imports and restore the five original items on the next unlock.
+1. Unlock the sample vault and choose **Import sample**. Switch between 1Password 1PUX and Bitwarden JSON. Adding any item invalidates a pending preview. Each preview shows six numbered rows with item types, proposed actions and omissions. Titles and field values stay hidden.
+2. Open **Migration guide** from either preview. Choose any of the 22 [1Password categories](https://support.1password.com/item-categories/), Custom category or Unknown category. Check what the sample can display or create and what needs separate handling. Tab to the details and scroll through all six migration checks. **Back to preview** keeps the selected source and adds nothing.
+3. Select one eligible row using the radio buttons, then choose **Add selected**. Each source offers a Secure Note, a card and an identity. The other three rows stay out of the vault. The selected copy opens with its details hidden. Search for it by title and use the reveal button to inspect its details.
+4. Reopen **Import sample** to add another row. You can add each numbered row once per source per unlock. Lock or leave the window to discard the copies and restore the six original items on the next unlock.
 
-Both examples use the same 25-item limit as manual notes. The default desktop, ordinary sample and local Vaultwarden client do not offer import. The [sample import design](openspec/changes/sample-import-preview/design.md) describes the accepted fixture shapes and limits. Run these checks from the repository root. The last command requires a logged-in graphical session.
+Keep your original sign-in methods until you have verified replacements. A desktop 1PUX cannot establish passkey access. Use [supported mobile Credential Exchange](https://support.1password.com/export/) or register a replacement passkey at the service and test it. Verify fresh one-time codes separately. The [category guide design](openspec/changes/import-category-coverage/design.md) describes the evidence and limits.
+
+Both examples share the 25-item limit with manually created items. The default desktop, ordinary sample and local Vaultwarden client do not offer import. The [typed import design](openspec/changes/import-example-fields/design.md) describes the accepted fixture shapes and limits. Run these checks from the repository root. The last command requires a logged-in graphical session.
 
 ```sh
 cargo run --locked --manifest-path crates/import-preview/Cargo.toml --example sample_preview
 cargo test --locked --manifest-path src-tauri/Cargo.toml --features sample-import-host
 cargo run --locked --manifest-path src-tauri/sample-import/Cargo.toml --features sample-import-smoke
+```
+
+## Try a synthetic one-time code
+
+This private debug build includes the sample import examples. It uses a predictable public test vector and cannot protect an account. It accepts no seed or real credentials. The separate SDK graph retains the [chrono advisory](KNOWN_ISSUES.md). Keep this developer build out of app bundles and releases.
+
+```sh
+cargo run --locked --manifest-path src-tauri/sample-otp/Cargo.toml --features sample-otp
+```
+
+Unlock the sample vault, select **Sample login** and choose **Reveal code**. The six digits expire on the next 30-second boundary. Choose **Hide code** to clear them sooner. Search, selection changes and lock also clear the display. Revealing the code hides the other Login fields. There is no automatic renewal, clipboard action or counter-based HOTP support.
+
+Run the tests below from the repository root. The last command opens a native window and requires a focused graphical session.
+
+```sh
+cargo test --locked --manifest-path crates/synthetic-totp/Cargo.toml --features synthetic-totp
+cargo test --locked --manifest-path src-tauri/Cargo.toml --lib --features sample-otp-host
+cargo test --locked --manifest-path src-tauri/sample-otp/Cargo.toml --features sample-otp
+cargo run --locked --manifest-path src-tauri/sample-otp/Cargo.toml --features sample-otp-smoke
 ```
 
 ## Try the local Vaultwarden client on macOS

@@ -41,6 +41,8 @@ mod local;
 #[cfg(feature = "native-local-host")]
 pub use local::run_local;
 
+#[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
+mod edits;
 #[cfg(all(
     feature = "sample-import-host",
     not(any(feature = "native-local-host", feature = "native-search-smoke"))
@@ -48,6 +50,11 @@ pub use local::run_local;
 pub mod imports;
 #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
 mod notes;
+#[cfg(all(
+    feature = "sample-otp-host",
+    not(any(feature = "native-local-host", feature = "native-search-smoke"))
+))]
+pub mod otp;
 #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
 mod records;
 
@@ -109,6 +116,7 @@ struct Summary<'a> {
 
 fn kind_name(kind: BrowseItemKind) -> &'static str {
     match kind {
+        BrowseItemKind::Record(RecordKind::SampleLogin) => "sample_login",
         BrowseItemKind::Record(RecordKind::Card) => "card",
         BrowseItemKind::Record(RecordKind::Identity) => "identity",
         BrowseItemKind::SecureNote => "secure_note",
@@ -123,6 +131,10 @@ fn kind_name(kind: BrowseItemKind) -> &'static str {
 }
 
 struct DemoSession {
+    #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
+    editable: std::collections::BTreeSet<String>,
+    #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
+    edit: Option<edits::Revision>,
     #[cfg(all(
         feature = "sample-import-host",
         not(any(feature = "native-local-host", feature = "native-search-smoke"))
@@ -138,7 +150,8 @@ struct DemoSession {
 
 #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
 impl DemoSession {
-    fn invalidate_after_creation(&mut self) {
+    fn invalidate_after_change(&mut self) {
+        self.edit = None;
         #[cfg(feature = "sample-import-host")]
         {
             self.imports.pending = None;
@@ -155,6 +168,11 @@ struct DemoOwner {
         not(any(feature = "native-local-host", feature = "native-search-smoke"))
     ))]
     import_backend: Option<imports::ImportBackend>,
+    #[cfg(all(
+        feature = "sample-otp-host",
+        not(any(feature = "native-local-host", feature = "native-search-smoke"))
+    ))]
+    otp_backend: Option<otp::Provider>,
     vault: VaultService<(), BrowseCollection, ()>,
     session: Option<DemoSession>,
     document_ready: bool,
@@ -222,13 +240,20 @@ impl DemoOwner {
         let mut details: DemoDetails =
             serde_json::from_str(include_str!("../../dev/vaultwarden/demo-details.json")).ok()?;
         let fixture = serde_json::from_str::<Vec<FixtureItem>>(DATASET).ok()?;
-        let collection = BrowseCollection::try_new(
-            fixture
-                .into_iter()
-                .map(|row| row.into_browse(&mut details))
-                .collect(),
-        )
-        .ok()?;
+        let items = fixture.into_iter().map(|row| row.into_browse(&mut details));
+        // Extend only the offline sample. The live manifest remains five items.
+        #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
+        let items = items.chain([BrowseItem::Record {
+            id: "synthetic-login".into(),
+            title: "Sample login".into(),
+            kind: RecordKind::SampleLogin,
+            fields: vec![
+                ("website".into(), "https://library.example.invalid".into()),
+                ("username".into(), "river.reader".into()),
+                ("password".into(), "fictional-owl-42".into()),
+            ],
+        }]);
+        let collection = BrowseCollection::try_new(items.collect()).ok()?;
         self.publish_collection(collection)
     }
 
@@ -249,6 +274,10 @@ impl DemoOwner {
         }
         let response = json!({ "session": &token });
         self.session = Some(DemoSession {
+            #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
+            editable: Default::default(),
+            #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
+            edit: None,
             #[cfg(all(
                 feature = "sample-import-host",
                 not(any(feature = "native-local-host", feature = "native-search-smoke"))
@@ -269,6 +298,10 @@ impl DemoOwner {
             .session
             .as_mut()
             .filter(|session| session.token == token)?;
+        #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
+        {
+            active.edit = None;
+        }
         active.selected = None;
         active.visible.clear();
         if query.len() > MAX_TITLE_QUERY_BYTES {
@@ -309,6 +342,10 @@ impl DemoOwner {
             .session
             .as_mut()
             .filter(|session| session.token == token)?;
+        #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
+        {
+            active.edit = None;
+        }
         active.selected = active.visible.get_key_value(id).map(|(id, _)| id.clone());
         active.selected.as_ref()?;
         Some(Value::Null)
@@ -381,8 +418,15 @@ enum Command {
         not(any(feature = "native-local-host", feature = "native-search-smoke"))
     ))]
     Import(imports::Action),
+    #[cfg(all(
+        feature = "sample-otp-host",
+        not(any(feature = "native-local-host", feature = "native-search-smoke"))
+    ))]
+    Totp,
     #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
     CreateRecord,
+    #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
+    Edit(edits::Action),
     Search,
     Select,
     Reveal,
@@ -423,14 +467,32 @@ impl Command {
                 feature = "sample-import-host",
                 not(any(feature = "native-local-host", feature = "native-search-smoke"))
             ))]
+            "demo_import_guide" => Self::Import(imports::Action::Guide),
+            #[cfg(all(
+                feature = "sample-import-host",
+                not(any(feature = "native-local-host", feature = "native-search-smoke"))
+            ))]
             "demo_import_preview" => Self::Import(imports::Action::Preview),
             #[cfg(all(
                 feature = "sample-import-host",
                 not(any(feature = "native-local-host", feature = "native-search-smoke"))
             ))]
             "demo_import_note" => Self::Import(imports::Action::Confirm),
+            #[cfg(all(
+                feature = "sample-otp-host",
+                not(any(feature = "native-local-host", feature = "native-search-smoke"))
+            ))]
+            "demo_totp" => Self::Totp,
             #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
             "demo_create_record" => Self::CreateRecord,
+            #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
+            "demo_begin_edit" => Self::Edit(edits::Action::Begin),
+            #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
+            "demo_cancel_edit" => Self::Edit(edits::Action::Cancel),
+            #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
+            "demo_update_item" => Self::Edit(edits::Action::Update),
+            #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
+            "demo_delete_item" => Self::Edit(edits::Action::Delete),
             "demo_search" => Self::Search,
             "demo_select" => Self::Select,
             "demo_reveal" => Self::Reveal,
@@ -458,8 +520,15 @@ impl Command {
                 not(any(feature = "native-local-host", feature = "native-search-smoke"))
             ))]
             Self::Import(action) => owner.import(action, body),
+            #[cfg(all(
+                feature = "sample-otp-host",
+                not(any(feature = "native-local-host", feature = "native-search-smoke"))
+            ))]
+            Self::Totp => owner.totp(body),
             #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
             Self::CreateRecord => owner.create_record(body),
+            #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
+            Self::Edit(action) => owner.edit(action, body),
             Self::Search => {
                 let args = SearchArgs::deserialize(body).ok()?;
                 owner.search(&args.session, &args.query)
@@ -608,6 +677,20 @@ fn launch(state: DemoState, context: tauri::Context<tauri::Wry>) -> tauri::Resul
             } else {
                 window
             };
+            #[cfg(all(
+                feature = "sample-otp-host",
+                not(any(feature = "native-local-host", feature = "native-search-smoke"))
+            ))]
+            let window = if app
+                .state::<DemoState>()
+                .owner
+                .lock()
+                .is_ok_and(|owner| owner.otp_backend.is_some())
+            {
+                window.initialization_script("window.__DEEPHATCH_OTP__ = true;")
+            } else {
+                window
+            };
             #[cfg(feature = "native-local-host")]
             let window = if app.state::<DemoState>().backend.is_some() {
                 window.initialization_script(format!(
@@ -666,11 +749,26 @@ mod tests {
     const NORTH: &str = "synthetic-note-north";
     const SOUTH: &str = "synthetic-note-south";
 
+    #[cfg(not(feature = "sample-otp-host"))]
+    #[test]
+    fn otp_requires_the_separate_feature() {
+        assert!(Command::parse("demo_totp").is_none());
+    }
+
     #[cfg(any(feature = "native-local-host", feature = "native-search-smoke"))]
     #[test]
     fn creation_is_absent_from_read_only_builds() {
+        assert!(Command::parse("demo_totp").is_none());
         assert!(Command::parse("demo_create_note").is_none());
         assert!(Command::parse("demo_create_record").is_none());
+        for name in [
+            "demo_begin_edit",
+            "demo_cancel_edit",
+            "demo_update_item",
+            "demo_delete_item",
+        ] {
+            assert!(Command::parse(name).is_none());
+        }
     }
 
     fn token(owner: &mut DemoOwner) -> String {
@@ -753,7 +851,23 @@ mod tests {
         assert!(owner.select(&session, NORTH).is_none());
         assert!(owner.reveal(&session, NORTH).is_none());
         let summaries = owner.search(&session, "").unwrap();
-        assert_eq!(summaries.as_array().unwrap().len(), 5);
+        let offline = !cfg!(any(
+            feature = "native-local-host",
+            feature = "native-search-smoke"
+        ));
+        assert_eq!(
+            summaries.as_array().unwrap().len(),
+            if offline { 6 } else { 5 }
+        );
+        assert_eq!(
+            summaries
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|row| row["kind"] == "sample_login")
+                .count(),
+            usize::from(offline)
+        );
         assert!(
             summaries
                 .as_array()
@@ -783,6 +897,47 @@ mod tests {
             owner.reveal(&session, SOUTH).unwrap()["note"],
             "Synthetic detail for the south note."
         );
+    }
+
+    #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
+    #[test]
+    fn sample_login_is_searchable_only_by_title_and_revokes_on_lock() {
+        const ID: &str = "synthetic-login";
+        let mut owner = DemoOwner::default();
+        let session = token(&mut owner);
+        assert_ne!(
+            kind_name(BrowseItemKind::Unsupported(UnsupportedItemKind::Login)),
+            "sample_login"
+        );
+        for needle in [
+            "library.example.invalid",
+            "river.reader",
+            "fictional-owl-42",
+        ] {
+            assert_eq!(owner.search(&session, needle).unwrap(), json!([]));
+        }
+        assert_eq!(
+            owner.search(&session, "LOGIN").unwrap(),
+            json!([{"id":ID,"title":"Sample login","kind":"sample_login"}])
+        );
+        assert!(owner.reveal(&session, ID).is_none());
+        owner.select(&session, ID).unwrap();
+        let detail = owner.reveal(&session, ID).unwrap();
+        assert_eq!(
+            detail["fields"],
+            json!([
+                {"label":"Website","value":"https://library.example.invalid"},
+                {"label":"Username","value":"river.reader"},
+                {"label":"Password","value":"fictional-owl-42"}
+            ])
+        );
+        owner.search(&session, "").unwrap();
+        assert!(owner.reveal(&session, ID).is_none());
+        owner.select(&session, ID).unwrap();
+        owner.lock();
+        assert!(owner.reveal(&session, ID).is_none());
+        let next = token(&mut owner);
+        assert!(owner.reveal(&next, ID).is_none());
     }
 
     #[test]

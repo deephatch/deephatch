@@ -5,6 +5,8 @@
     {"type": 1, "name": "omitted-login", "login": {"username":"omitted-user","password":"omitted-password"}},
     {"type": 2, "name": "Bitwarden sample note", "notes": "Synthetic Bitwarden note for this session only.", "secureNote": {"type": 0}},
     {"type": 2, "name": "omitted-title", "notes": "omitted-note", "secureNote": {"type": 0}, "fields": [{"type":1,"name":"omitted-name","value":"omitted-field"}]},
-    {"type": 4, "name": "omitted-identity", "identity": {"firstName": "omitted-person"}}
+    {"type": 4, "name": "omitted-identity", "identity": {"firstName": "omitted-person"}},
+    {"type": 3, "name": "Bitwarden sample card", "card": {"cardholderName":"Robin Example","number":"0000000000002607","expMonth":"07","expYear":"2032"}},
+    {"type": 4, "name": "Bitwarden sample identity", "identity": {"firstName":"Robin","lastName":"Example","email":"robin-sample@example.invalid"}}
   ]
 }

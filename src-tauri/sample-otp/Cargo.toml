@@ -1,0 +1,29 @@
+[package]
+name = "deephatch-sample-otp"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.94.0"
+license = "GPL-3.0-only"
+publish = false
+
+[[bin]]
+name = "deephatch-sample-otp"
+path = "main.rs"
+required-features = ["sample-otp"]
+
+[features]
+sample-otp = [
+    "dep:deephatch-desktop",
+    "dep:deephatch-import-preview",
+    "dep:deephatch-synthetic-totp",
+]
+sample-otp-smoke = ["sample-otp", "deephatch-desktop/native-demo-smoke"]
+mac-quick-access = ["sample-otp", "deephatch-desktop/mac-quick-access"]
+
+[dependencies]
+deephatch-desktop = { path = "..", features = ["sample-otp-host"], optional = true }
+deephatch-import-preview = { path = "../../crates/import-preview", optional = true }
+deephatch-synthetic-totp = { path = "../../crates/synthetic-totp", features = ["synthetic-totp"], optional = true }
+
+[lints.rust]
+unsafe_code = "forbid"

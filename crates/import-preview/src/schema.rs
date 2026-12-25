@@ -9,6 +9,7 @@ use serde::{
 
 use crate::{
     MAX_REVIEW_ITEMS, Preview, PreviewError as E, ReviewItem, ReviewReasons, ReviewReport,
+    coverage::Category,
 };
 
 const MAX_DEPTH: usize = 32;
@@ -96,15 +97,6 @@ struct Section {
 }
 
 #[derive(Clone, Copy)]
-enum Category {
-    Login,
-    CreditCard,
-    SecureNote,
-    Identity,
-    Unclassified,
-}
-
-#[derive(Clone, Copy)]
 enum State {
     Active,
     Archived,
@@ -112,15 +104,7 @@ enum State {
 }
 
 fn category<'de, D: Deserializer<'de>>(d: D) -> Result<Category, D::Error> {
-    classify(d, |code| {
-        Some(match code {
-            "001" => Category::Login,
-            "002" => Category::CreditCard,
-            "003" => Category::SecureNote,
-            "004" => Category::Identity,
-            _ => Category::Unclassified,
-        })
-    })
+    classify(d, |code| Some(Category::from_source_id(code)))
 }
 
 fn state<'de, D: Deserializer<'de>>(d: D) -> Result<State, D::Error> {
@@ -187,7 +171,15 @@ pub(super) fn inventory(
                 ordinal += 1;
                 let mut reasons = ReviewReasons {
                     not_active: item.trashed || !matches!(item.state, State::Active),
-                    unclassified_category: matches!(item.category_uuid, Category::Unclassified),
+                    unclassified_category: matches!(item.category_uuid, Category::Unknown),
+                    known_without_mapping: !matches!(
+                        item.category_uuid,
+                        Category::Login
+                            | Category::CreditCard
+                            | Category::SecureNote
+                            | Category::Identity
+                            | Category::Unknown
+                    ),
                     files_referenced: item.file.is_some() || has_entries(item.attachments),
                     ..ReviewReasons::default()
                 };
@@ -196,13 +188,7 @@ pub(super) fn inventory(
                     (false, State::Active) => preview.active_items += 1,
                     (false, State::Archived) => preview.archived_items += 1,
                 }
-                match item.category_uuid {
-                    Category::Login => preview.items.login += 1,
-                    Category::CreditCard => preview.items.credit_card += 1,
-                    Category::SecureNote => preview.items.secure_note += 1,
-                    Category::Identity => preview.items.identity += 1,
-                    Category::Unclassified => preview.items.unclassified += 1,
-                }
+                preview.items.record(item.category_uuid);
                 if let Some(Object(details)) = item.details {
                     reasons.files_referenced |=
                         details.document_attributes.is_some() || has_entries(details.attachments);

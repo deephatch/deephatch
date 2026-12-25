@@ -12,7 +12,7 @@ struct RecordArgs<'a> {
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-enum Draft<'a> {
+pub(super) enum Draft<'a> {
     Card {
         holder: &'a str,
         digits: &'a str,
@@ -34,71 +34,85 @@ fn numeric(value: &str, width: usize) -> bool {
     value.len() == width && value.bytes().all(|b| b.is_ascii_digit())
 }
 
+pub(super) fn validated_record(id: String, title: &str, draft: Draft<'_>) -> Option<BrowseItem> {
+    if !clean(title) {
+        return None;
+    }
+    let (kind, fields) = match draft {
+        Draft::Card {
+            holder,
+            digits,
+            month,
+            year,
+        } if clean(holder)
+            && numeric(digits, 4)
+            && numeric(month, 2)
+            && ("01"..="12").contains(&month)
+            && numeric(year, 4)
+            && year.starts_with("20") =>
+        {
+            (
+                RecordKind::Card,
+                vec![
+                    ("cardholderName".into(), holder.trim().into()),
+                    ("number".into(), format!("000000000000{digits}")),
+                    ("expMonth".into(), month.into()),
+                    ("expYear".into(), year.into()),
+                ],
+            )
+        }
+        Draft::Identity { first, last, alias }
+            if clean(first)
+                && clean(last)
+                && (1..=32).contains(&alias.len())
+                && alias
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')) =>
+        {
+            (
+                RecordKind::Identity,
+                vec![
+                    ("firstName".into(), first.trim().into()),
+                    ("lastName".into(), last.trim().into()),
+                    ("email".into(), format!("{alias}@example.invalid")),
+                ],
+            )
+        }
+        _ => return None,
+    };
+    Some(BrowseItem::Record {
+        id,
+        title: title.trim().to_owned(),
+        kind,
+        fields,
+    })
+}
+
 impl DemoOwner {
     pub(super) fn create_record(&mut self, body: &Value) -> Option<Value> {
         let args = RecordArgs::deserialize(body).ok()?;
-        let active = self.session.as_mut().filter(|s| s.token == args.session)?;
-        if !clean(args.title) {
-            return None;
-        }
-        let (kind, fields) = match args.record {
-            Draft::Card {
-                holder,
-                digits,
-                month,
-                year,
-            } if clean(holder)
-                && numeric(digits, 4)
-                && numeric(month, 2)
-                && ("01"..="12").contains(&month)
-                && numeric(year, 4)
-                && year.starts_with("20") =>
-            {
-                (
-                    RecordKind::Card,
-                    vec![
-                        ("cardholderName".into(), holder.trim().into()),
-                        ("number".into(), format!("000000000000{digits}")),
-                        ("expMonth".into(), month.into()),
-                        ("expYear".into(), year.into()),
-                    ],
-                )
-            }
-            Draft::Identity { first, last, alias }
-                if clean(first)
-                    && clean(last)
-                    && (1..=32).contains(&alias.len())
-                    && alias
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')) =>
-            {
-                (
-                    RecordKind::Identity,
-                    vec![
-                        ("firstName".into(), first.trim().into()),
-                        ("lastName".into(), last.trim().into()),
-                        ("email".into(), format!("{alias}@example.invalid")),
-                    ],
-                )
-            }
-            _ => return None,
-        };
+        self.insert_record(args.session, args.title, args.record)
+    }
+
+    pub(super) fn insert_record(
+        &mut self,
+        session: &str,
+        title: &str,
+        record: Draft<'_>,
+    ) -> Option<Value> {
+        let active = self.session.as_mut().filter(|s| s.token == session)?;
         let mut nonce = [0_u8; 16];
         getrandom::fill(&mut nonce).ok()?;
         let id = format!("session-record-{:032x}", u128::from_be_bytes(nonce));
-        let item = BrowseItem::Record {
-            id: id.clone(),
-            title: args.title.trim().into(),
-            kind,
-            fields,
-        };
+        let item = validated_record(id.clone(), title, record)?;
         let next = self
             .vault
             .with_session(&active.permit, |_, index| index?.with_added_item(item, 25))??;
         if !self.vault.complete_sync(&active.permit, next) {
             return None;
         }
-        active.invalidate_after_creation();
+        active.editable.insert(id.clone());
+        active.invalidate_after_change();
         Some(Value::String(id))
     }
 }
@@ -162,7 +176,7 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .len(),
-            5
+            6
         );
     }
 
@@ -192,7 +206,7 @@ mod tests {
         let mut bad = body.clone();
         bad["record"] = json!({"kind":"identity","first":"First","last":"Last","alias":"x@host"});
         assert!(create(&mut owner, bad, true).is_none());
-        for _ in 0..20 {
+        for _ in 0..19 {
             assert!(create(&mut owner, body.clone(), true).is_some());
         }
         assert!(create(&mut owner, body.clone(), true).is_none());

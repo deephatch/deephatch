@@ -15,7 +15,7 @@ function deferred() {
 
 const settled = () => new Promise(resolve => setImmediate(resolve));
 
-async function fixture(overrides = {}, allowImport = false) {
+async function fixture(overrides = {}, allowImport = false, editor = {}) {
   const { createDemoSession } = await import("../dev/native-demo/app.js");
   const commands = [];
   const focus = [];
@@ -36,7 +36,7 @@ async function fixture(overrides = {}, allowImport = false) {
       if (overrides.listen) await overrides.listen();
     },
   }, {
-    allowImport,
+    allowImport, ...editor,
     render(state, bridge) { latest = { ...state, ...bridge }; },
     focus(id) { focus.push(id); },
   }, () => clock);
@@ -325,15 +325,18 @@ test("malformed or mismatched field payloads never reach the view", async () => 
   }
 });
 
-function importPlan() {
+function importPlan({ source = "one_password" } = {}) {
+  const one = source === "one_password";
+  const note = { kind: "secure_note", mapping: "secure_note", omissions: [] };
+  const login = { kind: "login", mapping: "review", omissions: one ? ["credentials", "history"] : ["credentials"] };
+  const unsupported = { kind: one ? "card" : "identity", mapping: "unsupported",
+    omissions: one ? ["inactive", "unsupported_type"] : ["unsupported_type"] };
+  const review = { kind: "secure_note", mapping: "review", omissions: [one ? "files" : "custom_fields"] };
+  const rows = one ? [note, login, unsupported, review] : [login, note, review, unsupported];
+  for (const kind of ["card", "identity"]) rows.push({ kind, mapping: kind, omissions: [] });
   return {
-    imported: false, preview: "a".repeat(32),
-    rows: [
-      { ordinal: 1, kind: "secure_note", mapping: "secure_note", omissions: [] },
-      { ordinal: 2, kind: "login", mapping: "review", omissions: ["credentials", "history"] },
-      { ordinal: 3, kind: "card", mapping: "unsupported", omissions: ["inactive", "unsupported_type"] },
-      { ordinal: 4, kind: "secure_note", mapping: "review", omissions: ["files"] },
-    ],
+    preview: "a".repeat(32),
+    rows: rows.map((row, i) => ({ ...row, ordinal: i + 1, imported: false })),
   };
 }
 
@@ -351,6 +354,10 @@ test("ordinary sample cannot preview and malformed decisions cannot enable impor
     plan => { plan.rows.pop(); },
     plan => { plan.preview = ""; },
     plan => { plan.imported = true; },
+    plan => { plan.rows[5].imported = "true"; },
+    plan => { plan.rows[3].imported = true; },
+    plan => { plan.rows[4].kind = "identity"; },
+    plan => { plan.rows[5].mapping = "review"; },
     plan => { plan.rows[3].mapping = "secure_note"; plan.rows[3].omissions = []; },
   ]) {
     const plan = importPlan();
@@ -361,7 +368,7 @@ test("ordinary sample cannot preview and malformed decisions cannot enable impor
     await f.client.previewImport("one_password");
     assert.equal(f.state().importPlan.phase, "error");
     assert.equal(f.state().importPlan.rows, undefined);
-    await f.client.confirmImport();
+    await f.client.confirmImport(5);
     assert.equal(f.commands.some(c => c.command === "demo_import_note"), false);
   }
 });
@@ -370,7 +377,7 @@ test("a late preview or confirmation cannot cross a close, lock or replacement s
   const stale = deferred();
   const save = deferred();
   const f = await fixture({
-    demo_import_preview: ({ source }) => source === "one_password" ? stale.promise : importPlan(),
+    demo_import_preview: ({ source }) => source === "one_password" ? stale.promise : importPlan({ source }),
     demo_import_note: () => save.promise,
   }, true);
   await f.started;
@@ -382,8 +389,8 @@ test("a late preview or confirmation cannot cross a close, lock or replacement s
   await old;
   assert.equal(f.state().importPlan, null);
   await f.client.previewImport("bitwarden");
-  const pending = f.client.confirmImport();
-  await f.client.confirmImport();
+  const pending = f.client.confirmImport(5);
+  await f.client.confirmImport(6);
   await settled();
   assert.equal(f.commands.filter(c => c.command === "demo_import_note").length, 1);
   f.revoke("timeout");
@@ -391,9 +398,298 @@ test("a late preview or confirmation cannot cross a close, lock or replacement s
   assert.equal(pendingFields.preview, "");
   assert.equal(pendingFields.session, "");
   await f.client.unlock();
-  save.resolve("session-note-" + "a".repeat(32));
+  save.resolve("session-record-" + "a".repeat(32));
   await pending;
   assert.equal(f.state().importPlan, undefined);
   assert.equal(f.state().selected, null);
   assert.equal(f.commands.some(c => c.command === "demo_select"), false);
+});
+
+test("sample login requires offline mode, explicit reveal and the current selection", async () => {
+  const login = { id: "synthetic-login", title: "Sample login", kind: "sample_login" };
+  const fields = ["Website", "Username", "Password"].map(label => ({ label, value: "test-" + label }));
+  let result = { ...login, fields, note: "" };
+  const overrides = { demo_search: () => [login], demo_reveal: () => result };
+  const live = await fixture(overrides);
+  await live.started;
+  await live.client.unlock();
+  await settled();
+  assert.equal(live.state().search, "error");
+  const f = await fixture(overrides, false, { allowNotes: true });
+  await f.started;
+  await f.client.unlock();
+  await settled();
+  await f.client.select(login.id);
+  await f.client.beginEdit();
+  f.client.requestRemoval(true);
+  await f.client.removeItem();
+  assert.equal(f.state().composer, undefined);
+  assert.equal(f.commands.some(({ command }) => ["demo_begin_edit", "demo_delete_item"].includes(command)), false);
+  assert.deepEqual(f.state().fields, []);
+  assert.equal(f.commands.some(command => command.command === "demo_reveal"), false);
+  await f.client.toggleReveal();
+  assert.deepEqual(f.state().fields, fields);
+  await f.client.select(login.id);
+  assert.deepEqual(f.state().fields, []);
+  result = { ...login, fields: fields.slice(0, 2), note: "" };
+  await f.client.toggleReveal();
+  assert.equal(f.state().reveal, "error");
+  assert.deepEqual(f.state().fields, []);
+  const delayed = deferred();
+  result = delayed.promise;
+  const pending = f.client.toggleReveal();
+  f.revoke();
+  delayed.resolve({ ...login, fields, note: "" });
+  await pending;
+  assert.equal(f.state().phase, "locked");
+  assert.deepEqual(f.state().fields, []);
+});
+
+test("edit selection, revision and delayed replies cannot cross lock", async () => {
+  const item = { id: "session-note-" + "b".repeat(32), title: "Example", kind: "secure_note" };
+  const response = { revision: "a".repeat(32), kind: item.kind, title: item.title, note: "Example body" };
+  for (const phase of ["opening", "saving", "removing", "malformed"]) {
+    const pending = deferred();
+    const loaded = [];
+    const f = await fixture({
+      demo_search: () => [item, notes[0]],
+      demo_begin_edit: () => phase === "opening" ? pending.promise :
+        phase === "malformed" ? { ...response, title: "Wrong selection" } : response,
+      demo_update_item: () => pending.promise,
+      demo_delete_item: () => pending.promise,
+    }, false, {
+      allowNotes: true, fillEdit: draft => loaded.push(draft.title),
+      readDraft: () => ({ title: "Changed", note: "Changed example" }),
+    });
+    await f.started;
+    await f.client.unlock();
+    await settled();
+    await f.client.select(notes[0].id);
+    await f.client.beginEdit();
+    assert.equal(f.commands.some(c => c.command === "demo_begin_edit"), false);
+    await f.client.select(item.id);
+    let request = f.client.beginEdit();
+    await settled();
+    if (phase === "malformed") {
+      assert.equal(f.state().composer, "error");
+      assert.deepEqual(loaded, []);
+      continue;
+    }
+    if (phase !== "opening") {
+      assert.deepEqual(loaded, ["Example"]);
+      await f.client.removeItem();
+      assert.equal(f.commands.some(c => c.command === "demo_delete_item"), false);
+      if (phase === "removing") f.client.requestRemoval(true);
+      request = phase === "removing" ? f.client.removeItem() : f.client.saveNote();
+      await settled();
+    }
+    f.revoke("timeout");
+    if (phase !== "opening") {
+      const fields = f.commands.at(-1).fields;
+      assert.equal(fields.revision, "");
+      assert.equal(fields.session, "");
+    }
+    await f.client.unlock();
+    pending.resolve(phase === "opening" ? response : phase === "saving" ? item.id : null);
+    await request;
+    assert.equal(f.state().composer, undefined);
+    assert.equal(f.state().selected, null);
+    if (phase === "opening") assert.deepEqual(loaded, []);
+  }
+});
+
+const sampleLogin = { id: "synthetic-login", title: "Sample login", kind: "sample_login" };
+const sampleCode = { code: "004201", expires_at_ms: 30000 };
+
+async function otpFixture(reply, view = {}) {
+  const f = await fixture({
+    demo_search: () => [sampleLogin, notes[0]],
+    demo_totp: reply,
+  }, true, { allowNotes: true, allowOtp: true, ...view });
+  await f.started;
+  await f.client.unlock();
+  await settled();
+  await f.client.select(sampleLogin.id);
+  return f;
+}
+
+test("one-time codes require an opted-in built-in Login and explicit reveal", async () => {
+  const disabled = await otpFixture(() => sampleCode, { allowOtp: false });
+  await disabled.client.toggleOtp();
+  assert.equal(disabled.commands.some(c => c.command === "demo_totp"), false);
+  const f = await otpFixture(() => sampleCode);
+  assert.equal(f.commands.some(c => c.command === "demo_totp"), false);
+  await f.client.select(notes[0].id);
+  await f.client.toggleOtp();
+  assert.equal(f.commands.some(c => c.command === "demo_totp"), false);
+  await f.client.select(sampleLogin.id);
+  await f.client.toggleOtp();
+  assert.deepEqual(f.commands.at(-1), {
+    command: "demo_totp", fields: { session: "synthetic-session", id: sampleLogin.id },
+  });
+  assert.equal(f.state().otp.seconds, 30);
+  assert.equal(f.state().otp.code, sampleCode.code);
+  assert.deepEqual(f.state().fields, []);
+  f.advance(1000);
+  f.client.pulse();
+  assert.equal(f.state().otp.seconds, 29);
+  await f.client.toggleOtp();
+  assert.equal(f.state().otp, undefined);
+});
+
+test("expiry clears digits without renewal, including a hide click at the boundary", async () => {
+  for (const action of ["pulse", "hide", "timer"]) {
+    let expire;
+    const f = await otpFixture(() => sampleCode, {
+      scheduleExpiry(ms, callback) {
+        assert.equal(ms, 30000);
+        expire = callback;
+      },
+    });
+    await f.client.toggleOtp();
+    for (let n = 0; n < 29; n++) {
+      f.advance(1000);
+      f.client.pulse();
+    }
+    assert.equal(f.state().otp.seconds, 1);
+    f.advance(1000);
+    if (action === "timer") expire();
+    if (action === "pulse") f.client.pulse();
+    if (action === "hide") await f.client.toggleOtp();
+    assert.equal(f.state().otp?.code, undefined);
+    assert.equal(f.commands.filter(c => c.command === "demo_totp").length, 1);
+  }
+});
+
+test("clock rollback locks the vault and delayed code results cannot cross state changes", async () => {
+  for (const change of ["rollback", "hide", "reselect", "search", "details", "lock", "expiry"]) {
+    const gate = deferred();
+    const f = await otpFixture(() => gate.promise);
+    const pending = f.client.toggleOtp();
+    if (change === "rollback") f.advance(-1);
+    if (change === "hide") await f.client.toggleOtp();
+    if (change === "reselect") await f.client.select(sampleLogin.id);
+    if (change === "search") await f.client.search("");
+    if (change === "details") await f.client.toggleReveal();
+    if (change === "lock") f.revoke();
+    if (change === "expiry") {
+      for (let n = 0; n < 30; n++) { f.advance(1000); f.client.pulse(); }
+    }
+    gate.resolve(sampleCode);
+    await pending;
+    assert.equal(f.state().otp?.code, undefined);
+    if (change === "rollback") assert.equal(f.state().phase, "locked");
+  }
+});
+
+test("reject malformed, extra, off-period or expired replies without rendering diagnostics", async () => {
+  let reply;
+  const f = await otpFixture(() => reply);
+  for (reply of [
+    null, { ...sampleCode, extra: "private" }, { ...sampleCode, code: 123456 },
+    { ...sampleCode, code: "12345" }, { ...sampleCode, code: "1234567" },
+    { ...sampleCode, code: "<b>42" }, { ...sampleCode, code: "１２３４５６" },
+    ...[0, -30000, 29999, 60000, "30000", NaN].map(expires_at_ms => ({ ...sampleCode, expires_at_ms })),
+  ]) {
+    await f.client.toggleOtp();
+    assert.deepEqual(f.state().otp, { phase: "error" });
+  }
+});
+
+test("a superseded expiry callback cannot clear a new display, and rollback purges it", async () => {
+  const timers = [];
+  const f = await otpFixture(() => sampleCode, {
+    scheduleExpiry(ms, callback) {
+      const timer = { callback, canceled: false };
+      timers.push(timer);
+      return () => { timer.canceled = true; };
+    },
+  });
+  await f.client.toggleOtp();
+  await f.client.toggleOtp();
+  assert.equal(timers[0].canceled, true);
+  await f.client.toggleOtp();
+  timers[0].callback();
+  assert.equal(f.state().otp.phase, "visible");
+  f.advance(1000);
+  f.client.pulse();
+  f.advance(-1);
+  f.client.pulse();
+  assert.equal(f.state().phase, "locked");
+  assert.equal(f.state().otp, undefined);
+  assert.equal(timers[1].canceled, true);
+});
+
+test("guide rejects extra identifiers, blocks hidden preview actions and drops late replies", async () => {
+  const late = deferred();
+  let response = {
+    categories: Array.from({length: 24}, (_, i) => ({ label: "Example " + i, action: "Check",
+      display: "None", creation: "None", preservation: "None", backend: "None" })),
+    checks: Array.from({length: 6}, (_, i) => ({ label: "Check " + i, action: "Verify" })),
+  };
+  response.categories[0].source_id = "forbidden";
+  const f = await fixture({ demo_import_preview: importPlan, demo_import_guide: () => response }, true);
+  await f.started;
+  await f.client.unlock();
+  await f.client.previewImport("bitwarden");
+  await f.client.showGuide();
+  assert.equal(f.state().importPlan.guide.phase, "error");
+  assert.doesNotMatch(JSON.stringify(f.state()), /forbidden/);
+  await f.client.confirmImport(5);
+  await f.client.previewImport("one_password");
+  assert.equal(f.commands.some(c => c.command === "demo_import_note"), false);
+  f.client.backToPreview();
+  assert.equal(f.state().importPlan.source, "bitwarden");
+  delete response.categories[0].source_id;
+  const valid = response;
+  response = late.promise;
+  const pending = f.client.showGuide();
+  await settled();
+  f.revoke("timeout");
+  late.resolve(valid);
+  await pending;
+  assert.equal(f.state().importPlan, undefined);
+});
+
+test("only the selected source and an available ordinal can be confirmed", async () => {
+  for (const source of ["one_password", "bitwarden"]) {
+    const plan = importPlan({ source });
+    plan.rows[4].imported = true;
+    const sent = [];
+    const f = await fixture({
+      demo_import_preview: () => plan,
+      demo_import_note: args => { sent.push({ ...args }); return "session-note-" + "a".repeat(32); },
+    }, true);
+    await f.started;
+    await f.client.unlock();
+    await f.client.previewImport(source);
+    for (const ordinal of [undefined, null, "6", 0, 3, 4, 5, 7, NaN, source === "one_password" ? 2 : 1]) {
+      await f.client.confirmImport(ordinal);
+    }
+    assert.deepEqual(sent, []);
+    await f.client.confirmImport(6);
+    assert.deepEqual(sent, [{ session: "synthetic-session", source, preview: plan.preview, ordinal: 6 }]);
+    assert.equal(f.state().importPlan.phase, "unconfirmed");
+    await f.client.confirmImport(6);
+    assert.equal(sent.length, 1);
+  }
+});
+
+test("replacing a source invalidates delayed decisions before confirmation", async () => {
+  const delay = deferred();
+  const f = await fixture({
+    demo_import_preview: args => args.source === "bitwarden" ? importPlan(args) : delay.promise,
+  }, true);
+  await f.started;
+  await f.client.unlock();
+  const old = f.client.previewImport("one_password");
+  await settled();
+  const fresh = f.client.previewImport("bitwarden");
+  await f.client.confirmImport(5);
+  delay.resolve(importPlan());
+  await Promise.all([old, fresh]);
+  await f.client.confirmImport(1);
+  assert.equal(f.state().importPlan.source, "bitwarden");
+  assert.equal(f.state().importPlan.phase, "ready");
+  assert.equal(f.commands.some(c => c.command === "demo_import_note"), false);
 });

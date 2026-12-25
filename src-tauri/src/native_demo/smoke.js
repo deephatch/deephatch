@@ -1,6 +1,7 @@
 // Fixed scenario evaluated only by the opt-in native-demo-smoke feature.
 (async () => {
   const live = window.__DEEPHATCH_LOCAL__ === true;
+  const initialCount = live ? 5 : 6;
   // This is a request marker, never the fixture password. Only the separate
   // smoke executable can use it to read the test password natively.
   const marker = "local-smoke-request";
@@ -33,6 +34,7 @@
     byId("item-id").textContent === "" && byId("detail-title").textContent === "" &&
     byId("note-body").hidden && byId("note-body").textContent === "" &&
     byId("revealed-content").hidden && !byId("item-fields").childElementCount &&
+    byId("otp-card").hidden && !byId("otp-code").textContent && !byId("otp-countdown").textContent &&
     (!live || byId("password").value === "");
   const open = async () => {
     if (live) {
@@ -44,13 +46,14 @@
     } else {
       byId("unlock").click();
     }
-    await waitFor(() => !byId("workspace").hidden && rows().length === 5);
+    await waitFor(() => !byId("workspace").hidden && rows().length === initialCount);
   };
   let stage = "required DOM";
   try {
     const controls = [
       "gate", "workspace", "lock", "unlock", "items", "search", "item-id",
       "detail-title", "note-body", "reveal", "revealed-content", "item-fields",
+      "otp-card", "otp-code", "otp-toggle", "otp-countdown",
     ];
     await waitFor(() => controls.every((id) => byId(id)));
 
@@ -79,11 +82,42 @@
     stage = "reveal";
     const fields = byId("item-fields");
     const reveal = byId("reveal");
+    const logins = rows().filter(row => row.dataset.item === "synthetic-login");
+    assert(logins.length === (live ? 0 : 1));
+    if (!live) {
+      logins[0].click();
+      await waitFor(() => byId("item-id").textContent === "synthetic-login");
+      assert(byId("edit-item").hidden && !byId("login-mask").hidden && !fields.childElementCount &&
+        reveal.textContent === "Reveal login and password");
+      reveal.click();
+      await waitFor(() => fields.querySelectorAll("dd").length === 3);
+      assert(byId("login-mask").hidden && !fields.querySelector("a, input") &&
+        fields.lastElementChild.textContent && reveal.textContent === "Hide login and password");
+      reveal.click();
+      assert(!fields.childElementCount && !byId("login-mask").hidden);
+      stage = "otp";
+      const enabled = window.__DEEPHATCH_OTP__ === true;
+      assert(byId("otp-card").hidden === !enabled && !byId("otp-code").textContent);
+      if (enabled) {
+        // Avoid crossing a time window during the quick reveal/hide check.
+        if (Date.now() % 30000 > 29000) await waitFor(() => Date.now() % 30000 < 2000);
+        const toggle = byId("otp-toggle");
+        toggle.focus();
+        toggle.click();
+        await waitFor(() => /^[0-9]{6}$/.test(byId("otp-code").textContent));
+        assert(document.activeElement === toggle && byId("otp-countdown").textContent &&
+          !fields.childElementCount && !byId("login-mask").hidden);
+        toggle.click();
+        assert(!byId("otp-code").textContent && !byId("otp-countdown").textContent);
+      }
+      stage = "reveal";
+    }
     for (const kind of ["card", "identity"]) {
       const row = rows().find(item => item.querySelector(".item-title").textContent === "Sample " + kind);
       row.click();
       await waitFor(() => byId("item-id").textContent === row.dataset.item);
-      assert(!fields.childElementCount && reveal.textContent === "Reveal " + kind + " details");
+      assert(byId("edit-item").hidden);
+      assert(byId("otp-card").hidden && !fields.childElementCount && reveal.textContent === "Reveal " + kind + " details");
       reveal.click();
       await waitFor(() => reveal.getAttribute("aria-expanded") === "true");
       assert(byId("note-body").hidden && !byId("note-body").textContent);
@@ -146,7 +180,7 @@
 
     if (window.__DEEPHATCH_QUICK__) {
       byId("quick-access").click();
-      await waitFor(() => document.activeElement === search && rows().length === 5);
+      await waitFor(() => document.activeElement === search && rows().length === initialCount);
       assert(!search.value && byId("note-body").hidden && !byId("note-body").textContent);
     }
 
@@ -170,7 +204,7 @@
       byId("draft-title").value = "Synthetic session item";
       byId("draft-note").value = "Synthetic ephemeral body";
       byId("save-note").click();
-      await waitFor(() => !byId("composer").open && rows().length === 6 &&
+      await waitFor(() => !byId("composer").open && rows().length === initialCount + 1 &&
         byId("detail-title").textContent === "Synthetic session item");
       const created = byId("item-id").textContent;
       assert(created.startsWith("session-note-") && document.activeElement.dataset.item === created);
@@ -182,12 +216,38 @@
       await waitFor(() => !byId("note-card").hidden);
       byId("reveal").click();
       await waitFor(() => byId("note-body").textContent === "Synthetic ephemeral body");
+      stage = "edit";
+      const edit = async () => {
+        assert(!byId("edit-item").hidden);
+        byId("edit-item").click();
+        await waitFor(() => byId("composer").open && !byId("remove-item").hidden);
+        assert(byId("draft-kind").disabled && document.activeElement === byId("draft-title"));
+        assert(!fields.childElementCount && byId("note-body").hidden && !byId("note-body").textContent);
+      };
+      const update = async (id, value) => {
+        byId("draft-title").value = value;
+        byId("save-note").click();
+        await waitFor(() => !byId("composer").open && byId("detail-title").textContent === value);
+        assert(draftEmpty() && byId("item-id").textContent === id && document.activeElement.dataset.item === id);
+        assert(!fields.childElementCount && byId("note-body").hidden && !search.value);
+      };
+      await edit();
+      assert(byId("draft-note").value === "Synthetic ephemeral body");
+      byId("draft-note").value = "Updated example";
+      await update(created, "Updated session item");
+      reveal.click();
+      await waitFor(() => byId("note-body").textContent === "Updated example");
+      await edit();
+      byId("cancel-note").click();
+      await waitFor(() => !byId("composer").open && document.activeElement === byId("edit-item"));
+      assert(draftEmpty() && byId("note-body").hidden);
       for (const [kind, draft, expected] of [
         ["card", { holder: "Example Tester", digits: "0123", month: "08", year: "2030" },
           ["Example Tester", "0000000000000123", "08", "2030"]],
         ["identity", { first: "Example", last: "Tester", alias: "practice" },
           ["Example", "Tester", "practice@example.invalid"]],
       ]) {
+        stage = "create";
         byId("new-note").click();
         assert(byId("composer").open && draftEmpty());
         chooseType(kind);
@@ -199,7 +259,7 @@
           input.value = value;
         }
         byId("save-note").click();
-        await waitFor(() => !byId("composer").open && rows().length === 7 + addedRecords.length &&
+        await waitFor(() => !byId("composer").open && rows().length === initialCount + 2 + addedRecords.length &&
           byId("detail-title").textContent === title);
         const id = byId("item-id").textContent;
         assert(id.startsWith("session-record-") && document.activeElement.dataset.item === id);
@@ -210,7 +270,25 @@
         const values = [...fields.querySelectorAll("dd")].map(node => node.textContent);
         assert(!fields.hidden && values.length === expected.length && expected.every(value => values.includes(value)));
         assert(byId("note-body").hidden && !byId("note-body").textContent);
+        stage = "edit";
+        await edit();
+        for (const [key, value] of Object.entries(draft)) assert(byId("draft-" + key).value === value);
+        const card = kind === "card";
+        byId(card ? "draft-digits" : "draft-alias").value = card ? "3210" : "revised";
+        await update(id, "Updated session item " + kind);
+        reveal.click();
+        await waitFor(() => fields.textContent.includes(card ? "0000000000003210" : "revised@example.invalid"));
       }
+      stage = "delete";
+      await edit();
+      byId("remove-item").click();
+      assert(document.activeElement === byId("keep-item") && byId("note-form").hidden);
+      byId("keep-item").click();
+      assert(byId("draft-alias").value === "revised");
+      byId("remove-item").click();
+      byId("confirm-remove").click();
+      await waitFor(() => !byId("composer").open && rows().length === initialCount + 2 && document.activeElement === search);
+      assert(draftEmpty() && rows().every(row => row.dataset.item !== addedRecords[1]));
       if (importing) {
         stage = "import";
         const source = byId("import-source");
@@ -221,12 +299,29 @@
             source.value = key;
             source.dispatchEvent(new Event("change"));
           }
-          await waitFor(() => byId("import-rows").childElementCount === 4);
+          await waitFor(() => byId("import-rows").childElementCount === 6);
           assert(byId("note-body").hidden && !byId("note-body").textContent && !fields.childElementCount);
         };
         for (const [key, name] of [["one_password", "1Password"], ["bitwarden", "Bitwarden"]]) {
           await openPreview(key);
-          assert(!confirm.disabled && byId("import-status").textContent.includes("3 omitted"));
+          assert(confirm.disabled && byId("import-status").textContent.includes("3 omitted"));
+          const choices = () => [...byId("import-rows").querySelectorAll("input[type=radio]")];
+          const note = key === "one_password" ? "1" : "2";
+          assert(choices().map(input => input.value).join() === [note, "5", "6"].join());
+          byId("open-guide").click();
+          const picker = byId("guide-category");
+          await waitFor(() => picker.options.length === 24 && document.activeElement === picker);
+          const checks = byId("guide-checks");
+          assert(confirm.disabled && checks.querySelectorAll("h4").length === 6);
+          assert(checks.textContent.includes("Credential Exchange") && checks.textContent.includes("authenticator"));
+          picker.selectedIndex = 23;
+          picker.dispatchEvent(new Event("change"));
+          assert(picker.value === "Unknown category" && byId("guide-detail").textContent.includes("Unclassified"));
+          byId("guide-back").click();
+          assert(document.activeElement === byId("open-guide") && !picker.options.length && !checks.textContent);
+          assert(source.value === key && confirm.disabled);
+          choices()[0].click();
+          assert(!confirm.disabled);
           confirm.click();
           await waitFor(() => byId("detail-title").textContent === name + " sample note");
           assert(document.activeElement.dataset.item === byId("item-id").textContent);
@@ -234,7 +329,21 @@
           byId("reveal").click();
           await waitFor(() => byId("note-body").textContent === "Synthetic " + name + " note for this session only.");
           await openPreview(key);
-          assert(confirm.disabled && byId("import-status").textContent.includes("Already added"));
+          const one = key === "one_password";
+          for (const [ordinal, kind, value] of [
+            ["5", "card", "000000000000" + (one ? "1405" : "2607")],
+            ["6", "identity", (one ? "ada" : "robin") + "-sample@example.invalid"],
+          ]) {
+            assert(confirm.disabled && choices()[0].value === ordinal);
+            choices()[0].click();
+            confirm.click();
+            await waitFor(() => byId("detail-title").textContent === name + " sample " + kind);
+            assert(!fields.childElementCount && document.activeElement.dataset.item === byId("item-id").textContent);
+            reveal.click();
+            await waitFor(() => fields.textContent.includes(value));
+            await openPreview(key);
+          }
+          assert(confirm.disabled && !choices().length && byId("import-status").textContent.includes("All 3"));
           byId("import-close").click();
         }
       }
@@ -259,13 +368,13 @@
       const afterLock = await core.invoke("demo_search", { session, query: "session item" });
       assert(afterLock.length === 0);
       const fresh = await core.invoke("demo_search", { session, query: "" });
-      assert(fresh.length === 5 && fresh.every(row => !addedRecords.includes(row.id)));
+      assert(fresh.length === initialCount && fresh.every(row => !addedRecords.includes(row.id)));
       if (importing) {
         stage = "stale preview";
         assert((await core.invoke("demo_search", { session, query: "sample note" })).length === 0);
         for (const source of ["one_password", "bitwarden"]) {
           const preview = await core.invoke("demo_import_preview", { session, source });
-          assert(preview.imported === false);
+          assert(preview.rows.length === 6 && preview.rows.every(row => row.imported === false));
         }
       }
     }

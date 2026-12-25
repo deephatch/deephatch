@@ -936,3 +936,152 @@ fn ambiguous_type_metadata_is_counted_beyond_the_review_window() {
     assert_eq!(plan.candidates.count(Field::LoginUsername), 0);
     assert!(!format!("{plan:?}").contains("sentinel-"));
 }
+
+#[test]
+fn category_inventory_keeps_known_unmapped_types_and_does_not_guess_ids() {
+    use deephatch_import_preview::{
+        LossCode,
+        coverage::{CATEGORIES, Category},
+        plan_1pux,
+    };
+    let mut inputs: Vec<_> = CATEGORIES.iter().filter_map(|row| row.source_id).collect();
+    inputs.extend([
+        "115",
+        "Crypto Wallet",
+        "custom",
+        "sentinel-custom-identifier",
+        "1",
+        "001 ",
+    ]);
+    let items: Vec<_> = inputs
+        .iter()
+        .map(|id| {
+            serde_json::json!({
+                "categoryUuid": id, "state": "active", "overview": {"title":"sentinel-title"}
+            })
+        })
+        .collect();
+    let data = serde_json::json!({"accounts":[{"vaults":[{"items":items}]}]});
+    let report = plan_1pux(&with_data(data.to_string().as_bytes())).unwrap();
+    assert_eq!(report.preview.items.unclassified, 6);
+    assert_eq!(report.preview.warnings.items_unknown_category, 6);
+    assert_eq!(report.preview.items.count(Category::CryptoWallet), 0);
+    assert_eq!(report.preview.items.count(Category::Custom), 0);
+    assert_eq!(report.preview.items.count(Category::Unknown), 6);
+    assert_eq!(report.items.len(), 27);
+    for (row, id) in report.items.iter().zip(inputs) {
+        assert_eq!(row.category, Category::from_source_id(id));
+        if row.category != Category::Unknown {
+            assert_eq!(report.preview.items.count(row.category), 1);
+        }
+        let mapped = matches!(id, "001" | "003");
+        assert_eq!(row.target.is_some(), mapped);
+        assert_eq!(
+            row.losses.count(LossCode::UnsupportedCategory),
+            usize::from(!mapped)
+        );
+    }
+    assert!(!format!("{report:?}").contains("sentinel"));
+}
+
+#[test]
+fn mixed_security_markers_raise_review_without_exposing_values_or_promising_passkeys() {
+    use deephatch_import_preview::{LossCode as L, coverage::PasskeyEvidence, plan_1pux};
+    let archive = with_data(br#"{"accounts":[{"vaults":[{"items":[
+        {"categoryUuid":"001","state":"active","details":{"sections":[{"fields":[
+            {"value":{"totp":"sentinel-otp"}},
+            {"value":{"recoveryCodes":["sentinel-codes"],"passkey":{"privateKey":"sentinel-pk"}}},
+            {"value":{"sshKey":"sentinel-private"},"value":{"passkey":null}},
+            {"value":{"otp":"sentinel-otp","totp":"sentinel-otp"}}
+        ]}],"passwordHistory":[{"value":"sentinel-old"}]}},
+        {"categoryUuid":"114","state":"active","details":{"documentAttributes":{"name":"sentinel-doc"}}}
+    ]}]}]}"#);
+    let report = plan_1pux(&archive).unwrap();
+    assert_eq!(report.passkey_evidence(), PasskeyEvidence::MarkerOnly);
+    assert_eq!(report.losses.count(L::OtpDeferred), 2);
+    assert_eq!(report.losses.count(L::RecoveryCodesDeferred), 1);
+    assert_eq!(report.losses.count(L::PasskeyDeferred), 2);
+    assert_eq!(report.losses.count(L::SshKeyDeferred), 1);
+    assert_eq!(report.losses.count(L::SshKeyMaterialMissing), 1);
+    assert_eq!(report.losses.count(L::DocumentMetadataDeferred), 1);
+    assert_eq!(report.losses.count(L::PasswordHistoryDeferred), 1);
+    assert!(report.losses.count(L::UnmappedSectionField) >= 3);
+    assert!(report.items.iter().all(|row| row.target.is_none()));
+    assert!(!format!("{report:?}").contains("sentinel"));
+    assert_eq!(
+        deephatch_import_preview::LossReport::default().passkey_evidence(),
+        PasskeyEvidence::NotEstablished
+    );
+}
+
+#[test]
+fn hotp_is_an_additional_warning_per_field_even_for_repeated_or_mixed_values() {
+    use deephatch_import_preview::{LossCode as L, plan_1pux};
+    let archive = with_data(br#"{"accounts":[{"vaults":[{"items":[
+        {"categoryUuid":"001","state":"active","details":{"sections":[{"fields":[
+            {"value":{"totp":"otpauth://hotp/sentinel?secret=sentinel&counter=987654321"}},
+            {"value":{"otp":" OTPAUTH:\/\/H\u004ftp/sentinel "}},
+            {"value":{"otp":"otpauth://totp/sentinel","otp":"otpauth://hotp/sentinel","totp":"otpauth://hotp/sentinel"}},
+            {"value":{"otp":"otpauth://hotp"},"value":{"passkey":null}},
+            {"value":{"otp":"otpauth://hotp?counter=sentinel"}}
+        ]}]}},
+        {"categoryUuid":"003","state":"archived","details":{"sections":[{"fields":[
+            {"value":{"totp":"otpauth://hotp/sentinel#fragment"}}
+        ]}]}}
+    ]}]}]}"#);
+    let report = plan_1pux(&archive).unwrap();
+    assert_eq!(report.losses.count(L::HotpDeferred), 6);
+    assert_eq!(report.losses.count(L::OtpDeferred), 6);
+    assert_eq!(report.items[0].losses.count(L::HotpDeferred), 5);
+    assert_eq!(report.items[1].losses.count(L::HotpDeferred), 1);
+    assert_eq!(report.losses.count(L::UnmappedSectionField), 2);
+    assert_eq!(report.losses.count(L::PasskeyDeferred), 1);
+    assert!(report.items.iter().all(|row| row.target.is_none()));
+    let actions: Vec<_> = report
+        .losses
+        .iter()
+        .map(|(code, _)| code.action())
+        .collect();
+    let output = format!("{report:?} {actions:?}");
+    for marker in ["sentinel", "987654321", "otpauth:", "secret="] {
+        assert!(!output.contains(marker));
+    }
+    let action = L::HotpDeferred.action();
+    for instruction in [
+        "unsupported",
+        "authoritative counter",
+        "synchronization",
+        "re-enroll",
+    ] {
+        assert!(action.contains(instruction));
+    }
+    assert!(L::OtpDeferred.action().contains("HOTP"));
+}
+
+#[test]
+fn no_hotp_inference_from_counter_parameters_labels_free_text_or_malformed_values() {
+    use deephatch_import_preview::{LossCode as L, plan_1pux};
+    let archive = with_data(
+        br#"{"accounts":[{"vaults":[{"items":[
+        {"categoryUuid":"001","state":"active","details":{"sections":[{"fields":[
+            {"value":{"otp":"otpauth://totp/hotp?counter=9&issuer=hotp"}},
+            {"value":{"otp":"otpauth://hotp.example/sentinel"}},
+            {"value":{"otp":"otpauth://hotp@elsewhere/sentinel"}},
+            {"value":{"otp":"otpauth://hotp2/sentinel"}},
+            {"value":{"otp":"otpauth://hot\u00e9/sentinel"}},
+            {"value":{"otp":"sentinel otpauth://hotp/sentinel"}},
+            {"value":{"totp":null}},
+            {"value":{"otp":{"counter":9,"label":"otpauth://hotp/sentinel"}}},
+            {"value":{"otp":["otpauth://hotp/sentinel"]}},
+            {"value":{"string":"otpauth://hotp/sentinel"}},
+            {"value":{"concealed":"otpauth://hotp/sentinel"}}
+        ]}]}}
+    ]}]}]}"#,
+    );
+    let report = plan_1pux(&archive).unwrap();
+    assert_eq!(report.losses.count(L::HotpDeferred), 0);
+    assert_eq!(report.losses.count(L::OtpDeferred), 9);
+    assert_eq!(report.losses.count(L::UnmappedSectionField), 2);
+    assert_eq!(report.losses.count(L::ConcealedFieldDeferred), 1);
+    assert!(!format!("{report:?}").contains("sentinel"));
+}

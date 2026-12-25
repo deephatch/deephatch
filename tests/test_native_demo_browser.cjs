@@ -37,6 +37,7 @@ test("packaged renderer supports keyboard selection and clears the DOM on lock",
         { id: "synthetic-card", title: "Sample card", kind: "card" },
         { id: "synthetic-note-unicode", title: "Café 東京 🐣", kind: "secure_note" },
         { id: "synthetic-identity", title: "Sample identity", kind: "identity" },
+        { id: "synthetic-login", title: "Sample login", kind: "sample_login" },
       ];
       let selected;
       let resolveReveal;
@@ -50,6 +51,13 @@ test("packaged renderer supports keyboard selection and clears the DOM on lock",
           }
           if (command === "demo_select") selected = rows.find(row => row.id === fields.id);
           if (command === "demo_reveal") {
+            if (selected.kind === "sample_login") {
+              return { ...selected, note: "", fields: [
+                { label: "Website", value: "https://demo.invalid" },
+                { label: "Username", value: "sample-user" },
+                { label: "Password", value: "sample-pass" },
+              ] };
+            }
             const detail = selected.kind === "secure_note"
               ? { ...selected, note: "Synthetic detail for " + selected.id, fields: [] }
               : { ...selected, note: "", fields: selected.kind === "card"
@@ -109,6 +117,7 @@ test("packaged renderer supports keyboard selection and clears the DOM on lock",
     await page.keyboard.press("Space");
     await page.getByText("<b>Sample name</b>", { exact: true }).waitFor();
     assert.equal(await page.locator("#item-fields b").count(), 0);
+    assert.equal(await page.locator("#edit-item").isHidden(), true);
     await page.keyboard.press("Enter");
     assert.doesNotMatch(await page.locator("body").textContent(), /Sample name/);
     await page.keyboard.press("Enter");
@@ -123,7 +132,32 @@ test("packaged renderer supports keyboard selection and clears the DOM on lock",
     await page.getByRole("button", { name: "Reveal identity details" }).click();
     await page.getByText("No identity details are available for this item.").waitFor();
     assert.equal(await page.locator("#item-fields").textContent(), "");
+    await query.fill("login");
+    await list.getByText("Sample login").waitFor();
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await page.locator("#login-mask").waitFor();
+    assert.equal(await page.locator("#otp-card").isHidden(), true);
+    assert.equal(await page.locator("#edit-item").isHidden(), true);
+    const hiddenLogin = async () => {
+      assert.doesNotMatch(await page.locator("body").textContent(), /demo\.invalid|sample-user|sample-pass/);
+      assert.doesNotMatch(await page.locator("body").ariaSnapshot(), /demo\.invalid|sample-user|sample-pass/);
+    };
+    await hiddenLogin();
+    await page.keyboard.press("Tab");
+    assert.equal(await focused.innerText(), "Reveal login and password");
+    await page.keyboard.press("Enter");
+    await page.getByText("sample-pass", { exact: true }).waitFor();
+    assert.equal(await page.locator("#item-fields a, #item-fields input").count(), 0);
+    assert.deepEqual(await page.locator("#item-fields dd").allTextContents(),
+      ["https://demo.invalid", "sample-user", "sample-pass"]);
+    assert.equal(await focused.innerText(), "Hide login and password");
+    await page.keyboard.press("Space");
+    await hiddenLogin();
+    await page.keyboard.press("Enter");
+    await page.getByText("sample-pass", { exact: true }).waitFor();
     await query.fill("absent");
+    await hiddenLogin();
     await page.getByText("No items match this search.").waitFor();
     await page.setViewportSize({ width: 450, height: 650 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 450);
@@ -412,11 +446,33 @@ test("sample item composer validates, selects, masks and purges on lock", { skip
       window.__DEEPHATCH_SAMPLE_NOTES__ = true;
       let saved;
       window.creates = 0;
+      window.removed = 0;
+      let revision;
       window.__TAURI__ = {
         event: { listen: async () => {} },
         core: { async invoke(command, fields) {
           if (command === "demo_unlock") return { session: "sample" };
           if (command === "demo_lock") saved = undefined;
+          if (command === "demo_begin_edit") {
+            revision = "c".repeat(32);
+            return { revision, title: saved.title, kind: saved.kind, ...(saved.record
+              ? { record: { ...saved.record } } : { note: saved.note }) };
+          }
+          if (["demo_update_item", "demo_cancel_edit", "demo_delete_item"].includes(command)) {
+            if (!revision || fields.revision !== revision || fields.id !== saved.id) throw new Error("stale");
+            revision = null;
+            if (command === "demo_cancel_edit") return null;
+            if (command === "demo_delete_item") {
+              if (fields.confirm !== true) throw new Error("unconfirmed");
+              window.removed++;
+              saved = undefined;
+              return null;
+            }
+            saved.title = fields.title;
+            if (fields.record) saved.record = { ...fields.record };
+            else saved.note = fields.note;
+            return saved.id;
+          }
           if (command === "demo_create_record") {
             window.creates++;
             const { kind, digits, alias } = fields.record;
@@ -428,7 +484,7 @@ test("sample item composer validates, selects, masks and purges on lock", { skip
             const field = kind === "card"
               ? { label: "Number", value: "000000000000" + digits }
               : { label: "Email", value: alias + "@example.invalid" };
-            saved = { title: fields.title, kind, id: "session-record-" + "a".repeat(32), note: "", fields: [field] };
+            saved = { title: fields.title, kind, record: { ...fields.record }, id: "session-record-" + "a".repeat(32), note: "", fields: [field] };
             return saved.id;
           }
           if (command === "demo_create_note") {
@@ -485,12 +541,32 @@ test("sample item composer validates, selects, masks and purges on lock", { skip
     assert.doesNotMatch(await page.locator("body").textContent(), /Synthetic <b>/);
     await button("Reveal note").click();
     await page.getByText("Synthetic <b>contents</b>", { exact: true }).waitFor();
-    await add.click();
+    const edit = button("Edit item");
+    const save = button("Save changes");
+    const remove = button("Remove…");
+    await page.keyboard.press("Tab");
+    assert.equal(await edit.evaluate(el => el === document.activeElement), true);
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => document.activeElement.id === "draft-title" && !document.activeElement.readOnly);
+    assert.equal(await note.inputValue(), "Synthetic <b>contents</b>");
+    assert.equal(await page.locator("#note-body").textContent(), "");
+    await title.fill("Edited title");
+    await note.fill("Revised example");
+    await save.click();
+    await page.getByRole("heading", { name: "Edited title" }).waitFor();
+    assert.equal(await page.locator("#items button[aria-pressed=true]").evaluate(el => el === document.activeElement), true);
+    await draftGone();
+    await button("Reveal note").click();
+    await page.getByText("Revised example", { exact: true }).waitFor();
+    await edit.click();
     await note.fill("Discard on lock");
+    await button("Remove…").click();
+    await button("Keep editing").waitFor();
     await page.keyboard.press("Escape");
     await open.waitFor();
     await draftGone();
-    assert.doesNotMatch(await page.locator("body").textContent(), /Synthetic title|Synthetic <b>/);
+    assert.equal(await page.locator("#remove-help").textContent(), "");
+    assert.doesNotMatch(await page.locator("body").textContent(), /Edited title|Revised example|Discard on lock/);
     await open.click();
     await add.click();
     const type = page.getByLabel("Item type");
@@ -519,6 +595,17 @@ test("sample item composer validates, selects, masks and purges on lock", { skip
     assert.doesNotMatch(await page.locator("body").textContent(), /0000000000000123/);
     await button("Reveal card details").click();
     await page.getByText("0000000000000123", { exact: true }).waitFor();
+    await edit.click();
+    await remove.waitFor();
+    assert.equal(await digits.inputValue(), "0123");
+    assert.equal(await type.isDisabled(), true);
+    await digits.fill("1");
+    await save.click();
+    assert.match(await page.getByRole("alert").textContent(), /four digits/);
+    await button("Cancel").click();
+    await page.waitForFunction(() => document.activeElement.id === "edit-item");
+    await assertClean();
+    assert.equal(await page.locator("#item-fields").textContent(), "");
     await add.click();
     await type.selectOption("card");
     await digits.fill("4321");
@@ -537,6 +624,20 @@ test("sample item composer validates, selects, masks and purges on lock", { skip
     assert.doesNotMatch(await page.locator("body").textContent(), /invented@example.invalid/);
     await button("Reveal identity details").click();
     await page.getByText("invented@example.invalid", { exact: true }).waitFor();
+    await edit.click();
+    await remove.click();
+    assert.equal(await button("Keep editing").evaluate(el => el === document.activeElement), true);
+    assert.equal(await page.getByRole("dialog").evaluate(el => el.scrollWidth <= el.clientWidth), true);
+    await page.keyboard.press("Enter");
+    assert.equal(await alias.inputValue(), "invented");
+    assert.equal(await page.evaluate(() => window.removed), 0);
+    await remove.click();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => document.activeElement.id === "search" && window.removed === 1);
+    await assertClean();
+    assert.equal(await page.locator("#items li").count(), 0);
+    assert.doesNotMatch(await page.locator("body").textContent(), /Fictional contact|invented@example.invalid/);
     await add.click();
     await type.selectOption("identity");
     await alias.fill("discard");
@@ -573,7 +674,7 @@ test("sample item composer validates, selects, masks and purges on lock", { skip
   }
 });
 
-test("opt-in sample preview imports only confirmed notes, once per source", { skip: !playwright }, async () => {
+test("opt-in sample preview imports only selected items, once per source and ordinal", { skip: !playwright }, async () => {
   const browser = await require(playwright).chromium.launch();
   try {
     const context = await browser.newContext({ offline: true, viewport: { width: 800, height: 600 } });
@@ -603,23 +704,46 @@ test("opt-in sample preview imports only confirmed notes, once per source", { sk
           if (command === "demo_lock") { rows = []; window.additions = []; return; }
           if (command === "demo_search") return rows.filter(row => row.title.includes(fields.query));
           const one = fields.source === "one_password";
+          if (command === "demo_import_guide") {
+            if (Object.keys(fields).length !== 1 || fields.session !== "synthetic") throw new Error("bad scope");
+            return {
+              categories: [...Array.from({ length: 22 }, (_, i) => "Category " + (i + 1)), "Custom category", "Unknown category"]
+                .map(label => ({ label, display: "Sample", creation: "Planned", preservation: "Manual review",
+                  backend: "Check destination support", action: "Review " + label })),
+              checks: ["One-time passwords", "Passkeys", "Attachments", "Recovery codes", "SSH keys", "Password history"]
+                .map(label => ({ label, action: "Check this before removing the original." })),
+            };
+          }
           if (command === "demo_import_preview") {
-            const imported = window.additions.includes(fields.source);
+            const imported = window.additions.filter(key => key.startsWith(fields.source + ":")).length === 3;
             const preview = imported ? "" : (one ? "a" : "b").repeat(32);
             expected = { session: "synthetic", source: fields.source, preview };
             const note = { kind: "secure_note", mapping: "secure_note", omissions: [] };
-            const login = { kind: "login", mapping: "review", omissions: ["credentials"] };
-            const unsupported = { kind: "identity", mapping: "unsupported", omissions: one ? ["unsupported_type"] : ["inactive", "unsupported_type"] };
+            const login = { kind: "login", mapping: "review", omissions: one ? ["credentials", "history"] : ["credentials"] };
+            const unsupported = { kind: one ? "card" : "identity", mapping: "unsupported",
+              omissions: one ? ["inactive", "unsupported_type"] : ["unsupported_type"] };
             const review = { kind: "secure_note", mapping: "review", omissions: [one ? "files" : "custom_fields"] };
-            return { imported, preview, rows: (one ? [note, login, unsupported, review] : [login, note, review, unsupported])
-              .map((row, i) => ({ ordinal: i + 1, ...row })) };
+            const decisions = one ? [note, login, unsupported, review] : [login, note, review, unsupported];
+            for (const kind of ["card", "identity"]) decisions.push({ kind, mapping: kind, omissions: [] });
+            return { preview, rows: decisions.map((row, i) => ({
+              ordinal: i + 1, ...row, imported: window.additions.includes(fields.source + ":" + (i + 1)),
+            })) };
+          }
+          if (command === "demo_reveal") {
+            const row = rows.find(row => row.id === fields.id);
+            return { ...row, note: "", fields: [{ label: "Name", value: "Private " + row.kind }] };
           }
           if (command === "demo_import_note") {
-            if (!expected.preview || JSON.stringify(expected) !== JSON.stringify(fields)) throw new Error("wrong preview");
-            window.additions.push(fields.source);
-            const title = (one ? "1Password" : "Bitwarden") + " sample note";
-            const id = "session-note-" + expected.preview;
-            rows.push({ id, title, kind: "secure_note" });
+            const { ordinal } = fields;
+            const key = fields.source + ":" + ordinal;
+            const kind = { [one ? 1 : 2]: "secure_note", 5: "card", 6: "identity" }[ordinal];
+            if (!kind || window.additions.includes(key) || !expected.preview ||
+                JSON.stringify({ ...expected, ordinal }) !== JSON.stringify(fields)) throw new Error("wrong preview");
+            window.additions.push(key);
+            const note = kind === "secure_note";
+            const title = (one ? "1Password" : "Bitwarden") + " sample " + (note ? "note" : kind);
+            const id = (note ? "session-note-" : "session-record-") + expected.preview.slice(1) + ordinal;
+            rows.push({ id, title, kind });
             expected = null;
             return id;
           }
@@ -630,7 +754,7 @@ test("opt-in sample preview imports only confirmed notes, once per source", { sk
     const button = name => page.getByRole("button", { name, exact: true });
     const open = button("Unlock sample vault");
     const preview = button("Import sample");
-    const confirm = button("Add 1 note");
+    const confirm = button("Add selected");
     const source = page.getByRole("combobox", { name: "Sample source" });
     const status = page.locator("#import-status");
     const dialog = page.getByRole("dialog", { name: "Import a sample" });
@@ -641,7 +765,7 @@ test("opt-in sample preview imports only confirmed notes, once per source", { sk
       const composer = page.locator("#composer");
       for (const kind of ["card", "identity", "secure_note"]) {
         await page.getByLabel("Item type").selectOption(kind);
-        assert.equal(await composer.locator(".dialog-content").evaluate(el => el.scrollWidth <= el.clientWidth), true);
+        assert.equal(await composer.locator("#draft-content").evaluate(el => el.scrollWidth <= el.clientWidth), true);
         const last = composer.locator("[data-kind]:visible :is(input,textarea)").last();
         await last.focus();
         assert.equal(await last.evaluate(input => {
@@ -657,17 +781,56 @@ test("opt-in sample preview imports only confirmed notes, once per source", { sk
       await source.waitFor();
       assert.equal(await source.evaluate(el => el === document.activeElement), true);
       await source.selectOption(key);
-      await page.getByText("4 items · 1 eligible · 3 omitted").waitFor();
-      assert.equal(await dialog.getByRole("listitem").count(), 4);
-      const unsupported = dialog.locator("li span").filter({ hasText: "Type not supported" });
-      assert.equal(await unsupported.textContent(), key === "bitwarden" ?
-        "Type not supported · inactive item" : "Type not supported");
+      await page.getByText("6 items · 3 eligible · 0 added · 3 omitted").waitFor();
+      assert.equal(await dialog.getByRole("listitem").count(), 6);
+      const choices = dialog.getByRole("radio");
+      assert.equal(await choices.count(), 3);
+      assert.equal(await dialog.getByRole("radio", { checked: true }).count(), 0);
+      assert.equal(await confirm.isDisabled(), true);
+      const unsupported = dialog.locator("li span").filter({ hasText: "Unsupported record" });
+      assert.equal(await unsupported.textContent(), key === "one_password" ?
+        "Unsupported record · inactive item" : "Unsupported record");
       assert.match(await dialog.textContent(), key === "bitwarden" ? /custom fields/ : /files/);
       assert.doesNotMatch(await dialog.textContent(), /sample note|a{32}|b{32}/);
-      assert.equal(await dialog.locator(".dialog-content").evaluate(el => el.scrollWidth <= el.clientWidth), true);
+      assert.equal(await dialog.locator("#preview-panel").evaluate(el => el.scrollWidth <= el.clientWidth), true);
       assert.equal(await confirm.evaluate(el => el.getBoundingClientRect().bottom <= innerHeight), true);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
-      assert.equal(await page.evaluate(k => window.additions.includes(k), key), false);
+      assert.equal(await page.evaluate(k => window.additions.some(item => item.startsWith(k + ':')), key), false);
+      await page.keyboard.press("Tab");
+      const guide = button("Migration guide");
+      assert.equal(await guide.evaluate(el => el === document.activeElement), true);
+      await page.keyboard.press("Enter");
+      const panel = page.getByRole("dialog", { name: "Migration guide" });
+      const picker = panel.getByRole("combobox", { name: "1Password category" });
+      await picker.waitFor();
+      assert.equal(await picker.evaluate(el => el === document.activeElement), true);
+      assert.equal(await picker.locator("option").count(), 24);
+      assert.equal(await panel.getByRole("heading", { level: 4 }).count(), 6);
+      assert.equal(await panel.getByRole("link").count(), 0);
+      assert.equal(await panel.locator("#guide-panel").evaluate(el => el.scrollWidth <= el.clientWidth), true);
+      assert.equal(await confirm.isVisible(), false);
+      await page.keyboard.press("u");
+      assert.equal(await picker.inputValue(), "Unknown category");
+      assert.match(await panel.locator("#guide-detail").textContent(), /Review Unknown category/);
+      await picker.selectOption("Custom category");
+      assert.match(await panel.locator("#guide-detail").textContent(), /Review Custom category/);
+      await page.keyboard.press("Tab");
+      assert.equal(await panel.getByRole("region", {name:"Category details and migration checks"}).evaluate(el => el === document.activeElement), true);
+      await page.keyboard.press("End");
+      await page.waitForFunction(() => {
+        const target = document.querySelector("#guide-checks p:last-child");
+        return target.getBoundingClientRect().bottom <= document.querySelector("#guide-actions").getBoundingClientRect().top;
+      });
+      await page.keyboard.press("Tab");
+      assert.equal(await button("Back to preview").evaluate(el => el === document.activeElement && el.getBoundingClientRect().bottom <= innerHeight), true);
+      await page.keyboard.press("Enter");
+      assert.equal(await guide.evaluate(el => el === document.activeElement), true);
+      assert.equal(await source.inputValue(), key);
+      assert.equal(await page.locator("#guide-category option").count(), 0);
+      await page.keyboard.press("Tab");
+      assert.equal(await choices.first().evaluate(el => el === document.activeElement), true);
+      await page.keyboard.press("Space");
+      assert.equal(await choices.first().isChecked(), true);
       await page.keyboard.press("Tab");
       await page.keyboard.press("Tab");
       assert.equal(await confirm.evaluate(el => el === document.activeElement), true);
@@ -676,17 +839,53 @@ test("opt-in sample preview imports only confirmed notes, once per source", { sk
       const selected = page.locator('#items button[aria-pressed="true"]');
       assert.equal(await selected.evaluate(el => el === document.activeElement), true);
       assert.equal(await page.locator("#note-body").isHidden(), true);
+      for (const [kind, left] of [["identity", 2], ["card", 1]]) {
+        await preview.click();
+        await source.selectOption(key);
+        const summary = page.getByText("6 items · " + left + " eligible · " + (3 - left) + " added · 3 omitted");
+        await summary.waitFor();
+        assert.equal(await choices.count(), left);
+        assert.equal(await confirm.isDisabled(), true);
+        assert.doesNotMatch(await page.locator("body").textContent(), /Private/);
+        const card = dialog.getByRole("radio", { name: "5. Card" });
+        await card.check();
+        if (left === 2) {
+          await source.selectOption(key === "one_password" ? "bitwarden" : "one_password");
+          await source.selectOption(key);
+          await summary.waitFor();
+          assert.equal(await card.isChecked(), false);
+          assert.equal(await confirm.isDisabled(), true);
+          await card.focus();
+          await page.keyboard.press("ArrowDown");
+          assert.equal(await dialog.getByRole("radio", { name: "6. Identity" }).isChecked(), true);
+        }
+        await confirm.click();
+        await page.getByRole("heading", { name: name + " sample " + kind }).waitFor();
+        assert.equal(await selected.evaluate(el => el === document.activeElement), true);
+        assert.equal(await page.locator("#item-fields").textContent(), "");
+        await button("Reveal " + kind + " details").click();
+        await page.getByText("Private " + kind).waitFor();
+      }
       await preview.click();
       await source.selectOption(key);
-      await page.getByText(/Already added in this session/).waitFor();
+      await page.getByText(/All 3 eligible items added/).waitFor();
+      assert.equal(await choices.count(), 0);
+      assert.equal(await dialog.getByText("Already added", { exact: true }).count(), 3);
       assert.equal(await confirm.isDisabled(), true);
       await button("Close").click();
     }
-    assert.deepEqual(await page.evaluate(() => window.additions), ["one_password", "bitwarden"]);
+    assert.deepEqual(await page.evaluate(() => window.additions), [
+      "one_password:1", "one_password:6", "one_password:5", "bitwarden:2", "bitwarden:6", "bitwarden:5",
+    ]);
     await preview.click();
     await status.waitFor();
+    await button("Migration guide").click();
+    await page.locator("#guide-category").waitFor();
     await page.keyboard.press("Escape");
     await open.waitFor();
+    assert.equal(await page.locator("#guide-category option").count(), 0);
+    assert.equal(await page.locator("#guide-checks").textContent(), "");
+    assert.equal(await page.locator("#guide-detail").textContent(), "");
     assert.equal(await page.locator("#import-rows li").count(), 0);
     assert.equal(await status.textContent(), "");
     assert.doesNotMatch(await page.locator("body").textContent(), /sample note|Already added/);
@@ -695,3 +894,102 @@ test("opt-in sample preview imports only confirmed notes, once per source", { sk
     await browser.close();
   }
 });
+
+test("sample code is keyboard accessible, isolated from the password and removed on expiry",
+  { skip: !playwright }, async () => {
+    const browser = await require(playwright).chromium.launch();
+    try {
+      const page = await browser.newPage({ offline: true, viewport: { width: 450, height: 700 } });
+      page.setDefaultTimeout(4000);
+      const errors = [];
+      page.on("pageerror", () => errors.push("page error"));
+      page.on("console", event => { if (event.text().includes("004201")) errors.push("logged code"); });
+      await page.route("**/*", route => {
+        const url = new URL(route.request().url());
+        const asset = files[url.pathname];
+        if (url.origin !== "https://native-demo.test" || !asset) {
+          errors.push("unexpected request");
+          return route.abort();
+        }
+        return route.fulfill({ contentType: asset[1], body: readFileSync(path.join(assets, asset[0])) });
+      });
+      await page.clock.install({ time: new Date(0) });
+      await page.clock.pauseAt(new Date(28000));
+      await page.addInitScript(() => {
+        window.__DEEPHATCH_SAMPLE_NOTES__ = true;
+        window.__DEEPHATCH_IMPORT__ = true;
+        window.__DEEPHATCH_OTP__ = true;
+        window.calls = 0;
+        const login = { id: "synthetic-login", title: "Sample login", kind: "sample_login" };
+        window.__TAURI__ = {
+          event: { listen: async () => {} },
+          core: { async invoke(command) {
+            if (command === "demo_unlock") return { session: "test" };
+            if (command === "demo_search") return [login];
+            if (command === "demo_reveal") return {
+              ...login, note: "", fields: ["Website", "Username", "Password"].map(label =>
+                ({ label, value: "private-" + label })),
+            };
+            if (command === "demo_totp") {
+              window.calls++;
+              return { code: "004201", expires_at_ms: (Math.floor(Date.now() / 30000) + 1) * 30000 };
+            }
+          } },
+        };
+      });
+      await page.goto("https://native-demo.test/");
+      const press = key => page.keyboard.press(key);
+      const focused = page.locator(":focus");
+      const code = page.locator("#otp-code");
+      const hidden = async () => {
+        assert.equal(await code.textContent(), "");
+        assert.equal(await page.locator("#otp-countdown").textContent(), "");
+        assert.doesNotMatch(await page.locator("body").ariaSnapshot(), /004201/);
+      };
+      await page.locator("#unlock").press("Enter");
+      await page.getByText("Sample login", { exact: true }).waitFor();
+      await press("ArrowDown");
+      await press("Enter");
+      await page.getByRole("button", { name: "Reveal code" }).waitFor();
+      await hidden();
+      assert.equal(await page.evaluate(() => window.calls), 0);
+      await press("Tab");
+      await press("Enter");
+      await page.getByText("private-Password").waitFor();
+      await press("Tab");
+      assert.equal(await focused.innerText(), "Reveal code");
+      await press("Space");
+      await code.waitFor();
+      assert.equal(await code.textContent(), "004201");
+      assert.equal(await focused.innerText(), "Hide code");
+      assert.equal(await focused.getAttribute("aria-expanded"), "true");
+      assert.equal(await page.locator("#item-fields").textContent(), "");
+      assert.equal(await page.locator("#otp-countdown").textContent(), "Expires in 2 seconds");
+      assert.equal(await code.evaluate(node => !!node.closest('[role="status"], [aria-live]')), false);
+      await page.clock.runFor(1000);
+      assert.equal(await page.locator("#otp-countdown").textContent(), "Expires in 1 second");
+      await page.clock.runFor(1000);
+      await hidden();
+      assert.equal(await focused.innerText(), "Reveal code");
+      assert.equal(await page.evaluate(() => window.calls), 1);
+      await press("Enter");
+      await code.waitFor();
+      await press("Enter");
+      await hidden();
+      await press("Enter");
+      await code.waitFor();
+      await press("Shift+Tab");
+      await press("Enter");
+      await page.getByText("private-Password").waitFor();
+      await hidden();
+      await press("Tab");
+      await press("Enter");
+      await code.waitFor();
+      await press("Escape");
+      await hidden();
+      assert.equal(await focused.getAttribute("id"), "unlock");
+      assert.deepEqual(errors, []);
+    } finally {
+      await browser.close();
+    }
+  });
