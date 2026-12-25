@@ -13,3 +13,7 @@ The existing loopback fixture has zero populated fields on each of these two rec
 The existing offline collection test compiles the desktop's selected-item projection by source path. The application gains no dependency on the probe. The desktop owner still checks the session token before invoking the projection. The proof uses a real vault permit and selections from title search. It checks the allowlisted JSON response before IPC, without starting Tauri or interacting with the pilot.
 
 A second in-memory set of synthetic values differs from the demo details while keeping the same IDs and titles. The SDK encrypts the Card with the user key and the Identity with a wrapped item key. Check each label and value in order, including Unicode and leading zeros. Also exercise null, omitted and encrypted-empty values. A passing result covers neither renderer behavior nor server compatibility for populated records.
+
+## Local Vault empty records
+
+A successful reveal with no supported Card or Identity fields uses the existing status region to explain the empty response and point to DeepHatch Native Demo for filled examples. The hint is plain text. It does not switch apps or fetch sample data. A failed or invalid response remains masked and offers a retry. Hiding the details, changing selection or locking removes the guidance.

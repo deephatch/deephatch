@@ -243,7 +243,14 @@ test("local login clears input on blur, failure, pending lock and successful unl
             }
             return { session: "synthetic" };
           }
-          if (command === "demo_search") return [];
+          if (command === "demo_search") return ["card", "identity"]
+            .filter(kind => kind === fields.query)
+            .map(kind => ({ id: kind, title: "Local " + kind, kind }));
+          if (command === "demo_reveal") {
+            if (window.failReveal) throw new Error("private failure");
+            const kind = fields.id;
+            return { id: kind, title: "Local " + kind, kind, fields: [], note: "" };
+          }
         } },
       };
     });
@@ -294,9 +301,40 @@ test("local login clears input on blur, failure, pending lock and successful unl
     assert.equal(await page.locator("#search").inputValue(), "");
     assert.equal(await page.evaluate(() => document.activeElement?.id), "search");
     assert.equal(await password.inputValue(), "");
+    await page.setViewportSize({ width: 320, height: 568 });
+    const detail = page.locator("#note-status");
+    for (const kind of ["card", "identity"]) {
+      const message = "No supported " + kind + " fields were returned. Open DeepHatch Native Demo for filled examples.";
+      await page.locator("#search").fill(kind);
+      await page.locator("#items button").waitFor();
+      await page.keyboard.press("ArrowDown");
+      await page.keyboard.press("Enter");
+      const reveal = page.getByRole("button", { name: "Reveal " + kind + " details" });
+      await reveal.waitFor();
+      assert.equal(await detail.textContent(), "Details are hidden.");
+      await page.evaluate(() => { window.failReveal = true; });
+      await reveal.press("Enter");
+      assert.equal(await detail.textContent(), "Couldn’t reveal the " + kind + " details. Try again.");
+      assert.equal(await reveal.getAttribute("aria-expanded"), "false");
+      await page.evaluate(() => { window.failReveal = false; });
+      await reveal.press("Space");
+      assert.equal(await detail.textContent(), message);
+      assert.equal(await detail.getAttribute("role"), "status");
+      assert.equal(await detail.isVisible(), true);
+      assert.equal(await page.locator("#item-fields").innerHTML(), "");
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+      assert.ok(await detail.evaluate(el => el.scrollWidth <= el.clientWidth));
+      await page.keyboard.press("Enter");
+      assert.equal(await detail.textContent(), "Details are hidden.");
+      await reveal.press("Space");
+      assert.equal(await detail.textContent(), message);
+    }
     await page.keyboard.press("Escape");
     await password.waitFor();
     assert.equal(await password.inputValue(), "");
+    assert.equal(await detail.textContent(), "");
+    assert.doesNotMatch(await page.locator("body").textContent(), /filled examples|private failure/);
+    await page.setViewportSize({ width: 450, height: 540 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 450);
     assert.deepEqual(errors, []);
   } finally {

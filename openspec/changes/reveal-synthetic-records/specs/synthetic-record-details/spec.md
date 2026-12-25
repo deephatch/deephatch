@@ -28,3 +28,9 @@ The desktop demo SHALL keep field values out of summaries and search. An explici
 #### Scenario: No synthetic fallback for absent details
 - **WHEN** an authenticated offline record has only missing, null or encrypted-empty fields
 - **THEN** the native response has an empty field list even if the record matches an offline example's title and ID
+
+#### Scenario: Local Vault distinguishes empty records from reveal failures
+- **WHEN** a local Card or Identity reveal succeeds with an empty field list
+- **THEN** the status states that no supported fields were returned and names DeepHatch Native Demo for filled examples
+- **AND** hiding or locking removes the guidance and leaves no field values in the document
+- **AND** a subsequent reveal failure stays masked and offers a retry without showing the empty-record guidance

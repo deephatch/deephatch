@@ -1549,10 +1549,13 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
           fields.append(term, definition);
         }
       }
+      const localRecord = local && ready && ["card", "identity"].includes(state.selected.kind);
       element("note-status").textContent = ready ? {
         hidden: login ? "Website, username and password are hidden." :
           standalone ? "Password is hidden." : note ? "Note contents are hidden." : "Details are hidden.",
-        visible: !note && !state.fields.length ? "No " + subject + " are available for this item." : "",
+        visible: note || state.fields.length ? "" : localRecord
+          ? "No supported " + state.selected.kind + " fields were returned. Open DeepHatch Native Demo for filled examples."
+          : "No " + subject + " are available for this item.",
         loading: "Loading " + subject + "…",
         error: "Couldn’t reveal the " + subject + ". Try again.",
       }[state.reveal] : "";

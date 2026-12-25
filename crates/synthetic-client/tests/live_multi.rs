@@ -1,23 +1,19 @@
 //! Local proof only. Fixed inputs, no copied credentials in arguments or logs.
 #![cfg(all(unix, feature = "live-synthetic-collection"))]
 
-use std::{
-    env,
-    fs::{self, File},
-    io::Read,
-    os::unix::fs::MetadataExt,
-    path::{Path, PathBuf},
-};
+use std::env;
+mod local {
+    include!("../support/fixture.rs");
+    include!("../support/smoke_password.rs");
+}
 
 use deephatch_core::{
     clipboard_expiry::{ConditionalClear, ConditionalClearResult},
     vault_browse::{BrowseCollection, BrowseDetail, RecordKind},
     vault_service::VaultService,
 };
-use deephatch_fixture_prelogin::MAX_FIXTURE_CA_BYTES;
 use deephatch_synthetic_client::{MultiError, unlock_multi};
 use serde_json::Value;
-use zeroize::Zeroizing;
 
 struct NoClipboard;
 impl ConditionalClear<()> for NoClipboard {
@@ -26,32 +22,13 @@ impl ConditionalClear<()> for NoClipboard {
     }
 }
 
-fn read_private(path: &Path, limit: usize) -> Option<Zeroizing<Vec<u8>>> {
-    if fs::canonicalize(path).ok()? != path {
-        return None;
-    }
-    let expected = path.symlink_metadata().ok()?;
-    if !expected.is_file() || expected.mode() & 0o077 != 0 || expected.nlink() != 1 {
-        return None;
-    }
-    let file = File::open(path).ok()?;
-    let actual = file.metadata().ok()?;
-    if (actual.dev(), actual.ino()) != (expected.dev(), expected.ino()) {
-        return None;
-    }
-    let mut bytes = Zeroizing::new(Vec::with_capacity(limit + 1));
-    file.take((limit + 1) as u64).read_to_end(&mut bytes).ok()?;
-    (1..=limit).contains(&bytes.len()).then_some(bytes)
-}
-
 #[test]
 #[ignore = "uses private local synthetic inputs and only the disposable multi-item fixture"]
 fn live_multi_roundtrip() {
     assert!(env::var_os("DEEPHATCH_RUN_LIVE_MULTI").as_deref() == Some("1".as_ref()));
-    let root = PathBuf::from(env::var_os("HOME").expect("local home required"))
-        .join(".local/state/deephatch/vaultwarden-multi");
-    let ca = read_private(&root.join("tls/ca.crt"), MAX_FIXTURE_CA_BYTES).expect("fixture CA");
-    let bytes = read_private(&root.join("password"), 1025).expect("fixture password file");
+    let fixture = local::Fixture::open().expect("fixture directory");
+    let ca = fixture.ca().expect("fixture CA");
+    let bytes = fixture.password().expect("fixture password file");
     let password = std::str::from_utf8(&bytes).expect("synthetic password encoding");
     let password = password.strip_suffix('\n').unwrap_or(password);
     let wrong = "intentionally-wrong-synthetic-input";

@@ -35,7 +35,7 @@
   const locked = () => !byId("gate").hidden && byId("workspace").hidden &&
     byId("lock").hidden && rows().length === 0 && byId("search").value === "" &&
     byId("item-id").textContent === "" && byId("detail-title").textContent === "" &&
-    byId("note-body").hidden && byId("note-body").textContent === "" &&
+    byId("note-body").hidden && byId("note-body").textContent === "" && !byId("note-status").textContent &&
     byId("revealed-content").hidden && !byId("item-fields").childElementCount &&
     byId("otp-card").hidden && !byId("otp-code").textContent && !byId("otp-countdown").textContent &&
     byId("receipt-banner").hidden && !byId("receipt-summary").textContent && !byId("receipt-rows").childElementCount &&
@@ -189,13 +189,15 @@
       assert(byId("note-body").hidden && !byId("note-body").textContent);
       if (live) {
         assert(!fields.childElementCount &&
-          byId("note-status").textContent === "No " + kind + " details are available for this item.");
+          byId("note-status").textContent ===
+            "No supported " + kind + " fields were returned. Open DeepHatch Native Demo for filled examples.");
       } else {
         const values = [...fields.querySelectorAll("dd")].map(value => value.textContent);
         assert(!fields.hidden && values.includes(kind === "card" ? "0000000000000000" : "alex@example.invalid"));
       }
       reveal.click();
-      assert(!fields.childElementCount && reveal.getAttribute("aria-expanded") === "false");
+      assert(!fields.childElementCount && reveal.getAttribute("aria-expanded") === "false" &&
+        byId("note-status").textContent === "Details are hidden.");
     }
 
     stage = "search";

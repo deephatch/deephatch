@@ -85,8 +85,8 @@
       "sdk_packages": 0
     },
     "live-linux": {
-      "packages": 466,
-      "resolved_sha256": "b9b921eb38ec4166808b3d24cc6fa1efd43ee9263587d955dfc06847842d71bd",
+      "packages": 469,
+      "resolved_sha256": "635d14567e41e8470ec09c2757d623baa3bcfd657a303280f2da50dc3e6b0bfd",
       "review_paths": {
         "bitwarden-core@4.0.0": [
           "deephatch-native-live@0.0.0",
@@ -123,8 +123,8 @@
       "sdk_packages": 23
     },
     "live-mac": {
-      "packages": 453,
-      "resolved_sha256": "afbf9893ab1dec28fcd1eeb9f5f97648ec595b4f6a0d91e6cea23ec9ea71bd86",
+      "packages": 455,
+      "resolved_sha256": "49056c2bcef668cce0bd1f2f198674ab836f060ea7354a8e0eaeff856e9be812",
       "review_paths": {
         "bitwarden-core@4.0.0": [
           "deephatch-native-live@0.0.0",
@@ -199,8 +199,8 @@
       "sdk_packages": 23
     },
     "quick-linux": {
-      "packages": 466,
-      "resolved_sha256": "f9f3d6013f58a985448d7d247f37bf51d70f4baf4a14a0c506652627a602966a",
+      "packages": 469,
+      "resolved_sha256": "d6b55e3d56da9f7fae281b8eae377cd0a7e78eb457fd83876fd62b13631b4c1d",
       "review_paths": {
         "bitwarden-core@4.0.0": [
           "deephatch-native-live@0.0.0",
@@ -237,8 +237,8 @@
       "sdk_packages": 23
     },
     "quick-mac": {
-      "packages": 454,
-      "resolved_sha256": "392f6ab4030b622475c734107b81b106caad85040f86db2ef28dcdb9d6883773",
+      "packages": 456,
+      "resolved_sha256": "8c889b4510a4a0f760cb68dde120769b045b214a7231ddca957a045bd62119b1",
       "review_paths": {
         "bitwarden-core@4.0.0": [
           "deephatch-native-live@0.0.0",
@@ -329,12 +329,12 @@
     },
     "live": {
       "feature": "native-live",
-      "lock_lf_sha256": "94a8ead735f5e43d8666d68ff8558d1db38964b81c432c50bf3fe2141cfee6c0",
+      "lock_lf_sha256": "2c6ce4abaafbc5f2d327a74b6ca8bc46807e76b52bcec0823781f149fa44011a",
       "manifest": "src-tauri/native-live/Cargo.toml"
     },
     "quick": {
       "feature": "mac-quick-access",
-      "lock_lf_sha256": "94a8ead735f5e43d8666d68ff8558d1db38964b81c432c50bf3fe2141cfee6c0",
+      "lock_lf_sha256": "2c6ce4abaafbc5f2d327a74b6ca8bc46807e76b52bcec0823781f149fa44011a",
       "manifest": "src-tauri/native-live/Cargo.toml"
     }
   },
@@ -505,6 +505,7 @@
     "embed_plist@1.2.2": {"license": "MIT OR Apache-2.0", "license_file": false, "selections": [{"features": [], "graphs": ["default-mac", "live-mac", "quick-mac"]}], "source": "registry"},
     "equivalent@1.0.3": {"license": "Apache-2.0 OR MIT", "license_file": false, "selections": [{"features": [], "graphs": ["default-mac", "default-linux", "default-win", "live-mac", "live-linux", "live-win", "quick-mac", "quick-linux", "quick-win"]}], "source": "registry"},
     "erased-serde@0.4.11": {"license": "MIT OR Apache-2.0", "license_file": false, "selections": [{"features": ["alloc"], "graphs": ["default-mac", "default-linux", "default-win", "live-mac", "live-linux", "live-win", "quick-mac", "quick-linux", "quick-win"]}], "source": "registry"},
+    "errno@0.3.14": {"license": "MIT OR Apache-2.0", "license_file": false, "selections": [{"features": ["std"], "graphs": ["live-mac", "live-linux", "quick-mac", "quick-linux"]}], "source": "registry"},
     "event-listener-strategy@0.5.4": {"license": "Apache-2.0 OR MIT", "license_file": false, "selections": [{"features": ["std"], "graphs": ["default-linux", "live-linux", "quick-linux"]}], "source": "registry"},
     "event-listener@5.4.2": {"license": "Apache-2.0 OR MIT", "license_file": false, "selections": [{"features": ["parking", "std"], "graphs": ["default-linux", "live-linux", "quick-linux"]}], "source": "registry"},
     "fallible-iterator@0.3.0": {"license": "MIT/Apache-2.0", "license_file": false, "selections": [{"features": ["alloc", "default"], "graphs": ["live-mac", "live-linux", "live-win", "quick-mac", "quick-linux", "quick-win"]}], "source": "registry"},
@@ -619,6 +620,7 @@
     "lazy_static@1.5.1": {"license": "MIT OR Apache-2.0", "license_file": false, "selections": [{"features": [], "graphs": ["live-mac", "live-linux", "live-win", "quick-mac", "quick-linux", "quick-win"]}], "source": "registry"},
     "libc@0.2.191": {"license": "MIT OR Apache-2.0", "license_file": false, "selections": [{"features": ["default", "std"], "graphs": ["default-mac", "default-linux", "default-win", "live-mac", "live-linux", "live-win", "quick-mac", "quick-linux", "quick-win"]}], "source": "registry"},
     "libsqlite3-sys@0.39.1": {"license": "MIT", "license_file": false, "selections": [{"features": ["bundled", "bundled_bindings", "cc", "default", "min_sqlite_version_3_45_3", "pkg-config", "vcpkg"], "graphs": ["live-mac", "live-linux", "live-win", "quick-mac", "quick-linux", "quick-win"]}], "source": "registry"},
+    "linux-raw-sys@0.12.1": {"license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT", "license_file": false, "selections": [{"features": ["auxvec", "elf", "errno", "general", "ioctl", "no_std", "prctl"], "graphs": ["live-linux"]}, {"features": ["auxvec", "elf", "errno", "general", "if_ether", "ioctl", "net", "netlink", "no_std", "prctl", "system", "xdp"], "graphs": ["quick-linux"]}], "source": "registry"},
     "litemap@0.8.3": {"license": "Unicode-3.0", "license_file": false, "selections": [{"features": [], "graphs": ["default-mac", "default-linux", "default-win", "live-mac", "live-linux", "live-win", "quick-mac", "quick-linux", "quick-win"]}], "source": "registry"},
     "lock_api@0.4.14": {"license": "MIT OR Apache-2.0", "license_file": false, "selections": [{"features": ["atomic_usize", "default"], "graphs": ["default-mac", "default-linux", "default-win", "live-mac", "live-linux", "live-win", "quick-mac", "quick-linux", "quick-win"]}], "source": "registry"},
     "log@0.4.35": {"license": "MIT OR Apache-2.0", "license_file": false, "selections": [{"features": ["alloc", "std"], "graphs": ["default-mac", "default-linux", "default-win", "live-mac", "live-linux", "live-win", "quick-mac", "quick-linux", "quick-win"]}], "source": "registry"},
@@ -724,6 +726,7 @@
     "rusqlite@0.41.1": {"license": "MIT", "license_file": false, "selections": [{"features": ["bundled", "cache", "default", "ffi-sqlite-wasm-rs", "hashlink", "modern_sqlite"], "graphs": ["live-mac", "live-linux", "live-win", "quick-mac", "quick-linux", "quick-win"]}], "source": "registry"},
     "rustc-hash@2.1.4": {"license": "Apache-2.0 OR MIT", "license_file": false, "selections": [{"features": ["default", "std"], "graphs": ["default-mac", "default-linux", "default-win", "live-mac", "live-linux", "live-win", "quick-mac", "quick-linux", "quick-win"]}], "source": "registry"},
     "rustc_version@0.4.1": {"license": "MIT OR Apache-2.0", "license_file": false, "selections": [{"features": [], "graphs": ["default-mac", "default-linux", "default-win", "live-mac", "live-linux", "live-win", "quick-mac", "quick-linux", "quick-win"]}], "source": "registry"},
+    "rustix@1.1.6": {"license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT", "license_file": false, "selections": [{"features": ["alloc", "fs", "process", "std"], "graphs": ["live-mac", "live-linux"]}, {"features": ["alloc", "event", "fs", "net", "process", "std", "system"], "graphs": ["quick-mac", "quick-linux"]}], "source": "registry"},
     "rustls-native-certs@0.8.5": {"license": "Apache-2.0 OR ISC OR MIT", "license_file": false, "selections": [{"features": [], "graphs": ["live-linux", "quick-linux"]}], "source": "registry"},
     "rustls-pki-types@1.15.1": {"license": "MIT OR Apache-2.0", "license_file": false, "selections": [{"features": ["alloc", "default", "std"], "graphs": ["live-mac", "live-linux", "live-win", "quick-mac", "quick-linux", "quick-win"]}], "source": "registry"},
     "rustls-platform-verifier@0.7.0": {"license": "MIT OR Apache-2.0", "license_file": false, "selections": [{"features": [], "graphs": ["live-mac", "live-linux", "live-win", "quick-mac", "quick-linux", "quick-win"]}], "source": "registry"},

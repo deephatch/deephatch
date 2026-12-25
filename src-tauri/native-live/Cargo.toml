@@ -13,6 +13,7 @@ required-features = ["native-live"]
 
 [features]
 native-live = [
+    "dep:rustix",
     "dep:deephatch-core",
     "dep:deephatch-desktop",
     "dep:deephatch-synthetic-client",
@@ -25,6 +26,9 @@ deephatch-core = { path = "../..", optional = true }
 deephatch-desktop = { path = "..", features = ["native-local-host"], optional = true }
 deephatch-synthetic-client = { path = "../../crates/synthetic-client", features = ["live-synthetic-collection"], optional = true }
 zeroize = { version = "=1.9.2", default-features = false, features = ["alloc"], optional = true }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "=1.1.6", default-features = false, features = ["std", "fs", "process"], optional = true }
 
 [lints.rust]
 unsafe_code = "forbid"
