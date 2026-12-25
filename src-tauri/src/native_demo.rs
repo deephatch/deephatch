@@ -12,8 +12,8 @@ use deephatch_core::{
     SessionPermit,
     clipboard_expiry::{ConditionalClear, ConditionalClearResult},
     vault_browse::{
-        BrowseCollection, BrowseDetail, BrowseItem, BrowseItemKind, BrowseSelection, BrowseSummary,
-        MAX_TITLE_QUERY_BYTES, RecordKind, UnsupportedItemKind,
+        BrowseCollection, BrowseItem, BrowseSelection, BrowseSummary, MAX_TITLE_QUERY_BYTES,
+        RecordKind,
     },
     vault_service::VaultService,
 };
@@ -24,6 +24,12 @@ use tauri::{
     ipc::{Invoke, InvokeBody},
     webview::{NewWindowResponse, PageLoadEvent},
 };
+
+#[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
+use deephatch_core::vault_browse::BrowseDetail;
+
+mod reveal;
+use reveal::kind_name;
 
 use crate::{MAIN_WINDOW_LABEL, allows_shell_document, command_boundary::is_main_packaged_webview};
 
@@ -114,24 +120,6 @@ struct Summary<'a> {
     id: &'a str,
     title: &'a str,
     kind: &'static str,
-}
-
-fn kind_name(kind: BrowseItemKind) -> &'static str {
-    match kind {
-        BrowseItemKind::Record(RecordKind::Structured(schema)) => schema.wire(),
-        BrowseItemKind::Record(RecordKind::SampleLogin) => "sample_login",
-        BrowseItemKind::Record(RecordKind::SamplePassword) => "sample_password",
-        BrowseItemKind::Record(RecordKind::Card) => "card",
-        BrowseItemKind::Record(RecordKind::Identity) => "identity",
-        BrowseItemKind::SecureNote => "secure_note",
-        BrowseItemKind::Unsupported(kind) => match kind {
-            UnsupportedItemKind::Login => "login",
-            UnsupportedItemKind::Card => "card",
-            UnsupportedItemKind::Identity => "identity",
-            UnsupportedItemKind::SshKey => "ssh_key",
-            UnsupportedItemKind::Other => "other",
-        },
-    }
 }
 
 struct DemoSession {
@@ -368,45 +356,13 @@ impl DemoOwner {
             .session
             .as_ref()
             .filter(|session| session.token == token)?;
-        let selected = session
-            .selected
-            .as_deref()
-            .filter(|selected| *selected == id)?;
-        let selection = session.visible.get(selected)?;
-        let mut output = None;
-        self.vault
-            .publish_browse_detail(&session.permit, selection, |detail| {
-                let mut fields = Vec::new();
-                let (item_id, title, kind, note) = match detail {
-                    BrowseDetail::Record {
-                        id,
-                        title,
-                        kind,
-                        fields: values,
-                    } => {
-                        for (key, value) in values {
-                            let Some(label) = kind.label(key) else {
-                                return;
-                            };
-                            fields.push(json!({"label":label,"value":value}));
-                        }
-                        (id, title, kind_name(BrowseItemKind::Record(kind)), "")
-                    }
-                    BrowseDetail::SecureNote { id, title, notes } => {
-                        (id, title, "secure_note", notes)
-                    }
-                    BrowseDetail::Unsupported { id, title, kind } => {
-                        (id, title, kind_name(BrowseItemKind::Unsupported(kind)), "")
-                    }
-                };
-                if item_id == id {
-                    output = Some(json!({
-                        "id": id, "title": title, "kind": kind, "note": note, "fields": fields,
-                    }));
-                }
-            })
-            .ok()?;
-        output
+        reveal::selected(
+            &self.vault,
+            &session.permit,
+            &session.visible,
+            session.selected.as_deref(),
+            id,
+        )
     }
 
     fn lock_from_caller(&mut self, token: Option<&str>) -> Option<Value> {
@@ -967,6 +923,7 @@ mod tests {
     #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
     #[test]
     fn sample_login_is_searchable_only_by_title_and_revokes_on_lock() {
+        use deephatch_core::vault_browse::{BrowseItemKind, UnsupportedItemKind};
         const ID: &str = "synthetic-login";
         let mut owner = DemoOwner::default();
         let session = token(&mut owner);
