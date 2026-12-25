@@ -16,12 +16,12 @@ The generator invokes `cargo metadata --locked --offline --format-version 1 --fi
 | Metadata profile | aarch64-apple-darwin | x86_64-unknown-linux-gnu | x86_64-pc-windows-msvc | SDK packages per target |
 | --- | ---: | ---: | ---: | ---: |
 | default | 233 | 265 | 243 | 0 |
-| live | 453 | 466 | 445 | 23 |
-| quick | 454 | 466 | 445 | 23 |
+| live | 455 | 469 | 445 | 23 |
+| quick | 456 | 469 | 445 | 23 |
 
 ## Interpret the report
 
-Each package key combines name and version. Its source refers to the exact registry or SDK source, or a repository-relative entry in `local_manifests`. Groups in `selections` identify the graphs sharing one resolved feature list. The 557 distinct entries cover 528 registry packages, 23 SDK packages and six local packages. License strings retain the manifests' spelling. A null expression indicates missing metadata. The license-file flag records presence only.
+Each package key combines name and version. Its source refers to the exact registry or SDK source, or a repository-relative entry in `local_manifests`. Groups in `selections` identify the graphs sharing one resolved feature list. The 560 distinct entries cover 531 registry packages, 23 SDK packages and six local packages. License strings retain the manifests' spelling. A null expression indicates missing metadata. The license-file flag records presence only.
 
 Lockfile hashes normalize CRLF to LF. The resolved SHA-256 covers the sorted projection of package names and versions, source labels, declared licenses, license-file flags, features and sorted dependency edges classified as normal or build. Compare the source table and lock hashes alongside this digest. The tool refuses unknown sources, package identity collisions, duplicate nodes, inaccessible roots and unexpected edge kinds. It never serializes Cargo IDs, raw manifest paths or license file paths.
 
