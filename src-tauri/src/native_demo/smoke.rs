@@ -103,6 +103,26 @@ fn unexpected_lock_diagnostics_only_accept_known_labels() {
     }
 }
 
+fn benchmark_timings(payload: &str) -> Option<[u32; 6]> {
+    let times = serde_json::from_str::<[u32; 6]>(payload).ok()?;
+    times.iter().all(|&us| us <= 60_000_000).then_some(times)
+}
+
+#[test]
+fn benchmark_report_requires_both_triplets_and_rejects_arbitrary_titles() {
+    assert_eq!(benchmark_timings("[0,1,2,3,4,5]"), Some([0, 1, 2, 3, 4, 5]));
+    for payload in [
+        "[1,2,3]",
+        "[1,2,3,4,5,6,7]",
+        "[1,2,3,4,-1,6]",
+        "[1,2,3,4,5,60000001]",
+        "[1,2,3,4,5,1.2]",
+        "private",
+    ] {
+        assert!(benchmark_timings(payload).is_none());
+    }
+}
+
 impl SmokeState {
     fn transition(&self, from: u8, to: u8) -> bool {
         self.0
@@ -139,6 +159,9 @@ pub(super) fn start(window: &WebviewWindow) {
     }
     // The setup focus request activates the native window. Focus its WebView
     // after loading so WebKit makes the document its keyboard responder.
+    if BENCHMARK && window.set_focus().is_err() {
+        finish(window.app_handle(), false, "benchmark window focus");
+    }
     if window.as_ref().set_focus().is_err() {
         finish(window.app_handle(), false, "webview focus request");
     }
@@ -161,17 +184,40 @@ pub(super) fn document_title_changed(window: WebviewWindow, title: String) {
     }
     if BENCHMARK {
         if let Some(payload) = title.strip_prefix("DeepHatch search smoke: ") {
-            let timings = serde_json::from_str::<[u32; 3]>(payload);
+            let timings = benchmark_timings(payload);
             let locked = app
                 .state::<DemoState>()
                 .owner
                 .lock()
                 .is_ok_and(|owner| owner.vault.permit().is_none() && owner.session.is_none());
-            if let Ok([broad, narrow, absent]) = timings {
+            if let Some([broad, narrow, absent, ten, one, zero]) = timings {
                 println!("Warm IPC p95 (µs) broad={broad} narrow={narrow} absent={absent}");
+                println!("Warm render-ready p95 (µs) ten={ten} one={one} zero={zero}");
                 finish(app, locked, "benchmark lock");
             } else {
-                finish(app, false, "benchmark");
+                let stage = [
+                    "failed listeners",
+                    "failed unlock disabled",
+                    "failed document focus",
+                    "failed startup frames",
+                    "failed ipc",
+                    "failed ipc lock",
+                    "failed renderer unlock",
+                    "failed input",
+                    "failed results deadline",
+                    "failed results hidden",
+                    "failed results locked",
+                    "failed results focus",
+                    "failed results rejected",
+                    "failed results count",
+                    "failed layout",
+                    "failed keyboard",
+                    "failed renderer lock",
+                ]
+                .into_iter()
+                .find(|stage| *stage == payload)
+                .unwrap_or("benchmark");
+                finish(app, false, stage);
             }
         }
         return;
