@@ -10,7 +10,7 @@
       {"label": "main", "title": "DeepHatch", "url": "index.html", "create": false, "width": 720, "height": 480, "devtools": false}
     ],
     "security": {
-      "csp": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      "csp": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
       "capabilities": [],
       "assetProtocol": {"enable": false}
     }

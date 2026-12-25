@@ -20,6 +20,16 @@ Run `cargo test --locked --offline --test note_editor` to check the [offline Sec
 
 On Unix, run `cargo test --locked --offline --test note_journal` to exercise the optional [restart guard](openspec/changes/guard-note-restart/design.md) in fresh processes. The synthetic driver saves only one byte in a private test directory. An interrupted save blocks further dispatch until independent resolution. Missing or invalid state stops the driver.
 
+## Desktop appearance
+
+The [desktop design](openspec/changes/design-accessible-desktop/design.md) uses a navy toolbar, a coastal search area and an expanded row for the selected item. The default build shows a locked preview. To explore the controls, [run the native sample vault on macOS](#run-the-native-sample-vault-on-macos) with fictional data.
+
+- Open **Settings** to choose System, Light or Dark. Set text and control size from 90% to 200% independently of Compact or Comfortable item spacing. These preferences last for the current window.
+- In the vault, search titles and press **Down Arrow** to move into the results. **Enter** selects a row. Use the named reveal action to inspect its contents. Opening Settings hides revealed contents.
+- Choose **Quick Access** or press **Command K** or **Ctrl K** in the unlocked window. System appearance uses a dark background here. **View in vault** returns to the selected row with its contents concealed. With no selection, choose **Back to vault**.
+
+The [implementation notes](openspec/changes/design-accessible-desktop/implementation.md) distinguish available controls from proposed workflows. The design adds no clipboard, server or credential permissions.
+
 ## Specifications and design changes
 
 Use [OpenSpec](https://openspec.dev/) for new and substantively revised specifications and designs. The [native vault lifecycle](openspec/specs/native-vault-lifecycle/spec.md) is the first baseline in `openspec/specs/`. Review proposed changes in [openspec/changes/](openspec/changes/). The existing architecture remains the reference for hardening and release criteria. Record future changes to its design in OpenSpec.

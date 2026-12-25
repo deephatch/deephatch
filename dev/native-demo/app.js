@@ -32,7 +32,7 @@ const otpPeriodMs = 30000;
 const hasPassword = kind => kind === "sample_login" || kind === "sample_password";
 const builtInLogin = row => row?.kind === "sample_login" && row.id === "synthetic-login";
 const emptyState = () => ({
-  phase: "locked", query: "", filter: "", rows: [], search: "idle", selected: null,
+  phase: "locked", quick: false, query: "", filter: "", rows: [], search: "idle", selected: null,
   detail: "idle", reveal: "hidden", note: "", fields: [], notice: "",
 });
 
@@ -299,6 +299,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
   };
 
   async function lock(message = "", notifyNative = true) {
+    view.closePreferences?.();
     clearOtp();
     clearPassword();
     discardGenerated();
@@ -362,9 +363,35 @@ export function createDemoSession(bridge, view, now = Date.now) {
     return next;
   }
 
+  function conceal() {
+    clearOtp();
+    revealVersion++;
+    state.note = "";
+    state.fields = [];
+    state.reveal = "hidden";
+    render();
+  }
+
+  function viewVault() {
+    if (!pulse() || state.phase !== "open" || !state.quick || state.composer || state.importPlan) return;
+    state.quick = false;
+    conceal();
+    if (state.selected) view.focusCreated?.(state.selected.id);
+    else view.focus("search");
+  }
+
+  function browseAll() {
+    if (!pulse() || state.phase !== "open" || state.composer || state.importPlan) return;
+    state.quick = false;
+    void search("", "");
+    view.focus("search");
+  }
+
   function quickAccess() {
+    if (view.preferencesOpen?.()) return;
     if (!pulse() || !connected || locking || state.composer || state.importPlan) return;
     if (state.phase === "open") {
+      state.quick = true;
       void search("", "");
       view.focus("search");
     } else if (state.phase === "locked") {
@@ -381,7 +408,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
           : "";
         void lock(notice, false);
       });
-      if (view.quickButton) await bridge.listen("quick-access", quickAccess);
+      if (view.nativeShortcut) await bridge.listen("quick-access", quickAccess);
       connected = true;
     } catch {
       state.notice = "The native demo connection is unavailable.";
@@ -790,6 +817,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
       state.detail = "error";
     }
     render();
+    if (state.quick && state.detail === "ready") view.focusQuickDetail?.(id);
   }
 
   async function toggleOtp() {
@@ -878,7 +906,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
   }
 
   return {
-    start, unlock, lock, pulse, search: query => search(query), filterByType, select, toggleReveal, toggleOtp, quickAccess,
+    start, unlock, lock, pulse, search: query => search(query), filterByType, select, toggleReveal, toggleOtp, quickAccess, viewVault, browseAll, conceal,
     previewImport, closeImport, reviewImport, confirmImport, showGuide, backToPreview,
     beginNote, cancelNote, beginEdit, requestRemoval, generate, useGenerated, discardGenerated,
     saveNote: () => saveNote(), copyNote: () => saveNote(true),
@@ -934,20 +962,13 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
     element("unlock").before(account, label, password);
     gate.classList.add("local-vault");
   }
-  let quickButton;
-  if (shortcut) {
-    quickButton = doc.createElement("button");
-    quickButton.id = "quick-access";
-    quickButton.type = "button";
-    quickButton.className = "button button-quiet";
-    quickButton.textContent = "Quick Access · ⌘K";
-    quickButton.setAttribute("aria-keyshortcuts", "Meta+K");
-    const hint = doc.createElement("span");
-    hint.id = "quick-hint";
-    hint.textContent = shortcut;
-    quickButton.setAttribute("aria-describedby", hint.id);
-    element("lock").before(quickButton, hint);
-  }
+  const quickButton = element("quick-access");
+  const preferences = element("settings-dialog");
+  const detail = element("detail");
+  quickButton.setAttribute("aria-keyshortcuts", "Meta+K Control+K");
+  quickButton.title = shortcut || "In this window · ⌘K or Ctrl+K";
+  element("quick-hint").textContent = quickButton.title;
+  element("quick-hint").classList.toggle("sr-only", shortcut !== "Shortcut unavailable");
   const picker = element("guide-category");
   let guideData;
   const exampleToggle = element("example-toggle");
@@ -1304,6 +1325,8 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
 
   function drawRows(rows) {
     if (rows === lastRows) return;
+    // Keep the one detail subtree connected when replacing the list.
+    if (list.contains(detail)) workspace.append(detail);
     lastRows = rows;
     const titleCounts = new Map();
     for (const row of rows) titleCounts.set(row.title, (titleCounts.get(row.title) ?? 0) + 1);
@@ -1337,7 +1360,7 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
 
   function focusItem(item) {
     if (!item) return;
-    for (const row of list.querySelectorAll("button")) row.tabIndex = row === item ? 0 : -1;
+    for (const row of list.querySelectorAll("button[data-item]")) row.tabIndex = row === item ? 0 : -1;
     item.focus();
   }
 
@@ -1365,7 +1388,9 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
   }
 
   return {
-    quickButton,
+    quickButton, nativeShortcut: Boolean(shortcut),
+    preferencesOpen: () => preferences.open,
+    closePreferences() { if (preferences.open) preferences.close(); },
     allowNotes, allowImport, allowOtp, countdown,
     generatorActive: () => hasPassword(draftKind.value) && !element("generator").hidden,
     replaceDraftPassword(value) { element("draft-password").value = value; },
@@ -1386,8 +1411,14 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
       const timer = setTimeout(expire, ms);
       return () => clearTimeout(timer);
     },
+    focusQuickDetail(id) {
+      if (doc.hasFocus() && doc.activeElement?.dataset.item === id) {
+        detail.tabIndex = -1;
+        detail.focus();
+      }
+    },
     focusCreated(id) {
-      if (doc.hasFocus()) focusItem([...list.querySelectorAll("button")].find(row => row.dataset.item === id));
+      if (doc.hasFocus()) focusItem([...list.querySelectorAll("button[data-item]")].find(row => row.dataset.item === id));
     },
     fillEdit(draft) {
       draftKind.value = draft.kind;
@@ -1435,7 +1466,23 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
     render(state, { connected, connecting, locking }) {
       const open = state.phase === "open";
       const opening = state.phase === "opening";
-      if (quickButton) quickButton.disabled = !connected || opening || locking;
+      const quick = open && state.quick;
+      doc.documentElement.dataset.view = quick ? "quick" : "vault";
+      quickButton.hidden = !open || quick;
+      element("quick-hint").hidden = !open || quick;
+      element("type-shortcuts").hidden = !open || !allowNotes;
+      for (const choice of doc.querySelectorAll("button[data-filter]")) {
+        choice.setAttribute("aria-pressed", String(choice.dataset.filter === state.filter));
+      }
+      quickButton.disabled = !connected || opening || locking;
+      quickButton.setAttribute("aria-pressed", String(quick));
+      element("view-vault").hidden = !quick;
+      const vaultLabel = element("view-vault-label");
+      if (vaultLabel) vaultLabel.textContent = quick && state.detail === "ready" ? "View in vault" : "Back to vault";
+      element("browse-all").hidden = !open;
+      element("clear-search").hidden = !state.query;
+      for (const lock of doc.querySelectorAll("[data-lock]")) lock.hidden = !open;
+      element("settings").disabled = opening || locking;
       element("sample-import").hidden = !open || !allowImport;
       const reviewing = state.importPlan?.phase === "receipt";
       renderImport(reviewing ? null : state.importPlan);
@@ -1492,9 +1539,15 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
       if (query.value !== state.query) query.value = state.query;
       if (typeFilter && typeFilter.value !== state.filter) typeFilter.value = state.filter;
       drawRows(state.rows);
-      for (const row of list.querySelectorAll("button")) {
-        row.setAttribute("aria-pressed", String(row.dataset.item === state.selected?.id));
+      let host = workspace;
+      for (const row of list.querySelectorAll("button[data-item]")) {
+        const active = row.dataset.item === state.selected?.id;
+        row.setAttribute("aria-pressed", String(active));
+        row.setAttribute("aria-controls", "detail");
+        row.setAttribute("aria-expanded", String(active));
+        if (active && !quick) host = row.parentElement;
       }
+      if (detail.parentElement !== host) host.append(detail);
       const results = element("results-status");
       const readyWithItems = state.search === "ready" && state.rows.length > 0;
       element("item-count").textContent = state.search === "ready" ? String(state.rows.length) : "";
@@ -1607,6 +1660,43 @@ function setupGenerator(doc, demo) {
   get("discard-generated").addEventListener("click", discard);
 }
 
+function setupAppearance(doc, demo) {
+  const get = id => doc.getElementById(id);
+  const settings = get("settings-dialog");
+  const theme = get("theme");
+  const appearance = get("appearance");
+  const scale = get("scale");
+  const density = get("density");
+  // Display preferences stay in this window, independent of the vault session.
+  function apply() {
+    const root = doc.documentElement;
+    if (appearance.value === "system") delete root.dataset.theme;
+    else root.dataset.theme = appearance.value;
+    root.dataset.density = density.value;
+    root.dataset.scale = scale.value;
+    const label = appearance.selectedOptions[0].textContent;
+    get("theme-label").textContent = label;
+    theme.title = "Change theme · " + label;
+  }
+  for (const control of [appearance, scale, density]) control.addEventListener("change", apply);
+  theme.setAttribute("aria-describedby", "theme-label");
+  theme.addEventListener("click", () => {
+    appearance.selectedIndex = (appearance.selectedIndex + 1) % appearance.options.length;
+    apply();
+  });
+  get("settings").addEventListener("click", () => {
+    if (!demo.pulse() || doc.querySelector("dialog[open]")) return;
+    demo.conceal();
+    settings.showModal();
+    appearance.focus();
+  });
+  get("settings-close").addEventListener("click", () => settings.close());
+  for (const lock of doc.querySelectorAll("[data-lock]")) {
+    lock.addEventListener("click", () => { void demo.lock(); });
+  }
+  apply();
+}
+
 function mount(win) {
   const doc = win.document;
   const ipc = win.__TAURI__;
@@ -1619,6 +1709,7 @@ function mount(win) {
     listen: (event, callback) => ipc.event.listen(event, callback),
   }, view);
   setupGenerator(doc, demo);
+  setupAppearance(doc, demo);
   const items = doc.getElementById("items");
   const search = doc.getElementById("search");
   const workspace = doc.getElementById("workspace");
@@ -1678,7 +1769,16 @@ function mount(win) {
       if (!event.repeat && button("copy-note").hidden) button("save-note").click();
     }
   });
-  view.quickButton?.addEventListener("click", demo.quickAccess);
+  view.quickButton.addEventListener("click", demo.quickAccess);
+  button("view-vault").addEventListener("click", demo.viewVault);
+  button("browse-all").addEventListener("click", demo.browseAll);
+  button("clear-search").addEventListener("click", () => {
+    void demo.search("");
+    view.focus("search");
+  });
+  for (const choice of doc.querySelectorAll("button[data-filter]")) {
+    choice.addEventListener("click", () => { void demo.filterByType(choice.dataset.filter); });
+  }
   button("unlock").addEventListener("click", () => { void demo.unlock(); });
   button("lock").addEventListener("click", () => { void demo.lock(); });
   button("retry").addEventListener("click", () => { view.focus("search"); void demo.retrySearch(); });
@@ -1705,19 +1805,34 @@ function mount(win) {
       void demo.lock();
       return;
     }
-    if (view.quickButton && !event.isComposing && event.metaKey && !event.shiftKey &&
-        !event.altKey && !event.ctrlKey && event.key.toLowerCase() === "k") {
+    if (view.preferencesOpen()) return;
+    if (!event.isComposing && event.metaKey !== event.ctrlKey && !event.shiftKey &&
+        !event.altKey && event.key.toLowerCase() === "k") {
       event.preventDefault();
       if (!event.repeat) demo.quickAccess();
       return;
     }
     if (workspace.hidden || event.isComposing || button("composer").open || button("import-dialog").open || button("receipt-dialog").open) return;
-    if (event.key.toLowerCase() === "f" && (event.metaKey || event.ctrlKey)) {
+    if (event.key.toLowerCase() === "f" && event.metaKey !== event.ctrlKey && !event.altKey && !event.shiftKey) {
       event.preventDefault();
       view.focus("search");
       return;
     }
-    const rows = [...items.querySelectorAll("button")];
+    if (event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+    const rows = [...items.querySelectorAll("button[data-item]")];
+    if (event.target === button("detail") && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+      event.preventDefault();
+      view.focusItem(rows.find(row => row.getAttribute("aria-pressed") === "true"));
+      return;
+    }
+    if (event.target === search && event.key === "Enter" && rows.length) {
+      event.preventDefault();
+      if (!event.repeat) {
+        if (rows.length === 1) rows[0].click();
+        else view.focusItem(rows[0]);
+      }
+      return;
+    }
     if (event.target === search && event.key === "ArrowDown" && rows.length) {
       event.preventDefault();
       view.focusItem(rows[0]);

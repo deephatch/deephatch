@@ -1,0 +1,15 @@
+{
+  "vault.locked": "Vault locked",
+  "sample.notice": "Sample changes disappear when you lock the vault.",
+  "search.label": "Search titles",
+  "search.count": "{count, plural, =0 {No results} one {# result} other {# results}}",
+  "search.clear": "Clear search",
+  "password.copy": "Copy password",
+  "password.show": "Show password",
+  "password.hide": "Hide password",
+  "copy.accepted": "Password copied. {seconds, plural, one {Cleanup will be attempted in # second.} other {Cleanup will be attempted in # seconds.}}",
+  "copy.failed": "Couldn’t copy. Try again.",
+  "draft.unknown": "Save not confirmed. Check the item before trying again.",
+  "sync.last": "Last confirmed update {time}",
+  "import.review": "Review what arrived"
+}

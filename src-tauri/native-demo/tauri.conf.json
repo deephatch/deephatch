@@ -10,7 +10,7 @@
       {"label": "main", "title": "DeepHatch Native Demo", "url": "index.html", "create": false, "width": 800, "height": 600, "devtools": false, "incognito": true, "contentProtected": true, "dragDropEnabled": false}
     ],
     "security": {
-      "csp": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src ipc: http://ipc.localhost; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      "csp": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src ipc: http://ipc.localhost; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
       "capabilities": [
         {
           "identifier": "native-demo-event-listener",
