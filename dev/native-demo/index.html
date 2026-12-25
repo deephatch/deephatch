@@ -51,6 +51,10 @@
       </section>
 
       <section id="detail" class="detail" aria-labelledby="detail-title">
+        <div id="receipt-banner" hidden>
+          <span id="receipt-summary" role="status" aria-atomic="true"></span>
+          <button id="review-import" type="button" class="button button-quiet" aria-haspopup="dialog" aria-describedby="receipt-summary">Review import</button>
+        </div>
         <div id="detail-ready" class="detail-body" hidden>
           <p id="item-kind" class="item-kind"></p>
           <h1 id="detail-title" class="detail-title"></h1>
@@ -90,6 +94,17 @@
         </div>
       </section>
     </div>
+    <dialog id="receipt-dialog" aria-labelledby="receipt-title" aria-describedby="receipt-counts">
+      <div class="dialog-content" id="receipt-reading" role="region" aria-labelledby="receipt-title" tabindex="0">
+        <h2 id="receipt-title">Last import</h2>
+        <p id="receipt-counts"></p>
+        <p>Added items last until lock. Keep the originals until you’ve checked access.</p>
+        <ol id="receipt-rows" aria-label="Import outcomes"></ol>
+      </div>
+      <div class="compose-actions">
+        <button id="receipt-close" type="button" class="button button-primary">Close</button>
+      </div>
+    </dialog>
     <dialog id="import-dialog" aria-labelledby="import-title" aria-describedby="import-help">
       <div class="dialog-content" id="preview-panel">
         <h2 id="import-title">Import a sample</h2>

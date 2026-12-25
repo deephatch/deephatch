@@ -656,8 +656,22 @@ mod tests {
                 assert_eq!(ids.len(), chosen.len());
                 let rows = owner.search(&session, "").unwrap();
                 assert_eq!(rows.as_array().unwrap().len(), 6 + chosen.len());
+                let mut seen = std::collections::BTreeSet::new();
                 for (id, (_, kind)) in ids.iter().zip(&chosen) {
                     let id = id.as_str().unwrap();
+                    let prefix = if *kind == "secure_note" {
+                        "session-note-"
+                    } else {
+                        "session-record-"
+                    };
+                    let suffix = id.strip_prefix(prefix).unwrap();
+                    assert!(seen.insert(id));
+                    assert_eq!(suffix.len(), 32);
+                    assert!(
+                        suffix
+                            .bytes()
+                            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+                    );
                     owner.select(&session, id).unwrap();
                     assert_eq!(owner.reveal(&session, id).unwrap()["kind"], *kind);
                     assert!(
@@ -682,6 +696,61 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn lost_batch_reply_is_reconciled_by_source_even_after_a_copy_is_removed() {
+        for (source, other) in [("one_password", "bitwarden"), ("bitwarden", "one_password")] {
+            let (mut owner, session) = opened();
+            let mut batch = preview(&mut owner, &session, source);
+            batch["ordinals"] = json!([5, 7]);
+            // Publication succeeded but the caller never observed the returned IDs.
+            drop(run(&mut owner, NOTE, batch.clone()).unwrap());
+            assert!(run(&mut owner, NOTE, batch).is_none());
+            let query = json!({"session":session,"source":source});
+            let report = run(&mut owner, PREVIEW, query.clone()).unwrap();
+            let consumed = |preview: &Value| {
+                preview["rows"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|row| row["imported"] == true)
+                    .map(|row| row["ordinal"].as_u64().unwrap())
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(consumed(&report), [5, 7]);
+            let rows = owner.search(&session, "Private Login").unwrap();
+            assert_eq!(rows.as_array().unwrap().len(), 1);
+            let id = rows[0]["id"].as_str().unwrap();
+            owner.select(&session, id).unwrap();
+            let draft = run(
+                &mut owner,
+                "demo_begin_edit",
+                json!({"session":session,"id":id}),
+            )
+            .unwrap();
+            let remove =
+                json!({"session":session,"id":id,"revision":draft["revision"],"confirm":true});
+            assert_eq!(
+                run(&mut owner, "demo_delete_item", remove),
+                Some(Value::Null)
+            );
+            let stale = json!({"session":session,"source":source,"preview":report["preview"],
+                "ordinals":[6],"keepBoth":[]});
+            assert!(run(&mut owner, NOTE, stale).is_none());
+            let after = run(&mut owner, PREVIEW, query).unwrap();
+            assert_eq!(consumed(&after), [5, 7]);
+            assert_eq!(owner.search(&session, "Private Login").unwrap(), json!([]));
+            let other_report = run(
+                &mut owner,
+                PREVIEW,
+                json!({"session":session,"source":other}),
+            )
+            .unwrap();
+            assert!(consumed(&other_report).is_empty());
+            assert_eq!(other_report["rows"][4]["collision"], true);
+            assert_eq!(other_report["rows"][6]["collision"], false);
         }
     }
 

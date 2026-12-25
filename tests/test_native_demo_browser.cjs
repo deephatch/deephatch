@@ -1094,6 +1094,33 @@ test("opt-in sample preview imports only selected items, once per source and ord
     const button = name => page.getByRole("button", { name, exact: true });
     const open = button("Unlock sample vault");
     const preview = button("Import sample");
+    const review = button("Review import");
+    const receipt = page.getByRole("dialog", { name: "Last import" });
+    async function checkReceipt(name, outcomes) {
+      const count = outcomes.filter(label => label === "Added now").length;
+      assert.equal(await page.locator("#receipt-summary").textContent(), count + " added from " + name);
+      await review.press("Enter");
+      await receipt.waitFor();
+      assert.equal(await receipt.getByRole("listitem").count(), 7);
+      assert.deepEqual(await receipt.locator(".receipt-outcome").allTextContents(), outcomes);
+      const earlier = outcomes.filter(label => label === "Added earlier this session").length;
+      assert.equal(await receipt.locator("#receipt-counts").textContent(),
+        name + " · " + count + " added now · " + earlier + " earlier · " + (4 - count - earlier) + " not selected · 3 blocked");
+      assert.equal(await receipt.locator("#receipt-reading").evaluate(el => el.scrollWidth <= el.clientWidth), true);
+      assert.equal(await receipt.getByRole("checkbox").count(), 0);
+      assert.equal(await receipt.getByRole("button").count(), 1);
+      assert.doesNotMatch(await receipt.textContent(), /Private|mock.example|session-|a{32}|b{32}|sample note|sample card/);
+      assert.match(await receipt.textContent(), name === "1Password" ? /credentials, history.*HOTP.*passkeys.*files/ : /credentials.*TOTP.*passkeys.*custom fields/);
+      assert.match(await receipt.textContent(), /unsupported type/i);
+      assert.equal(await receipt.evaluate(el => el.scrollWidth <= el.clientWidth), true);
+      assert.equal(await receipt.locator(":focus").getAttribute("id"), "receipt-reading");
+      await page.keyboard.press("End");
+      await page.keyboard.press("Tab");
+      assert.equal(await button("Close").evaluate(el => el === document.activeElement), true);
+      await page.keyboard.press("Enter");
+      assert.equal(await review.evaluate(el => el === document.activeElement), true);
+      assert.equal(await page.locator("#receipt-rows").textContent(), "");
+    }
     const confirm = button("Add selected");
     const source = page.getByRole("combobox", { name: "Sample source" });
     const status = page.locator("#import-status");
@@ -1246,6 +1273,8 @@ test("opt-in sample preview imports only selected items, once per source and ord
       const selected = page.locator('#items button[aria-pressed="true"]');
       assert.equal(await selected.evaluate(el => el === document.activeElement), true);
       assert.equal(await page.locator("#note-body").isHidden(), true);
+      const first = one ? ["Added now", "Blocked"] : ["Blocked", "Added now"];
+      await checkReceipt(name, [...first, "Blocked", "Blocked", "Not selected", "Not selected", "Not selected"]);
       for (const [kind, left] of [["identity", 3], ["card", 2], ["sample_login", 1]]) {
         await preview.click();
         await source.selectOption(key);
@@ -1283,6 +1312,12 @@ test("opt-in sample preview imports only selected items, once per source and ord
         }
         await button(login ? "Reveal login and password" : "Reveal " + kind + " details").click();
         await page.getByText("Private " + kind).waitFor();
+        if (login) {
+          const earlier = "Added earlier this session";
+          await checkReceipt(name, [...(one ? [earlier, "Blocked"] : ["Blocked", earlier]),
+            "Blocked", "Blocked", earlier, earlier, "Added now"]);
+          assert.equal(await page.locator("#item-fields").textContent(), "");
+        }
       }
       await preview.click();
       await source.selectOption(key);
@@ -1328,6 +1363,7 @@ test("opt-in sample preview imports only selected items, once per source and ord
     assert.deepEqual(await page.evaluate(() => window.additions),
       ["one_password:1", "one_password:5", "one_password:6", "one_password:7"]);
     assert.equal(await page.locator("#items li").count(), 4);
+    await checkReceipt("1Password", ["Added now", "Blocked", "Blocked", "Blocked", "Added now", "Added now", "Added now"]);
     assert.equal(await page.locator("#note-body").isHidden(), true);
     await preview.click();
     await source.selectOption("bitwarden");
@@ -1335,6 +1371,8 @@ test("opt-in sample preview imports only selected items, once per source and ord
     await page.keyboard.press("Escape");
     await open.waitFor();
     assert.equal(await page.locator("#import-count").textContent(), "");
+    assert.equal(await page.locator("#receipt-summary").textContent(), "");
+    assert.equal(await review.isVisible(), false);
     assert.equal(await page.locator("#import-rows li").count(), 0);
     assert.doesNotMatch(await page.locator("#import-dialog").textContent(), /HOTP|TOTP|new passkey/);
     assert.equal(await page.locator("#import-confirm").isDisabled(), true);
@@ -1398,6 +1436,18 @@ test("opt-in sample preview imports only selected items, once per source and ord
     assert.equal(await page.locator("#import-rows input").count(), 0);
     assert.equal(await page.locator("#import-confirm").getAttribute("aria-describedby"), null);
     assert.doesNotMatch(await page.locator("body").textContent(), /Keep both|Original fictional note/);
+    await open.click();
+    await preview.click();
+    await button("Select all eligible").click();
+    await confirm.click();
+    await review.click();
+    await receipt.waitFor();
+    await page.keyboard.press("Escape");
+    await open.waitFor();
+    assert.equal(await page.locator("#receipt-rows").textContent(), "");
+    assert.equal(await page.locator("#receipt-counts").textContent(), "");
+    assert.equal(await page.locator("#receipt-summary").textContent(), "");
+    assert.equal(await review.isVisible(), false);
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

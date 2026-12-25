@@ -108,6 +108,16 @@ function selectable(row) {
     row.omissions.length === 0;
 }
 
+const outcomeLabels = { added: "Added now", earlier: "Added earlier this session", skipped: "Not selected", blocked: "Blocked" };
+
+function importReceipt(plan, selected) {
+  const rows = plan.rows.map(row => ({
+    ordinal: row.ordinal, kind: row.kind, omissions: [...row.omissions],
+    outcome: selected.includes(row) ? "added" : row.imported ? "earlier" : selectable(row) ? "skipped" : "blocked",
+  }));
+  return { source: plan.source, rows };
+}
+
 function validPreview(plan, source) {
   if (!plan || Object.keys(plan).length !== 2 || typeof plan.preview !== "string" ||
       !Array.isArray(plan.rows) || plan.rows.length !== 7) return false;
@@ -429,7 +439,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
 
   async function previewImport(source) {
     if (!view.allowImport || !pulse() || state.phase !== "open" || state.composer ||
-        state.importPlan?.guide || state.importPlan?.phase === "adding" || !["one_password", "bitwarden"].includes(source)) return;
+        state.importPlan?.guide || ["adding", "receipt"].includes(state.importPlan?.phase) || !["one_password", "bitwarden"].includes(source)) return;
     clearSelection();
     previewToken = undefined;
     const plan = { source, phase: "loading" };
@@ -452,7 +462,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
 
   async function showGuide() {
     const plan = state.importPlan;
-    if (!view.allowImport || !pulse() || !plan || plan.guide || ["loading", "adding"].includes(plan.phase)) return;
+    if (!view.allowImport || !pulse() || !plan || plan.guide || ["loading", "adding", "receipt"].includes(plan.phase)) return;
     const guide = { phase: "loading" };
     plan.guide = guide;
     render();
@@ -479,12 +489,25 @@ export function createDemoSession(bridge, view, now = Date.now) {
     view.focus("open-guide");
   }
 
+  function reviewImport() {
+    if (!pulse() || !view.allowImport || !state.receipt || state.importPlan || state.composer || state.phase !== "open") return;
+    clearOtp();
+    revealVersion++;
+    state.note = "";
+    state.fields = [];
+    state.reveal = "hidden";
+    state.importPlan = { phase: "receipt" };
+    render();
+    view.focus("receipt-reading");
+  }
+
   function closeImport() {
     if (!state.importPlan || state.importPlan.phase === "adding") return;
+    const reviewing = state.importPlan.phase === "receipt";
     previewToken = undefined;
     state.importPlan = null;
     render();
-    view.focus("sample-import");
+    view.focus(reviewing ? "review-import" : "sample-import");
   }
 
   async function confirmImport(ordinals, keepBoth = []) {
@@ -499,6 +522,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
         !matches.every(row => keepBoth.includes(row.ordinal))) return;
     const started = epoch;
     const args = { session, source: plan.source, preview: previewToken, ordinals: [...ordinals], keepBoth: [...keepBoth] };
+    state.receipt = undefined;
     pendingImport = args;
     previewToken = undefined;
     plan.phase = "adding";
@@ -517,7 +541,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
     if (!Array.isArray(ids) || ids.length !== selected.length || new Set(ids).size !== ids.length ||
         !selected.every((row, index) => {
           const pattern = row.kind === "secure_note" ? /^session-note-[0-9a-f]{32}$/ : /^session-record-[0-9a-f]{32}$/;
-          return typeof ids[index] === "string" && pattern.test(ids[index]);
+          return typeof ids[index] === "string" && pattern.test(ids[index]) && !state.rows.some(item => item.id === ids[index]);
         })) {
       plan.phase = "unconfirmed";
       render();
@@ -525,7 +549,20 @@ export function createDemoSession(bridge, view, now = Date.now) {
       return;
     }
     state.importPlan = null;
-    await showCreated(started, ids[0]);
+    await showCreated(started, ids[0], () => {
+      // The ID prefix alone cannot distinguish a card from a Login.
+      const verified = selected.every((row, index) => state.rows.some(item =>
+        item.id === ids[index] && item.kind === (row.kind === "login" ? "sample_login" : row.kind)));
+      if (!verified) {
+        plan.phase = "unconfirmed";
+        state.importPlan = plan;
+        render();
+        view.focus("import-close");
+        return false;
+      }
+      state.receipt = importReceipt(plan, selected);
+      return true;
+    });
   }
 
   function beginNote() {
@@ -581,7 +618,10 @@ export function createDemoSession(bridge, view, now = Date.now) {
     if (state.composer !== (removing ? "confirming" : "editing")) return;
     const row = state.selected;
     const args = { session, id: row.id, revision };
-    if (removing) args.confirm = true;
+    if (removing) {
+      state.receipt = undefined;
+      args.confirm = true;
+    }
     revision = undefined;
     state.composer = "saving";
     pendingDraft = args;
@@ -652,6 +692,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
       draft.id = editing.id;
       revision = undefined;
     }
+    state.receipt = undefined;
     pendingDraft = draft;
     draft.session = session;
     state.composer = "saving";
@@ -679,12 +720,13 @@ export function createDemoSession(bridge, view, now = Date.now) {
     await showCreated(started, id);
   }
 
-  async function showCreated(started, id) {
+  async function showCreated(started, id, verifyBatch) {
     render();
     view.focus("search");
     const nextSearch = searchVersion + 1;
     await search("", "");
     if (started !== epoch || nextSearch !== searchVersion || state.composer || state.importPlan) return;
+    if (verifyBatch && !verifyBatch()) return;
     if (state.rows.some(row => row.id === id)) {
       view.focusCreated(id);
       await select(id);
@@ -791,7 +833,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
   }
 
   async function toggleReveal() {
-    if (!pulse() || state.composer || state.phase !== "open" || state.detail !== "ready" || !state.selected) return;
+    if (!pulse() || state.composer || state.importPlan || state.phase !== "open" || state.detail !== "ready" || !state.selected) return;
     clearOtp();
     const request = ++revealVersion;
     if (state.reveal === "visible" || state.reveal === "loading") {
@@ -837,7 +879,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
 
   return {
     start, unlock, lock, pulse, search: query => search(query), filterByType, select, toggleReveal, toggleOtp, quickAccess,
-    previewImport, closeImport, confirmImport, showGuide, backToPreview,
+    previewImport, closeImport, reviewImport, confirmImport, showGuide, backToPreview,
     beginNote, cancelNote, beginEdit, requestRemoval, generate, useGenerated, discardGenerated,
     saveNote: () => saveNote(), copyNote: () => saveNote(true),
     removeItem: () => finishEdit("demo_delete_item"),
@@ -974,6 +1016,68 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
     }
   }
 
+  function loginWarning(warning, source, blockedRow) {
+    warning.className = "login-warning";
+    if (blockedRow) {
+      const blocked = blockedLogin[source];
+      const heading = doc.createElement("strong");
+      heading.textContent = blocked.warning;
+      warning.append(heading, " ", blocked.action, " Register a new passkey and test sign-in before removing the original.");
+    } else {
+      warning.textContent = "This import cannot transfer one-time password (OTP) setup or passkeys. If you use either, check access separately.";
+    }
+  }
+
+  function renderReceipt(receipt, reviewing) {
+    const banner = element("receipt-banner");
+    const summary = element("receipt-summary");
+    const dialog = element("receipt-dialog");
+    const rows = element("receipt-rows");
+    const counts = element("receipt-counts");
+    banner.hidden = !receipt;
+    const source = receipt?.source === "one_password" ? "1Password" : "Bitwarden";
+    const added = receipt?.rows.filter(row => row.outcome === "added").length;
+    const message = receipt ? added + " added from " + source : "";
+    if (summary.textContent !== message) {
+      summary.textContent = message;
+      if (receipt) element("detail").scrollTop = 0;
+    }
+    if (!reviewing) {
+      if (dialog.open) dialog.close();
+      counts.textContent = "";
+      rows.replaceChildren();
+      return;
+    }
+    if (dialog.open) return;
+    const totals = { added: 0, earlier: 0, skipped: 0, blocked: 0 };
+    for (const row of receipt.rows) {
+      totals[row.outcome]++;
+      const item = doc.createElement("li");
+      const label = doc.createElement("strong");
+      label.textContent = row.ordinal + ". " + importKinds[row.kind];
+      const status = doc.createElement("span");
+      status.className = "receipt-outcome " + row.outcome;
+      status.textContent = outcomeLabels[row.outcome];
+      item.append(label, status);
+      const reasons = row.omissions.filter(code => Object.hasOwn(omissions, code)).map(code => omissions[code]);
+      if (reasons.length) {
+        const loss = doc.createElement("p");
+        loss.textContent = "Omitted · " + reasons.join(", ");
+        item.append(loss);
+      }
+      if (row.kind === "login") {
+        const warning = doc.createElement("p");
+        loginWarning(warning, receipt.source, row.outcome === "blocked");
+        item.append(warning);
+      }
+      rows.append(item);
+    }
+    counts.textContent = source + " · " + totals.added + " added now · " + totals.earlier +
+      " earlier · " + totals.skipped + " not selected · " + totals.blocked + " blocked";
+    dialog.showModal();
+    element("receipt-reading").scrollTop = 0;
+  }
+
   function renderImport(plan) {
     const dialog = element("import-dialog");
     renderGuide(dialog, plan?.guide);
@@ -1051,15 +1155,7 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
         if (row.kind === "login") {
           const warning = doc.createElement("span");
           warning.id = "login-warning-" + row.ordinal;
-          warning.className = "login-warning";
-          if (row.mapping === "review") {
-            const blocked = blockedLogin[plan.source];
-            const heading = doc.createElement("strong");
-            heading.textContent = blocked.warning;
-            warning.append(heading, " ", blocked.action, " Register a new passkey and test sign-in before removing the original.");
-          } else {
-            warning.textContent = "This import cannot transfer one-time password (OTP) setup or passkeys. If you use either, check access separately.";
-          }
+          loginWarning(warning, plan.source, row.mapping === "review");
           for (const input of item.querySelectorAll("input")) {
             const previous = input.getAttribute("aria-describedby");
             input.setAttribute("aria-describedby", previous ? previous + " " + warning.id : warning.id);
@@ -1341,7 +1437,9 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
       const opening = state.phase === "opening";
       if (quickButton) quickButton.disabled = !connected || opening || locking;
       element("sample-import").hidden = !open || !allowImport;
-      renderImport(state.importPlan);
+      const reviewing = state.importPlan?.phase === "receipt";
+      renderImport(reviewing ? null : state.importPlan);
+      renderReceipt(state.receipt, reviewing);
       element("new-note").hidden = !open || !allowNotes;
       const editing = Boolean(state.composer && state.selected);
       const confirming = state.composer === "confirming";
@@ -1529,6 +1627,9 @@ function mount(win) {
   button("import-dialog").addEventListener("cancel", event => { event.preventDefault(); void demo.lock(); });
   button("open-guide").addEventListener("click", () => { void demo.showGuide(); });
   button("guide-back").addEventListener("click", demo.backToPreview);
+  button("review-import").addEventListener("click", demo.reviewImport);
+  button("receipt-close").addEventListener("click", demo.closeImport);
+  button("receipt-dialog").addEventListener("cancel", event => { event.preventDefault(); void demo.lock(); });
   button("import-close").addEventListener("click", demo.closeImport);
   const choices = () => [...button("import-rows").querySelectorAll('input[name="sample-item"]:enabled')];
   const bulkChoices = () => choices().filter(input => !input.closest(".collision"));
@@ -1607,7 +1708,7 @@ function mount(win) {
       if (!event.repeat) demo.quickAccess();
       return;
     }
-    if (workspace.hidden || event.isComposing || button("composer").open || button("import-dialog").open) return;
+    if (workspace.hidden || event.isComposing || button("composer").open || button("import-dialog").open || button("receipt-dialog").open) return;
     if (event.key.toLowerCase() === "f" && (event.metaKey || event.ctrlKey)) {
       event.preventDefault();
       view.focus("search");
