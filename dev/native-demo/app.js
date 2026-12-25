@@ -1,7 +1,8 @@
 const commonKinds = Object.freeze({ secure_note: "Secure note", card: "Card", identity: "Identity" });
-const kinds = Object.freeze({ ...commonKinds, sample_login: "Login" });
+const kinds = Object.freeze({ ...commonKinds, sample_login: "Login", sample_password: "Password" });
 const wakeGapMs = 2500;
 const otpPeriodMs = 30000;
+const hasPassword = kind => kind === "sample_login" || kind === "sample_password";
 const builtInLogin = row => row?.kind === "sample_login" && row.id === "synthetic-login";
 const emptyState = () => ({
   phase: "locked", query: "", rows: [], search: "idle", selected: null,
@@ -12,7 +13,7 @@ function validRows(rows, offline) {
   return Array.isArray(rows) && rows.length <= 32 && rows.every(row =>
     row && typeof row.id === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(row.id) &&
     typeof row.title === "string" && row.title.length <= 4096 && typeof row.kind === "string" &&
-    Object.hasOwn(kinds, row.kind) && (row.kind !== "sample_login" ||
+    Object.hasOwn(kinds, row.kind) && (!hasPassword(row.kind) ||
       (offline && (builtInLogin(row) || editable(row)) && Object.keys(row).length === 3))
   ) && new Set(rows.map(row => row.id)).size === rows.length;
 }
@@ -105,6 +106,7 @@ const recordKeys = {
   card: ["holder", "digits", "month", "year"],
   identity: ["first", "last", "alias"],
   sample_login: ["website", "username", "password"],
+  sample_password: ["password"],
 };
 const siteName = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
 const userName = /^[a-zA-Z0-9._-]{1,32}$/;
@@ -117,8 +119,8 @@ function validEdit(row, draft) {
   const keys = recordKeys[row.kind];
   return draft.record?.kind === row.kind && Object.keys(draft.record).length === keys.length + 1 &&
     keys.every(key => typeof draft.record[key] === "string" && draft.record[key].length <= 128) &&
-    (row.kind !== "sample_login" || (siteName.test(draft.record.website) && userName.test(draft.record.username) &&
-      validShortText(draft.record.password)));
+    (!hasPassword(row.kind) || validShortText(draft.record.password)) &&
+    (row.kind !== "sample_login" || (siteName.test(draft.record.website) && userName.test(draft.record.username)));
 }
 
 function clearDraft(draft) {
@@ -165,12 +167,12 @@ export function createDemoSession(bridge, view, now = Date.now) {
     candidate = undefined;
     view.generatorStatus?.(close ? "closed" : "idle");
   }
-  function generatingLogin() {
+  function generatingCredential() {
     return view.allowNotes && state.phase === "open" && state.composer === "editing" &&
-      (!state.selected || state.selected.kind === "sample_login") && view.generatorActive?.();
+      (!state.selected || hasPassword(state.selected.kind)) && view.generatorActive?.();
   }
   async function generate(options) {
-    if (!pulse() || !generatingLogin()) return;
+    if (!pulse() || !generatingCredential()) return;
     discardGenerated(false);
     if (!validGeneration(options)) return;
     const request = generation;
@@ -187,12 +189,12 @@ export function createDemoSession(bridge, view, now = Date.now) {
       fields.session = "";
       if (pendingGeneration === fields) pendingGeneration = undefined;
     }
-    if (request !== generation || !pulse() || !generatingLogin()) return;
+    if (request !== generation || !pulse() || !generatingCredential()) return;
     if (validGenerated(value, fields)) candidate = value;
     view.generatorStatus(candidate ? "ready" : "error");
   }
   function useGenerated() {
-    if (!pulse() || !candidate || !generatingLogin()) return;
+    if (!pulse() || !candidate || !generatingCredential()) return;
     view.replaceDraftPassword(candidate);
     discardGenerated();
     view.focus("draft-password");
@@ -746,6 +748,9 @@ export function createDemoSession(bridge, view, now = Date.now) {
       if (started !== epoch || request !== revealVersion || !pulse()) return;
       if (detail?.id !== id || detail.title !== title || detail.kind !== kind ||
           !Array.isArray(detail.fields) || detail.fields.length > 32 ||
+          (kind === "sample_password" && (detail.fields.length !== 1 || detail.fields[0]?.label !== "Password" ||
+            Object.keys(detail.fields[0]).length !== 2 || !validField(detail.fields[0]) ||
+            !validShortText(detail.fields[0].value))) ||
           (kind === "sample_login" && (detail.fields.length !== 3 ||
             !["Website", "Username", "Password"].every((label, index) => detail.fields[index]?.label === label))) ||
           (kind === "secure_note"
@@ -1001,16 +1006,27 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
   const draftKind = element("draft-kind");
   const loginTemplate = element("login-template");
   if (allowNotes && !local) loginTemplate.replaceWith(loginTemplate.content.cloneNode(true));
-  else draftKind.querySelector('[value="sample_login"]').remove();
+  else {
+    for (const option of [...draftKind.options]) if (hasPassword(option.value)) option.remove();
+  }
+  const credentialDraft = element("credential-draft");
   const groups = [...composer.querySelectorAll("[data-kind]")];
   function resetDetails() {
     conflictingTitle = undefined;
     error.textContent = "";
+    if (credentialDraft) {
+      const standalone = draftKind.value === "sample_password";
+      credentialDraft.dataset.kind = standalone ? "sample_password" : "sample_login";
+      for (const label of credentialDraft.querySelectorAll("[data-login-only]")) label.hidden = standalone;
+      element("login-hint").textContent = standalone ?
+        "Use a made-up password without a website or username. You can also generate one below." :
+        "Use fictional details only. Enter a site name like “garden” for garden.example.invalid. This sample cannot sign you in.";
+    }
     for (const group of groups) {
       group.hidden = group.dataset.kind !== draftKind.value;
       for (const input of group.querySelectorAll("input, textarea")) {
         input.value = "";
-        input.disabled = group.hidden || draftTitle.readOnly;
+        input.disabled = group.hidden || draftTitle.readOnly || Boolean(input.closest("[data-login-only][hidden]"));
       }
     }
   }
@@ -1110,7 +1126,7 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
   return {
     quickButton,
     allowNotes, allowImport, allowOtp, countdown,
-    generatorActive: () => draftKind.value === "sample_login" && !element("generator").hidden,
+    generatorActive: () => hasPassword(draftKind.value) && !element("generator").hidden,
     replaceDraftPassword(value) { element("draft-password").value = value; },
     generatorStatus(phase) {
       if (!allowNotes) return;
@@ -1260,7 +1276,8 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
 
       renderOtp(state);
       const login = ready && state.selected.kind === "sample_login";
-      const subject = login ? "login and password" : note ? "note" :
+      const standalone = ready && state.selected.kind === "sample_password";
+      const subject = login ? "login and password" : standalone ? "password" : note ? "note" :
         ready ? kinds[state.selected.kind].toLowerCase() + " details" : "";
       const revealed = ready && state.reveal === "visible";
       element("note-card").hidden = !ready;
@@ -1268,7 +1285,7 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
       const button = element("reveal");
       button.setAttribute("aria-expanded", String(revealed));
       button.textContent = state.reveal === "loading" ? "Cancel reveal" : (revealed ? "Hide " : "Reveal ") + subject;
-      element("login-mask").hidden = !login || revealed;
+      element("login-mask").hidden = !(login || standalone) || revealed;
       element("revealed-content").hidden = !revealed;
       element("note-body").hidden = !revealed || !note;
       element("note-body").textContent = revealed && note ? state.note : "";
@@ -1287,7 +1304,7 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
       }
       element("note-status").textContent = ready ? {
         hidden: login ? "Website, username and password are hidden." :
-          note ? "Note contents are hidden." : "Details are hidden.",
+          standalone ? "Password is hidden." : note ? "Note contents are hidden." : "Details are hidden.",
         visible: !note && !state.fields.length ? "No " + subject + " are available for this item." : "",
         loading: "Loading " + subject + "…",
         error: "Couldn’t reveal the " + subject + ". Try again.",

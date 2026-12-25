@@ -739,6 +739,38 @@ fn record_values_require_known_unique_fields_and_bounded_text() {
 }
 
 #[test]
+fn standalone_password_requires_exactly_one_bounded_password_field() {
+    use deephatch_core::vault_browse::RecordKind;
+    let record = |fields| {
+        BrowseCollection::try_new(vec![BrowseItem::Record {
+            id: "sample".into(),
+            title: "title".into(),
+            kind: RecordKind::SamplePassword,
+            fields,
+        }])
+    };
+    assert_eq!(
+        RecordKind::SamplePassword.label("password"),
+        Some("Password")
+    );
+    assert!(record(vec![("password".into(), "é".repeat(64))]).is_ok());
+    for fields in [
+        vec![],
+        vec![("username".into(), "alias".into())],
+        vec![("website".into(), "site".into())],
+        vec![
+            ("password".into(), "demo".into()),
+            ("password".into(), "other".into()),
+        ],
+        vec![("password".into(), "é".repeat(65))],
+        vec![("password".into(), " ".into())],
+        vec![("password".into(), "a\nb".into())],
+    ] {
+        assert_eq!(record(fields).err(), Some(BrowseInputError::InvalidFields));
+    }
+}
+
+#[test]
 fn selection_changes_require_the_exact_snapshot_id_and_kind() {
     let mut service = Service::new();
     let permit = unlock(&mut service);

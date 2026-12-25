@@ -115,12 +115,18 @@ mod tests {
         };
         let session = owner.unlock().unwrap()["session"].clone();
         let token = session.as_str().unwrap();
-        let id=owner.create_record(&json!({"session":token,"title":"Sample login","record":{
-            "kind":"sample_login","website":"library","username":"river.reader","password":"fictional-owl-42"}})).unwrap();
-        owner.search(token, "Sample login").unwrap();
-        owner.select(token, id.as_str().unwrap()).unwrap();
-        for target in [id, json!("synthetic-login")] {
-            assert!(request(&mut owner, json!({"session":token,"id":target}), true).is_none());
+        for record in [
+            json!({"kind":"sample_login","website":"library","username":"river.reader","password":"fictional-owl-42"}),
+            json!({"kind":"sample_password","password":"fictional-owl-42"}),
+        ] {
+            let id = owner
+                .create_record(&json!({"session":token,"title":"Sample login","record":record}))
+                .unwrap();
+            owner.search(token, "Sample login").unwrap();
+            owner.select(token, id.as_str().unwrap()).unwrap();
+            for target in [id, json!("synthetic-login")] {
+                assert!(request(&mut owner, json!({"session":token,"id":target}), true).is_none());
+            }
         }
     }
 

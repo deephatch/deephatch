@@ -453,6 +453,41 @@ test("sample login requires offline mode, explicit reveal and the current select
   assert.deepEqual(f.state().fields, []);
 });
 
+test("standalone Password is a temporary, offline-only record with one explicit reveal", async () => {
+  const item = { id: "session-record-" + "a".repeat(32), kind: "sample_password", title: "Spare" };
+  const password = { label: "Password", value: " fictional secret " };
+  for (const [allowNotes, row] of [[false, item], [true, { ...item, id: "synthetic-login" }],
+    [true, { ...item, password: "unexpected" }]]) {
+    const f = await fixture({ demo_search: () => [row] }, false, { allowNotes });
+    await f.started;
+    await f.client.unlock();
+    await settled();
+    assert.equal(f.state().search, "error");
+  }
+  let fields = [password];
+  const f = await fixture({
+    demo_search: () => [item],
+    demo_reveal: () => ({ ...item, note: "", fields }),
+  }, true, { allowNotes: true, allowOtp: true });
+  await f.started;
+  await f.client.unlock();
+  await settled();
+  await f.client.select(item.id);
+  await f.client.toggleOtp();
+  assert.equal(f.commands.some(c => ["demo_totp", "demo_reveal"].includes(c.command)), false);
+  await f.client.toggleReveal();
+  assert.deepEqual(f.state().fields, [password]);
+  await f.client.toggleReveal();
+  assert.deepEqual(f.state().fields, []);
+  for (fields of [[], [password, password], [{ ...password, label: "Username" }],
+    [{ ...password, value: " " }], [{ ...password, value: "é".repeat(65) }], [{ ...password, extra: "x" }]]) {
+    await f.client.select(item.id);
+    await f.client.toggleReveal();
+    assert.equal(f.state().reveal, "error");
+    assert.deepEqual(f.state().fields, []);
+  }
+});
+
 test("temporary login requires a session record, ignores OTP and discards late edits", async () => {
   const item = { id: "session-record-" + "a".repeat(32), title: "Practice", kind: "sample_login" };
   for (const [allowNotes, row] of [[false, item], [true, { ...item, id: "session-note-" + "a".repeat(32) }],

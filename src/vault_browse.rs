@@ -29,6 +29,8 @@ pub enum UnsupportedItemKind {
 pub enum RecordKind {
     /// Offline demonstration only. Unrelated to unsupported server Login items.
     SampleLogin,
+    /// Standalone password in the offline sample only.
+    SamplePassword,
     Card,
     Identity,
 }
@@ -37,7 +39,7 @@ impl RecordKind {
         match (self, key) {
             (Self::SampleLogin, "website") => Some("Website"),
             (Self::SampleLogin, "username") => Some("Username"),
-            (Self::SampleLogin, "password") => Some("Password"),
+            (Self::SampleLogin | Self::SamplePassword, "password") => Some("Password"),
             (Self::Card, "cardholderName") => Some("Cardholder"),
             (Self::Card, "brand") => Some("Brand"),
             (Self::Card, "number") => Some("Number"),
@@ -129,6 +131,11 @@ impl BrowseCollection {
 
         for item in &items {
             if let BrowseItem::Record { kind, fields, .. } = item {
+                if *kind == RecordKind::SamplePassword
+                    && (fields.len() != 1 || fields[0].1.len() > 128)
+                {
+                    return Err(BrowseInputError::InvalidFields);
+                }
                 let mut seen = std::collections::BTreeSet::new();
                 for (key, value) in fields {
                     if kind.label(key).is_none()

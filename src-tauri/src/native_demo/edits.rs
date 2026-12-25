@@ -35,6 +35,9 @@ fn draft(detail: BrowseDetail<'_>, expected: &str) -> Option<Value> {
                     .map(|(_, v)| v.as_str())
             };
             let record = match kind {
+                RecordKind::SamplePassword if fields.len() == 1 => json!({
+                    "kind":"sample_password","password":field("password")?
+                }),
                 RecordKind::SampleLogin if fields.len() == 3 => json!({
                     "kind":"sample_login",
                     "website":field("website")?.strip_prefix("https://")?.strip_suffix(".example.invalid")?,
@@ -336,7 +339,10 @@ mod tests {
             json!({"kind":"card","holder":"Tester","digits":"0123","month":"01","year":"2028"});
         let identity = json!({"kind":"identity","first":"Test","last":"Person","alias":"sample"});
         let login = json!({"kind":"sample_login","website":"portal","username":"test.name","password":" demo-pass "});
+        let password = json!({"kind":"sample_password","password":" demo-pass "});
         for (record, other, key, value) in [
+            (&password, &login, "password", " changed "),
+            (&login, &password, "website", "new-site"),
             (&login, &card, "website", "new-portal"),
             (&identity, &login, "alias", "edited"),
             (&card, &identity, "digits", "0007"),
@@ -356,7 +362,7 @@ mod tests {
             let mut update = json!({"session":session,"id":id,"revision":draft["revision"],"title":"New","record":other});
             assert!(run(&mut owner, UPDATE, update.clone()).is_none());
             update["record"] = record.clone();
-            update["record"][key] = json!("!");
+            update["record"][key] = json!(if key == "password" { " " } else { "!" });
             update["revision"] = revision(&mut owner, &item)["revision"].clone();
             assert!(run(&mut owner, UPDATE, update.clone()).is_none());
             update["record"][key] = json!(value);
@@ -373,9 +379,19 @@ mod tests {
 
     #[test]
     fn temporary_login_edits_remain_selection_bound_and_removal_needs_confirmation() {
+        check_credential_edit(
+            json!({"kind":"sample_login","website":"a","username":"test","password":"initial"}),
+            2,
+        );
+    }
+
+    #[test]
+    fn standalone_password_edits_remain_selection_bound_and_removal_needs_confirmation() {
+        check_credential_edit(json!({"kind":"sample_password","password":"initial"}), 0);
+    }
+
+    fn check_credential_edit(record: Value, index: usize) {
         let (mut owner, session) = opened();
-        let record =
-            json!({"kind":"sample_login","website":"a","username":"test","password":"initial"});
         let id = run(
             &mut owner,
             "demo_create_record",
@@ -400,7 +416,7 @@ mod tests {
         owner.select(&session, id).unwrap();
         assert!(run(&mut owner, UPDATE, update).is_none());
         assert_eq!(
-            owner.reveal(&session, id).unwrap()["fields"][2]["value"],
+            owner.reveal(&session, id).unwrap()["fields"][index]["value"],
             " amended "
         );
         let mut remove = revision(&mut owner, &item);

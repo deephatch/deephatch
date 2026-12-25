@@ -66,7 +66,7 @@ impl Category {
     pub const fn sample_creatable(self) -> bool {
         matches!(
             self,
-            Self::SecureNote | Self::CreditCard | Self::Identity | Self::Login
+            Self::SecureNote | Self::CreditCard | Self::Identity | Self::Login | Self::Password
         )
     }
 }
@@ -79,7 +79,7 @@ const fn row(
     action: &'static str,
 ) -> Coverage {
     let display = match category {
-        Category::Login => "Masked offline sample with explicit reveal",
+        Category::Login | Category::Password => "Masked offline sample with explicit reveal",
         Category::SecureNote | Category::CreditCard | Category::Identity => {
             "Offline sample with explicit reveal"
         }
