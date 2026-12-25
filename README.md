@@ -313,6 +313,18 @@ cargo test --manifest-path crates/sdk-development-probe/Cargo.toml --locked --of
 
 This proof covers the narrow offline SDK handoff. It does not exercise sign-in, token validation, UI or secure erasure. The opt-in graph still includes unmaintained `chrono` 0.4.45 ([RUSTSEC-2026-0543](https://rustsec.org/advisories/RUSTSEC-2026-0543)). See [KNOWN_ISSUES.md](KNOWN_ISSUES.md) for the development exception. Keep this probe out of the default jobs and production manifests.
 
+### Verify an encrypted Secure Note copy after restart
+
+With the same pinned SDK dependencies cached, run this offline test.
+
+```sh
+cargo test --offline --locked --manifest-path crates/sdk-development-probe/Cargo.toml --features sdk-development-probe --test offline_sdk_probe note_tests::copy_tests
+```
+
+The parent creates an encrypted fictional note. A child saves a copy with the same Unicode title and a distinct item key, then exits after simulated acknowledgement loss. Two fresh readers verify both records. The harness invokes the ignored child test itself. Only ciphertext goes into the temporary directory. The synthetic wrapping key reaches each child through a private stdin pipe.
+
+This [developer exercise](openspec/changes/check-encrypted-note-copy/design.md) does not enable persistent client storage, server writes or recovery after the parent loses the key.
+
 ## Check the macOS passkey provider API offline
 
 On macOS 15 or later with a Swift 6 toolchain and macOS 15 or newer SDK, run this command from the repository root.
