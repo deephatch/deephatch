@@ -6,6 +6,8 @@ use deephatch_prelogin::fixture_login::FixtureUnlock;
 
 #[path = "../synthetic-client/src/collection.rs"]
 mod collection;
+#[path = "../../src-tauri/src/native_demo/reveal.rs"]
+mod reveal;
 #[path = "../synthetic-client/src/sdk.rs"]
 mod sdk;
 use sdk::SdkError;

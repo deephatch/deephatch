@@ -19,3 +19,12 @@ The desktop demo SHALL keep field values out of summaries and search. An explici
 #### Scenario: Live record contains no supported fields
 - **WHEN** a user reveals an empty synced card or identity
 - **THEN** the renderer shows an empty state without substituting offline examples
+
+#### Scenario: Authenticated offline records reach the native response
+- **WHEN** the offline SDK proof decrypts a populated Card and Identity with distinct synthetic values and selects each by its title search result
+- **THEN** the same native reveal projection used by the desktop returns the exact six Card and ten Identity label and value pairs for their respective selections
+- **AND** a missing selection, a different selected ID or a revoked permit returns no response
+
+#### Scenario: No synthetic fallback for absent details
+- **WHEN** an authenticated offline record has only missing, null or encrypted-empty fields
+- **THEN** the native response has an empty field list even if the record matches an offline example's title and ID

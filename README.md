@@ -405,7 +405,7 @@ Preserve the test-only target's checked-in lock. Remaining SDK findings are trac
 
 ## Test the offline SDK sync collection
 
-The separate offline test target builds a synthetic sync document from the checked-in dataset in memory. It validates the designated loopback account's wire shape and the synthetic token response's unlock material, then uses the pinned SDK to decrypt item titles and Secure Note bodies. The test verifies native browse and title search, distinct selection for duplicate titles, Unicode, and revocation after lock. Cards and identities have title-only details. [#22](https://github.com/deephatch/deephatch/issues/22) · [#23](https://github.com/deephatch/deephatch/issues/23)
+The separate offline test target builds a synthetic sync document from the checked-in dataset in memory. It validates the designated loopback account's wire shape and the synthetic token response's unlock material, then uses the pinned SDK to decrypt item titles, Secure Note bodies and supported Card and Identity fields. The test verifies native browse and title search, distinct selection for duplicate titles, Unicode, and revocation after lock. For [#25](https://github.com/deephatch/deephatch/issues/25), an independent set of six Card and ten Identity values exercises the same selected-item reveal code the native host uses to build its JSON response. The test also checks missing, null and encrypted-empty values without filling in examples. It runs headlessly and does not exercise Tauri IPC, render a WebView or verify populated live records. [#22](https://github.com/deephatch/deephatch/issues/22) · [#23](https://github.com/deephatch/deephatch/issues/23)
 
 Run with the same toolchain and cached locked dependencies as the live probe.
 

@@ -34,6 +34,12 @@ impl ConditionalClear<()> for NoClipboard {
 }
 
 fn fixture() -> (FixtureUnlock, Value) {
+    fixture_with_details(
+        &serde_json::from_str(include_str!("../../dev/vaultwarden/demo-details.json")).unwrap(),
+    )
+}
+
+fn fixture_with_details(data: &Value) -> (FixtureUnlock, Value) {
     let dataset: Vec<Value> =
         serde_json::from_str(DATASET).unwrap_or_else(|_| panic!("invalid synthetic dataset"));
     let prelogin = decode_fixture_prelogin(
@@ -109,12 +115,12 @@ fn fixture() -> (FixtureUnlock, Value) {
                 }
                 name @ ("card" | "identity") => {
                     cipher["type"] = json!(if name == "card" { 3 } else { 4 });
-                    let data: Value = serde_json::from_str(include_str!(
-                        "../../dev/vaultwarden/demo-details.json"
-                    ))
-                    .unwrap();
                     cipher[name] = json!({});
                     for (field, value) in data[name].as_object().unwrap() {
+                        if value.is_null() {
+                            cipher[name][field] = Value::Null;
+                            continue;
+                        }
                         let encrypted: EncString = value
                             .as_str()
                             .unwrap()
@@ -309,5 +315,103 @@ fn a_bad_field_or_user_key_prevents_collection_publication() {
         );
         assert!(!vault.finish_unlock(attempt, result.ok().map(|_| ())));
         assert!(vault.permit().is_none());
+    }
+}
+
+// Independent of the sample renderer values. Exercise the user key for Card
+// and the wrapped per-item key for Identity, in the decoder's display order.
+const CARD: &[(&str, &str, &str)] = &[
+    ("cardholderName", "Cardholder", "Sky Proof"),
+    ("brand", "Brand", "Test Network"),
+    ("number", "Number", "9876000000000000"),
+    ("expMonth", "Expiration month", "09"),
+    ("expYear", "Expiration year", "2098"),
+    ("code", "Security code", "007"),
+];
+const IDENTITY: &[(&str, &str, &str)] = &[
+    ("firstName", "First name", "Zoë"),
+    ("lastName", "Last name", "Fixture"),
+    ("email", "Email", "proof@example.invalid"),
+    ("phone", "Phone", "555-0199"),
+    ("company", "Company", "Test Co"),
+    ("address1", "Address", "37 Example Street"),
+    ("city", "City", "North Test"),
+    ("state", "State", "ZZ"),
+    ("postalCode", "Postal code", "00120"),
+    ("country", "Country", "XX"),
+];
+
+#[test]
+fn encrypted_records_reach_native_reveal_without_sample_fallback() {
+    let mut data = json!({});
+    for (kind, fields) in [("card", CARD), ("identity", IDENTITY)] {
+        for &(key, _, value) in fields {
+            data[kind][key] = json!(value);
+        }
+    }
+    check_native_fields(&data, CARD, IDENTITY);
+}
+
+#[test]
+fn missing_null_and_encrypted_empty_details_remain_absent() {
+    let data = json!({
+        "card": {"number": "", "brand": null},
+        "identity": {"email": "", "company": null}
+    });
+    check_native_fields(&data, &[], &[]);
+}
+
+fn check_native_fields(data: &Value, card: &[(&str, &str, &str)], identity: &[(&str, &str, &str)]) {
+    use crate::reveal::selected;
+    let (unlock, wire) = fixture_with_details(data);
+    let collection =
+        open_offline_fixture_collection(&unlock, PASSWORD, &serde_json::to_vec(&wire).unwrap())
+            .expect("authenticated records");
+    let mut vault = Vault::new();
+    let attempt = vault.begin_unlock().unwrap();
+    assert!(vault.finish_unlock(attempt, Some(())));
+    let permit = vault.permit().unwrap();
+    assert!(vault.complete_sync(&permit, collection));
+    let mut visible = std::collections::BTreeMap::new();
+    let search = vault.begin_title_search(&permit).unwrap();
+    for needle in ["9876000000000000", "proof@example.invalid"] {
+        vault
+            .publish_title_search(&search, needle, 0, |page| {
+                assert!(page.matches.is_empty());
+            })
+            .unwrap();
+    }
+    vault
+        .publish_title_search(&search, "sample", 0, |page| {
+            assert_eq!(page.matches.len(), 2);
+            for item in page.matches {
+                visible.insert(item.id.to_owned(), item.selection.clone());
+            }
+        })
+        .unwrap();
+    for (kind, fields, other) in [
+        ("card", card, "synthetic-identity"),
+        ("identity", identity, "synthetic-card"),
+    ] {
+        let id = format!("synthetic-{kind}");
+        assert!(selected(&vault, &permit, &visible, None, &id).is_none());
+        assert!(selected(&vault, &permit, &visible, Some(other), &id).is_none());
+        let result = selected(&vault, &permit, &visible, Some(&id), &id).unwrap();
+        let expected: Vec<_> = fields
+            .iter()
+            .map(|(_, label, value)| json!({"label":label, "value":value}))
+            .collect();
+        assert!(
+            result
+                == json!({
+                    "id":id, "title":format!("Sample {kind}"), "kind":kind,
+                    "note":"", "fields":expected,
+                }),
+            "unexpected native record projection"
+        );
+    }
+    vault.lock(&mut NoClipboard);
+    for id in visible.keys() {
+        assert!(selected(&vault, &permit, &visible, Some(id), id).is_none());
     }
 }
