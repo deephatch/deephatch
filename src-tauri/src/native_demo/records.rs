@@ -1,4 +1,4 @@
-//! Synthetic sample only. The caller never supplies a complete card number or address.
+//! Synthetic sample only. Construct inert example sites and addresses natively.
 use super::*;
 
 #[derive(Deserialize)]
@@ -13,6 +13,11 @@ struct RecordArgs<'a> {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum Draft<'a> {
+    SampleLogin {
+        website: &'a str,
+        username: &'a str,
+        password: &'a str,
+    },
     Card {
         holder: &'a str,
         digits: &'a str,
@@ -30,6 +35,15 @@ fn clean(value: &str) -> bool {
     !value.trim().is_empty() && value.len() <= 128 && !value.chars().any(char::is_control)
 }
 
+fn site_label(value: &str) -> bool {
+    (1..=32).contains(&value.len())
+        && !value.starts_with('-')
+        && !value.ends_with('-')
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
 fn numeric(value: &str, width: usize) -> bool {
     value.len() == width && value.bytes().all(|b| b.is_ascii_digit())
 }
@@ -39,6 +53,29 @@ pub(super) fn validated_record(id: String, title: &str, draft: Draft<'_>) -> Opt
         return None;
     }
     let (kind, fields) = match draft {
+        Draft::SampleLogin {
+            website,
+            username,
+            password,
+        } if site_label(website)
+            && (1..=32).contains(&username.len())
+            && username
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+            && clean(password) =>
+        {
+            (
+                RecordKind::SampleLogin,
+                vec![
+                    (
+                        "website".into(),
+                        format!("https://{website}.example.invalid"),
+                    ),
+                    ("username".into(), username.into()),
+                    ("password".into(), password.into()),
+                ],
+            )
+        }
         Draft::Card {
             holder,
             digits,
@@ -145,6 +182,10 @@ mod tests {
                 json!({"kind":"identity","first":"Test","last":"Person","alias":"sample"}),
                 "sample@example.invalid",
             ),
+            (
+                json!({"kind":"sample_login","website":"sample-site","username":"sample.user","password":" demo-pass "}),
+                "https://sample-site.example.invalid",
+            ),
         ] {
             let body = json!({"session":token,"title":"Shared title","record":record});
             let created = create(&mut owner, body, true).unwrap();
@@ -178,6 +219,70 @@ mod tests {
                 .len(),
             6
         );
+    }
+
+    #[test]
+    fn login_enforces_inert_examples_and_searches_only_titles() {
+        let mut owner = DemoOwner {
+            document_ready: true,
+            ..DemoOwner::default()
+        };
+        let opened = owner.unlock().unwrap();
+        let session = opened["session"].as_str().unwrap();
+        let request = json!({"session":session,"title":"Practice","record":{
+            "kind":"sample_login","website":"fictional-site","username":"alias_1.a-b","password":" demo-pass "}});
+        assert!(create(&mut owner, request.clone(), false).is_none());
+        let long = "x".repeat(33);
+        for (key, value) in [
+            ("website", ""),
+            ("website", "-site"),
+            ("website", "site-"),
+            ("website", "Upper"),
+            ("website", "a.b"),
+            ("website", "https://example.invalid"),
+            ("website", "user@site"),
+            ("website", "site/extra"),
+            ("website", "x\n"),
+            ("website", &long),
+            ("username", ""),
+            ("username", "x@y"),
+            ("username", " space"),
+            ("username", &long),
+            ("password", " "),
+            ("password", "x\u{0085}"),
+            ("password", &"é".repeat(65)),
+            ("otp", "forbidden"),
+            ("seed", "forbidden"),
+            ("kind", "login"),
+        ] {
+            let mut bad = request.clone();
+            bad["record"][key] = json!(value);
+            assert!(create(&mut owner, bad, true).is_none());
+        }
+        let id = create(&mut owner, request, true).unwrap();
+        let id = id.as_str().unwrap();
+        assert!(id.starts_with("session-record-"));
+        for query in ["fictional-site", "alias_1.a-b", "demo-pass"] {
+            assert_eq!(owner.search(session, query).unwrap(), json!([]));
+        }
+        assert_eq!(
+            owner.search(session, "practice").unwrap(),
+            json!([{"id":id,"title":"Practice","kind":"sample_login"}])
+        );
+        assert!(owner.reveal(session, id).is_none());
+        owner.select(session, id).unwrap();
+        let detail = owner.reveal(session, id).unwrap();
+        assert_eq!(
+            detail["fields"],
+            json!([
+                {"label":"Website","value":"https://fictional-site.example.invalid"},
+                {"label":"Username","value":"alias_1.a-b"},
+                {"label":"Password","value":" demo-pass "}
+            ])
+        );
+        let max = json!({"session":session,"title":"Boundary","record":{
+            "kind":"sample_login","website":"x".repeat(32),"username":"y".repeat(32),"password":"é".repeat(64)}});
+        assert!(create(&mut owner, max, true).is_some());
     }
 
     #[test]

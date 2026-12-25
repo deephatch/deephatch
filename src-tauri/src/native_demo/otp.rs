@@ -107,6 +107,24 @@ mod tests {
     }
 
     #[test]
+    fn temporary_login_with_matching_title_cannot_call_the_otp_provider() {
+        let mut owner = DemoOwner {
+            document_ready: true,
+            otp_backend: Some(unavailable),
+            ..Default::default()
+        };
+        let session = owner.unlock().unwrap()["session"].clone();
+        let token = session.as_str().unwrap();
+        let id=owner.create_record(&json!({"session":token,"title":"Sample login","record":{
+            "kind":"sample_login","website":"library","username":"river.reader","password":"fictional-owl-42"}})).unwrap();
+        owner.search(token, "Sample login").unwrap();
+        owner.select(token, id.as_str().unwrap()).unwrap();
+        for target in [id, json!("synthetic-login")] {
+            assert!(request(&mut owner, json!({"session":token,"id":target}), true).is_none());
+        }
+    }
+
+    #[test]
     fn require_focused_ready_document_and_current_selected_login() {
         let mut owner = DemoOwner {
             otp_backend: Some(unavailable),

@@ -54,6 +54,12 @@ struct GuideRequest<'a> {
 
 /// Values cross only the native adapter after a specific eligible row is confirmed.
 pub enum ImportItem {
+    Login {
+        title: String,
+        website: String,
+        username: String,
+        password: String,
+    },
     SecureNote {
         title: String,
         notes: String,
@@ -75,6 +81,7 @@ pub enum ImportItem {
 
 #[derive(Clone, Copy)]
 enum Eligible {
+    Login,
     SecureNote,
     Card,
     Identity,
@@ -92,6 +99,7 @@ impl ImportRow {
             }
             (_, 5, "card", "card") => Some(Eligible::Card),
             (_, 6, "identity", "identity") => Some(Eligible::Identity),
+            (_, 7, "login", "login") => Some(Eligible::Login),
             _ => None,
         }
     }
@@ -171,7 +179,7 @@ impl DemoOwner {
                 self.vault.with_session(&active.permit, |_, _| ())?;
                 active.imports.pending = None;
                 let rows = (backend.preview)(source)?;
-                if rows.len() != 6 {
+                if rows.len() != 7 {
                     return None;
                 }
                 let mut available = BTreeMap::new();
@@ -217,6 +225,23 @@ impl DemoOwner {
                 let expected = pending.available.get(&ordinal)?;
                 let item = (backend.item)(source, ordinal)?;
                 let id = match (expected, item) {
+                    (
+                        Eligible::Login,
+                        ImportItem::Login {
+                            title,
+                            website,
+                            username,
+                            password,
+                        },
+                    ) => self.insert_record(
+                        session,
+                        &title,
+                        records::Draft::SampleLogin {
+                            website: &website,
+                            username: &username,
+                            password: &password,
+                        },
+                    )?,
                     (Eligible::SecureNote, ImportItem::SecureNote { title, notes }) => {
                         self.insert_note(session, &title, &notes)?
                     }
@@ -313,6 +338,7 @@ mod tests {
                     ("secure_note", "review", vec!["files"]),
                     ("card", "card", vec![]),
                     ("identity", "identity", vec![]),
+                    ("login", "login", vec![]),
                 ];
                 if source == ImportSource::Bitwarden {
                     template.swap(0, 1);
@@ -350,6 +376,12 @@ mod tests {
                         last: "Example".into(),
                         alias: "sample".into(),
                     },
+                    7 => ImportItem::Login {
+                        title: "Private Login".into(),
+                        website: "demo-site".into(),
+                        username: "alias.demo".into(),
+                        password: "synthetic-only".into(),
+                    },
                     _ => panic!("blocked row reached provider"),
                 })
             },
@@ -367,10 +399,13 @@ mod tests {
             let args = json!({"session":session,"source":source});
             let mut added = Vec::new();
             let note = if source == "bitwarden" { 2 } else { 1 };
-            for ordinal in [6, 5, note] {
+            for ordinal in [7, 6, 5, note] {
                 let report = run(&mut owner, PREVIEW, args.clone()).unwrap();
                 assert_eq!(report.as_object().unwrap().len(), 2);
-                assert_eq!(report["rows"].as_array().unwrap().len(), 6);
+                assert_eq!(report["rows"].as_array().unwrap().len(), 7);
+                for marker in ["Private Login", "demo-site", "alias.demo", "synthetic-only"] {
+                    assert!(!report.to_string().contains(marker));
+                }
                 for row in report["rows"].as_array().unwrap() {
                     assert_eq!(row.as_object().unwrap().len(), 5);
                     assert_eq!(row["imported"], added.contains(&row["ordinal"]));
@@ -400,6 +435,18 @@ mod tests {
                             .unwrap()
                             .contains(&json!({"label":"Email","value":"sample@example.invalid"}))
                     ),
+                    7 => {
+                        assert!(id.starts_with("session-record-"));
+                        assert_eq!(item["kind"], "sample_login");
+                        assert_eq!(
+                            item["fields"],
+                            json!([
+                                {"label":"Website","value":"https://demo-site.example.invalid"},
+                                {"label":"Username","value":"alias.demo"},
+                                {"label":"Password","value":"synthetic-only"},
+                            ])
+                        );
+                    }
                     _ => unreachable!(),
                 }
                 if ordinal != note {
@@ -417,7 +464,7 @@ mod tests {
                     .iter()
                     .filter(|row| row["imported"] == true)
                     .count(),
-                3
+                4
             );
         }
         assert_eq!(
@@ -427,15 +474,88 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .len(),
-            12
+            14
         );
+    }
+
+    #[cfg(feature = "sample-otp-host")]
+    #[test]
+    fn imported_logins_cannot_reach_the_built_in_code_provider() {
+        let (mut owner, session) = opened();
+        owner.otp_backend = Some(|| panic!("imported Login reached the OTP provider"));
+        for source in ["one_password", "bitwarden"] {
+            let mut args = preview(&mut owner, &session, source);
+            args["ordinal"] = json!(7);
+            let id = run(&mut owner, NOTE, args).unwrap();
+            for query in ["demo-site", "alias.demo", "synthetic-only"] {
+                assert_eq!(owner.search(&session, query).unwrap(), json!([]));
+            }
+            owner.search(&session, "Private Login").unwrap();
+            owner.select(&session, id.as_str().unwrap()).unwrap();
+            for target in [id, json!("synthetic-login")] {
+                assert!(
+                    run(
+                        &mut owner,
+                        "demo_totp",
+                        json!({"session":session,"id":target})
+                    )
+                    .is_none()
+                );
+            }
+        }
+        owner.lock();
+        let fresh = owner.unlock().unwrap();
+        assert_eq!(
+            owner
+                .search(fresh["session"].as_str().unwrap(), "Private Login")
+                .unwrap(),
+            json!([])
+        );
+    }
+
+    #[test]
+    fn login_requires_the_exact_clean_row_and_native_record_shape() {
+        let (mut owner, session) = opened();
+        for source in [ImportSource::OnePassword, ImportSource::Bitwarden] {
+            for (ordinal, mapping, omissions) in [
+                (1, "login", vec![]),
+                (2, "login", vec![]),
+                (7, "review", vec![]),
+                (7, "login", vec!["credentials"]),
+            ] {
+                let row = ImportRow {
+                    ordinal,
+                    kind: "login",
+                    mapping,
+                    omissions,
+                };
+                assert!(row.eligible(source).is_none());
+            }
+        }
+        let mut request = preview(&mut owner, &session, "one_password");
+        request["ordinal"] = json!(7);
+        owner.import_backend.as_mut().unwrap().item = |_, _| {
+            Some(ImportItem::Login {
+                title: "Invalid".into(),
+                website: "https://outside.example.invalid".into(),
+                username: "alias.demo".into(),
+                password: "synthetic-only".into(),
+            })
+        };
+        assert!(run(&mut owner, NOTE, request.clone()).is_none());
+        owner.import_backend = Some(mixed());
+        assert!(run(&mut owner, NOTE, request).is_none());
+        assert_eq!(owner.search(&session, "Invalid").unwrap(), json!([]));
+        let mut retry = preview(&mut owner, &session, "one_password");
+        retry["ordinal"] = json!(7);
+        assert!(run(&mut owner, NOTE, retry).is_some());
     }
 
     #[test]
     fn blocked_and_invalid_confirmations_never_publish() {
         let (mut owner, session) = opened();
         owner.import_backend = Some(mixed());
-        for ordinal in [0, 2, 3, 4, 7, usize::MAX] {
+        for ordinal in [0, 2, 3, 4, 8, usize::MAX] {
             let mut request = preview(&mut owner, &session, "one_password");
             request["ordinal"] = json!(ordinal);
             assert!(run(&mut owner, NOTE, request.clone()).is_none());

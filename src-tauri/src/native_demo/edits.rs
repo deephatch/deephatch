@@ -15,7 +15,7 @@ pub(super) struct Revision {
     selection: BrowseSelection,
 }
 
-// Reverse only the two shapes constructed by the sample composer.
+// Reverse only the shapes constructed by the sample composer.
 fn draft(detail: BrowseDetail<'_>, expected: &str) -> Option<Value> {
     match detail {
         BrowseDetail::SecureNote { id, title, notes } if id == expected => {
@@ -34,6 +34,11 @@ fn draft(detail: BrowseDetail<'_>, expected: &str) -> Option<Value> {
                     .map(|(_, v)| v.as_str())
             };
             let record = match kind {
+                RecordKind::SampleLogin if fields.len() == 3 => json!({
+                    "kind":"sample_login",
+                    "website":field("website")?.strip_prefix("https://")?.strip_suffix(".example.invalid")?,
+                    "username":field("username")?,"password":field("password")?
+                }),
                 RecordKind::Card if fields.len() == 4 => json!({
                     "kind":"card","holder":field("cardholderName")?,
                     "digits":field("number")?.strip_prefix("000000000000")?,
@@ -224,7 +229,10 @@ mod tests {
         let card =
             json!({"kind":"card","holder":"Tester","digits":"0123","month":"01","year":"2028"});
         let identity = json!({"kind":"identity","first":"Test","last":"Person","alias":"sample"});
+        let login = json!({"kind":"sample_login","website":"portal","username":"test.name","password":" demo-pass "});
         for (record, other, key, value) in [
+            (&login, &card, "website", "new-portal"),
+            (&identity, &login, "alias", "edited"),
             (&card, &identity, "digits", "0007"),
             (&identity, &card, "alias", "changed"),
         ] {
@@ -253,6 +261,49 @@ mod tests {
                 update["record"]
             );
         }
+    }
+
+    #[test]
+    fn temporary_login_edits_remain_selection_bound_and_removal_needs_confirmation() {
+        let (mut owner, session) = opened();
+        let record =
+            json!({"kind":"sample_login","website":"a","username":"test","password":"initial"});
+        let id = run(
+            &mut owner,
+            "demo_create_record",
+            json!({"session":session,"title":"Practice","record":record}),
+        )
+        .unwrap();
+        let item = json!({"session":session,"id":id});
+        let id = id.as_str().unwrap();
+        owner.search(&session, "").unwrap();
+        owner.select(&session, id).unwrap();
+        let mut update = revision(&mut owner, &item);
+        update["title"] = json!("Changed");
+        update["record"] = record;
+        update["record"]["password"] = json!(" amended ");
+        owner.search(&session, "Practice").unwrap();
+        owner.select(&session, id).unwrap();
+        assert!(run(&mut owner, UPDATE, update.clone()).is_none());
+        update["revision"] = revision(&mut owner, &item)["revision"].clone();
+        assert_eq!(run(&mut owner, UPDATE, update.clone()).unwrap(), id);
+        assert!(owner.reveal(&session, id).is_none());
+        owner.search(&session, "Changed").unwrap();
+        owner.select(&session, id).unwrap();
+        assert!(run(&mut owner, UPDATE, update).is_none());
+        assert_eq!(
+            owner.reveal(&session, id).unwrap()["fields"][2]["value"],
+            " amended "
+        );
+        let mut remove = revision(&mut owner, &item);
+        remove["confirm"] = json!(false);
+        assert!(run(&mut owner, DELETE, remove.clone()).is_none());
+        remove["confirm"] = json!(true);
+        assert!(run(&mut owner, DELETE, remove.clone()).is_none());
+        remove["revision"] = revision(&mut owner, &item)["revision"].clone();
+        assert_eq!(run(&mut owner, DELETE, remove), Some(Value::Null));
+        assert_eq!(owner.search(&session, "Changed").unwrap(), json!([]));
+        assert!(owner.select(&session, id).is_none());
     }
 
     #[test]

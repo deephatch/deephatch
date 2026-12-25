@@ -49,7 +49,7 @@ fn published_categories_and_review_only_rows_have_distinct_verified_identifiers(
         ] {
             assert!(!text.trim().is_empty());
         }
-        let creatable = matches!(label, "Secure Note" | "Credit Card" | "Identity");
+        let creatable = matches!(label, "Secure Note" | "Credit Card" | "Identity" | "Login");
         assert_eq!(row.category.sample_creatable(), creatable);
         assert_eq!(row.creation == "Session only", creatable);
     }

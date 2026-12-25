@@ -194,7 +194,7 @@
     const importing = window.__DEEPHATCH_IMPORT__ === true && !live;
     assert(byId("sample-import").hidden === !importing);
     if (live) {
-      assert(byId("new-note").hidden);
+      assert(byId("new-note").hidden && !byId("draft-password"));
     } else {
       stage = "create";
       byId("new-note").click();
@@ -289,6 +289,40 @@
       byId("confirm-remove").click();
       await waitFor(() => !byId("composer").open && rows().length === initialCount + 2 && document.activeElement === search);
       assert(draftEmpty() && rows().every(row => row.dataset.item !== addedRecords[1]));
+
+      stage = "create";
+      byId("new-note").click();
+      chooseType("sample_login");
+      const secret = byId("draft-password");
+      assert(secret.type === "password" && !secret.form && secret.autocomplete === "off");
+      byId("draft-title").value = "Session practice";
+      byId("draft-website").value = "practice-site";
+      byId("draft-username").value = "practice.user";
+      secret.value = " example only ";
+      byId("save-note").click();
+      await waitFor(() => !byId("composer").open && byId("detail-title").textContent === "Session practice");
+      const loginId = byId("item-id").textContent;
+      addedRecords.push(loginId);
+      assert(loginId.startsWith("session-record-") && draftEmpty() && !fields.childElementCount &&
+        !byId("login-mask").hidden && byId("otp-card").hidden && reveal.textContent === "Reveal login and password");
+      reveal.click();
+      await waitFor(() => fields.childElementCount === 6);
+      assert(!fields.querySelector("a, input") && fields.textContent.includes("https://practice-site.example.invalid") &&
+        fields.textContent.includes("practice.user") && fields.lastElementChild.textContent === " example only ");
+      stage = "edit";
+      await edit();
+      assert(secret.value === " example only " && secret.type === "password");
+      secret.value = "revised example";
+      await update(loginId, "Updated practice");
+      assert(!byId("login-mask").hidden && byId("otp-card").hidden);
+      reveal.click();
+      await waitFor(() => fields.lastElementChild?.textContent === "revised example");
+      stage = "delete";
+      await edit();
+      byId("remove-item").click();
+      byId("confirm-remove").click();
+      await waitFor(() => !byId("composer").open && rows().length === initialCount + 2 && document.activeElement === search);
+      assert(draftEmpty() && rows().every(row => row.dataset.item !== loginId));
       if (importing) {
         stage = "import";
         const source = byId("import-source");
@@ -299,7 +333,7 @@
             source.value = key;
             source.dispatchEvent(new Event("change"));
           }
-          await waitFor(() => byId("import-rows").childElementCount === 6);
+          await waitFor(() => byId("import-rows").childElementCount === 7);
           assert(byId("note-body").hidden && !byId("note-body").textContent && !fields.childElementCount);
         };
         for (const [key, name] of [["one_password", "1Password"], ["bitwarden", "Bitwarden"]]) {
@@ -307,7 +341,7 @@
           assert(confirm.disabled && byId("import-status").textContent.includes("3 omitted"));
           const choices = () => [...byId("import-rows").querySelectorAll("input[type=radio]")];
           const note = key === "one_password" ? "1" : "2";
-          assert(choices().map(input => input.value).join() === [note, "5", "6"].join());
+          assert(choices().map(input => input.value).join() === [note, "5", "6", "7"].join());
           byId("open-guide").click();
           const picker = byId("guide-category");
           await waitFor(() => picker.options.length === 24 && document.activeElement === picker);
@@ -343,7 +377,24 @@
             await waitFor(() => fields.textContent.includes(value));
             await openPreview(key);
           }
-          assert(confirm.disabled && !choices().length && byId("import-status").textContent.includes("All 3"));
+          const site = one ? "gallery" : "garden";
+          const user = one ? "ada.sample" : "robin.sample";
+          const warnings = byId("import-rows").querySelectorAll(".login-warning");
+          assert(warnings.length === 2 && [...warnings].every(node =>
+            node.textContent.includes("OTP") && node.textContent.includes("passkeys")));
+          assert(confirm.disabled && choices().length === 1 && choices()[0].value === "7");
+          assert(!byId("import-rows").textContent.includes(site) && !byId("import-rows").textContent.includes(user));
+          choices()[0].click();
+          confirm.click();
+          await waitFor(() => byId("detail-title").textContent === "Sample " + site + " login");
+          assert(!fields.childElementCount && !byId("login-mask").hidden && byId("otp-card").hidden &&
+            !byId("edit-item").hidden && document.activeElement.dataset.item === byId("item-id").textContent);
+          reveal.click();
+          await waitFor(() => fields.childElementCount === 6);
+          assert(!fields.querySelector("a, input") && fields.textContent.includes("https://" + site + ".example.invalid") &&
+            fields.textContent.includes(user) && fields.lastElementChild.textContent === site + "-demo-only");
+          await openPreview(key);
+          assert(confirm.disabled && !choices().length && byId("import-status").textContent.includes("All 4"));
           byId("import-close").click();
         }
       }
@@ -353,6 +404,9 @@
       chooseType("identity");
       assert(!byId("draft-note").value);
       byId("draft-alias").value = "discard";
+      chooseType("sample_login");
+      assert(!byId("draft-alias").value);
+      secret.value = "discard";
     }
 
     stage = "lock";
@@ -374,7 +428,7 @@
         assert((await core.invoke("demo_search", { session, query: "sample note" })).length === 0);
         for (const source of ["one_password", "bitwarden"]) {
           const preview = await core.invoke("demo_import_preview", { session, source });
-          assert(preview.rows.length === 6 && preview.rows.every(row => row.imported === false));
+          assert(preview.rows.length === 7 && preview.rows.every(row => row.imported === false));
         }
       }
     }

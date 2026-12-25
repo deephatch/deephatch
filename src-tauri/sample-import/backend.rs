@@ -49,6 +49,7 @@ fn preview(source: ImportSource) -> Option<Vec<ImportRow>> {
                 },
                 mapping: match row.mapping {
                     Mapping::SecureNote => "secure_note",
+                    Mapping::Login => "login",
                     Mapping::Card => "card",
                     Mapping::Identity => "identity",
                     Mapping::Review => "review",
@@ -76,6 +77,17 @@ fn item(source: ImportSource, ordinal: usize) -> Option<ImportItem> {
         SessionItem::SecureNote(note) => ImportItem::SecureNote {
             title: note.title,
             notes: note.notes,
+        },
+        SessionItem::Login {
+            title,
+            website,
+            username,
+            password,
+        } => ImportItem::Login {
+            title,
+            website,
+            username,
+            password,
         },
         SessionItem::Card {
             title,
@@ -145,6 +157,7 @@ mod tests {
                     ("secure_note", "review", vec!["files"]),
                     ("card", "card", vec![]),
                     ("identity", "identity", vec![]),
+                    ("login", "login", vec![]),
                 ],
             ),
             (
@@ -156,6 +169,7 @@ mod tests {
                     ("identity", "unsupported", vec!["unsupported_type"]),
                     ("card", "card", vec![]),
                     ("identity", "identity", vec![]),
+                    ("login", "login", vec![]),
                 ],
             ),
         ] {
@@ -169,6 +183,28 @@ mod tests {
     }
 
     #[test]
+    fn login_handoff_uses_only_the_selected_synthetic_source() {
+        for (source, site, user) in [
+            (ImportSource::OnePassword, "gallery", "ada.sample"),
+            (ImportSource::Bitwarden, "garden", "robin.sample"),
+        ] {
+            let Some(ImportItem::Login {
+                title,
+                website,
+                username,
+                password,
+            }) = item(source, 7)
+            else {
+                panic!("expected eligible login")
+            };
+            assert_eq!(title, format!("Sample {site} login"));
+            assert_eq!(website, site);
+            assert_eq!(username, user);
+            assert!(password == format!("{site}-demo-only"));
+        }
+    }
+
+    #[test]
     fn wrapper_hands_off_only_eligible_ordinals() {
         for (source, name) in [
             (ImportSource::OnePassword, "1Password"),
@@ -178,7 +214,7 @@ mod tests {
                 ImportSource::OnePassword => 1,
                 ImportSource::Bitwarden => 2,
             };
-            for blocked in [0, 3 - eligible, 3, 4, 7, usize::MAX] {
+            for blocked in [0, 3 - eligible, 3, 4, 8, usize::MAX] {
                 assert!(item(source, blocked).is_none());
             }
             assert!(matches!(item(source, 5), Some(ImportItem::Card { .. })));

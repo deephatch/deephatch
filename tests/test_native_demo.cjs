@@ -333,7 +333,7 @@ function importPlan({ source = "one_password" } = {}) {
     omissions: one ? ["inactive", "unsupported_type"] : ["unsupported_type"] };
   const review = { kind: "secure_note", mapping: "review", omissions: [one ? "files" : "custom_fields"] };
   const rows = one ? [note, login, unsupported, review] : [login, note, review, unsupported];
-  for (const kind of ["card", "identity"]) rows.push({ kind, mapping: kind, omissions: [] });
+  for (const kind of ["card", "identity", "login"]) rows.push({ kind, mapping: kind, omissions: [] });
   return {
     preview: "a".repeat(32),
     rows: rows.map((row, i) => ({ ...row, ordinal: i + 1, imported: false })),
@@ -358,6 +358,10 @@ test("ordinary sample cannot preview and malformed decisions cannot enable impor
     plan => { plan.rows[3].imported = true; },
     plan => { plan.rows[4].kind = "identity"; },
     plan => { plan.rows[5].mapping = "review"; },
+    plan => { plan.rows[1].mapping = "login"; plan.rows[1].omissions = []; },
+    plan => { plan.rows[6].mapping = "review"; },
+    plan => { plan.rows[6].omissions = ["credentials"]; },
+    plan => { plan.rows[6].password = "private"; },
     plan => { plan.rows[3].mapping = "secure_note"; plan.rows[3].omissions = []; },
   ]) {
     const plan = importPlan();
@@ -443,6 +447,39 @@ test("sample login requires offline mode, explicit reveal and the current select
   await pending;
   assert.equal(f.state().phase, "locked");
   assert.deepEqual(f.state().fields, []);
+});
+
+test("temporary login requires a session record, ignores OTP and discards late edits", async () => {
+  const item = { id: "session-record-" + "a".repeat(32), title: "Practice", kind: "sample_login" };
+  for (const [allowNotes, row] of [[false, item], [true, { ...item, id: "session-note-" + "a".repeat(32) }],
+    [true, { ...item, password: "forbidden" }], [true, { ...item, id: "untrusted" }]]) {
+    const f = await fixture({ demo_search: () => [row] }, false, { allowNotes });
+    await f.started;
+    await f.client.unlock();
+    await settled();
+    assert.equal(f.state().search, "error");
+  }
+  for (const delayed of [false, true]) {
+    const loaded = [];
+    const edit = deferred();
+    const f = await fixture({ demo_search: () => [item], demo_begin_edit: () => edit.promise }, true,
+      { allowNotes: true, allowOtp: true, fillEdit: draft => loaded.push(draft.title) });
+    await f.started;
+    await f.client.unlock();
+    await settled();
+    await f.client.select(item.id);
+    await f.client.toggleOtp();
+    assert.equal(f.commands.some(c => c.command === "demo_totp"), false);
+    const pending = f.client.beginEdit();
+    await settled();
+    assert.equal(f.commands.some(c => c.command === "demo_begin_edit"), true);
+    if (delayed) f.revoke();
+    edit.resolve({ title: item.title, kind: item.kind, revision: "c".repeat(32),
+      record: { kind: item.kind, website: delayed ? "garden" : "invalid.site", username: "test", password: "temporary" } });
+    await pending;
+    assert.deepEqual(loaded, []);
+    assert.equal(delayed ? f.state().phase : f.state().composer, delayed ? "locked" : "error");
+  }
 });
 
 test("edit selection, revision and delayed replies cannot cross lock", async () => {
@@ -663,7 +700,7 @@ test("only the selected source and an available ordinal can be confirmed", async
     await f.started;
     await f.client.unlock();
     await f.client.previewImport(source);
-    for (const ordinal of [undefined, null, "6", 0, 3, 4, 5, 7, NaN, source === "one_password" ? 2 : 1]) {
+    for (const ordinal of [undefined, null, "6", 0, 3, 4, 5, 8, "7", NaN, source === "one_password" ? 2 : 1]) {
       await f.client.confirmImport(ordinal);
     }
     assert.deepEqual(sent, []);

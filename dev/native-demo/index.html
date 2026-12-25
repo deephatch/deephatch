@@ -127,44 +127,53 @@
       </div>
     </dialog>
     <dialog id="composer" aria-labelledby="compose-title" aria-describedby="compose-help">
-      <form id="note-form" autocomplete="off" novalidate>
+      <div id="note-form">
         <div class="dialog-content" id="draft-content">
           <h2 id="compose-title">New Item</h2>
           <p id="compose-help">Use made-up data only. Items disappear when you lock or leave the window.</p>
           <label for="draft-title">Title</label>
-          <input id="draft-title" required autofocus maxlength="129" spellcheck="false" autocorrect="off" aria-describedby="compose-error">
+          <input autocomplete="off" id="draft-title" required autofocus maxlength="129" spellcheck="false" autocorrect="off" aria-describedby="compose-error">
           <label for="draft-kind">Item type</label>
-          <select id="draft-kind" aria-describedby="type-hint">
+          <select autocomplete="off" id="draft-kind" aria-describedby="type-hint">
             <option value="secure_note">Secure note</option>
+            <option value="sample_login">Login</option>
             <option value="card">Card</option>
             <option value="identity">Identity</option>
           </select>
           <p id="type-hint">Changing type clears the details below.</p>
           <div class="draft-fields" data-kind="secure_note">
             <label for="draft-note">Note</label>
-            <textarea id="draft-note" required rows="5" maxlength="8193" spellcheck="false" autocorrect="off" aria-describedby="compose-error"></textarea>
+            <textarea autocomplete="off" id="draft-note" required rows="5" maxlength="8193" spellcheck="false" autocorrect="off" aria-describedby="compose-error"></textarea>
           </div>
+          <template id="login-template">
+            <div class="draft-fields" data-kind="sample_login" hidden>
+              <p id="login-hint">Use fictional details only. Enter a site name like “garden” for garden.example.invalid. This sample cannot sign you in.</p>
+              <label>Site name<input id="draft-website" required maxlength="33" autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="off" aria-describedby="login-hint compose-error"></label>
+              <label>Fictional username<input id="draft-username" required maxlength="33" autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="off" aria-describedby="login-hint compose-error"></label>
+              <label>Fictional password<input id="draft-password" type="password" required maxlength="129" autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="off" aria-describedby="login-hint compose-error"></label>
+            </div>
+          </template>
           <div class="draft-fields card-draft" data-kind="card" hidden>
             <p id="card-hint">Invent four digits. We add twelve zeros in front to make a sample number.</p>
-            <label>Fictional cardholder<input id="draft-holder" required maxlength="129" spellcheck="false" autocorrect="off" autocapitalize="off" aria-describedby="card-hint compose-error"></label>
-            <label>Four digits<input id="draft-digits" required maxlength="5" inputmode="numeric" spellcheck="false" autocorrect="off" autocapitalize="off" aria-describedby="card-hint compose-error"></label>
-            <label>Month (MM)<input id="draft-month" required maxlength="3" inputmode="numeric" spellcheck="false" autocorrect="off" autocapitalize="off" aria-describedby="card-hint compose-error"></label>
-            <label>Year (YYYY)<input id="draft-year" required maxlength="5" inputmode="numeric" spellcheck="false" autocorrect="off" autocapitalize="off" aria-describedby="card-hint compose-error"></label>
+            <label>Fictional cardholder<input autocomplete="off" id="draft-holder" required maxlength="129" spellcheck="false" autocorrect="off" autocapitalize="off" aria-describedby="card-hint compose-error"></label>
+            <label>Four digits<input autocomplete="off" id="draft-digits" required maxlength="5" inputmode="numeric" spellcheck="false" autocorrect="off" autocapitalize="off" aria-describedby="card-hint compose-error"></label>
+            <label>Month (MM)<input autocomplete="off" id="draft-month" required maxlength="3" inputmode="numeric" spellcheck="false" autocorrect="off" autocapitalize="off" aria-describedby="card-hint compose-error"></label>
+            <label>Year (YYYY)<input autocomplete="off" id="draft-year" required maxlength="5" inputmode="numeric" spellcheck="false" autocorrect="off" autocapitalize="off" aria-describedby="card-hint compose-error"></label>
           </div>
           <div class="draft-fields identity-draft" data-kind="identity" hidden>
             <p id="identity-hint">Invent an alias. We add @example.invalid to make a sample email address.</p>
-            <label>First name<input id="draft-first" required maxlength="129" spellcheck="false" autocorrect="off" autocapitalize="off" aria-describedby="identity-hint compose-error"></label>
-            <label>Last name<input id="draft-last" required maxlength="129" spellcheck="false" autocorrect="off" autocapitalize="off" aria-describedby="identity-hint compose-error"></label>
-            <label>Email alias<input id="draft-alias" required maxlength="33" spellcheck="false" autocorrect="off" autocapitalize="off" aria-describedby="identity-hint compose-error"></label>
+            <label>First name<input autocomplete="off" id="draft-first" required maxlength="129" spellcheck="false" autocorrect="off" autocapitalize="off" aria-describedby="identity-hint compose-error"></label>
+            <label>Last name<input autocomplete="off" id="draft-last" required maxlength="129" spellcheck="false" autocorrect="off" autocapitalize="off" aria-describedby="identity-hint compose-error"></label>
+            <label>Email alias<input autocomplete="off" id="draft-alias" required maxlength="33" spellcheck="false" autocorrect="off" autocapitalize="off" aria-describedby="identity-hint compose-error"></label>
           </div>
         </div>
         <div class="compose-actions">
           <p id="compose-error" role="alert"></p>
           <button type="button" id="remove-item" class="button button-quiet" hidden>Remove…</button>
           <button type="button" id="cancel-note" class="button button-quiet">Cancel</button>
-          <button type="submit" id="save-note" class="button button-primary">Add to sample vault</button>
+          <button type="button" id="save-note" class="button button-primary">Add to sample vault</button>
         </div>
-      </form>
+      </div>
       <div id="remove-confirmation" hidden>
         <div class="dialog-content">
           <h2 id="remove-heading">Remove this item?</h2>

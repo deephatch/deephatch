@@ -6,6 +6,12 @@ use serde::Deserialize;
 /// Private session material. Deliberately no Debug or serialization.
 pub enum SessionItem {
     SecureNote(SessionNote),
+    Login {
+        title: String,
+        website: String,
+        username: String,
+        password: String,
+    },
     Card {
         title: String,
         holder: String,
@@ -167,5 +173,95 @@ impl Section {
             .ok_or(INVALID),
             _ => Err(INVALID),
         }
+    }
+}
+
+// Require a single canonical inert URL. Return only the editor's site label.
+// No trimming, URL rewriting, decoding or password normalization.
+fn login(
+    title: String,
+    url: String,
+    username: String,
+    password: String,
+) -> Result<SessionItem, PreviewError> {
+    let website = url
+        .strip_prefix("https://")
+        .and_then(|s| s.strip_suffix(".example.invalid"))
+        .ok_or(INVALID)?;
+    if !clean(&title)
+        || !clean(&password)
+        || !(1..=32).contains(&website.len())
+        || website.starts_with('-')
+        || website.ends_with('-')
+        || !website
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        || !(1..=32).contains(&username.len())
+        || !username
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    {
+        return Err(INVALID);
+    }
+    Ok(SessionItem::Login {
+        title,
+        website: website.to_owned(),
+        username,
+        password,
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct BitwardenLogin {
+    username: Option<String>,
+    password: Option<String>,
+    uris: Option<[Object<Uri>; 1]>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Uri {
+    uri: String,
+}
+
+impl BitwardenLogin {
+    pub(super) fn validate(self, title: String) -> Result<Option<SessionItem>, PreviewError> {
+        let Some([Object(uri)]) = self.uris else {
+            return Ok(None);
+        };
+        login(
+            title,
+            uri.uri,
+            self.username.ok_or(INVALID)?,
+            self.password.ok_or(INVALID)?,
+        )
+        .map(Some)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Url {
+    url: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct LoginField {
+    designation: String,
+    value: String,
+}
+
+impl Url {
+    pub(super) fn validate(
+        self,
+        title: String,
+        fields: Vec<Object<LoginField>>,
+    ) -> Result<SessionItem, PreviewError> {
+        let [Object(user), Object(password)] = fields.try_into().map_err(|_| INVALID)?;
+        if user.designation != "username" || password.designation != "password" {
+            return Err(INVALID);
+        }
+        login(title, self.url, user.value, password.value)
     }
 }
