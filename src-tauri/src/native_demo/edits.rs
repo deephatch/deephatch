@@ -6,6 +6,7 @@ pub(super) enum Action {
     Begin,
     Cancel,
     Update,
+    CopyNote,
     Delete,
 }
 
@@ -113,6 +114,28 @@ impl DemoOwner {
         let change = match action {
             Action::Cancel if args.len() == 3 => return Some(Value::Null),
             Action::Delete if args.len() == 4 && args.get("confirm")?.as_bool()? => None,
+            Action::CopyNote if args.len() == 5 => {
+                let title = args.get("title")?.as_str()?;
+                let note = args.get("note")?.as_str()?;
+                let mut allowed = false;
+                self.vault
+                    .publish_browse_detail(&active.permit, &revision.selection, |detail| {
+                        if let BrowseDetail::SecureNote {
+                            id: source,
+                            title: original,
+                            ..
+                        } = detail
+                        {
+                            allowed =
+                                source == id && !original.trim().eq_ignore_ascii_case(title.trim());
+                        }
+                    })
+                    .ok()?;
+                if !allowed {
+                    return None;
+                }
+                return self.insert_note(token, title, note);
+            }
             Action::Update if args.len() == 5 => Some(replacement(body, id)?),
             _ => return None,
         };
@@ -137,6 +160,7 @@ mod tests {
     use super::*;
 
     const BEGIN: &str = "demo_begin_edit";
+    const COPY: &str = "demo_copy_note";
     const UPDATE: &str = "demo_update_item";
     const DELETE: &str = "demo_delete_item";
     const CANCEL: &str = "demo_cancel_edit";
@@ -168,6 +192,88 @@ mod tests {
         let mut handle = item.clone();
         handle["revision"] = run(owner, BEGIN, item.clone()).unwrap()["revision"].clone();
         handle
+    }
+
+    fn copy_request(owner: &mut DemoOwner, item: &Value) -> Value {
+        let mut body = revision(owner, item);
+        body["title"] = json!("  Second note  ");
+        body["note"] = json!("New body\n東京");
+        body
+    }
+
+    #[test]
+    fn copy_uses_a_fresh_id_preserves_source_and_consumes_the_revision() {
+        let (mut owner, session) = opened();
+        let item = selected_note(&mut owner, &session);
+        let original = item["id"].as_str().unwrap();
+        let request = copy_request(&mut owner, &item);
+        let result = run(&mut owner, COPY, request.clone()).unwrap();
+        let copy = result.as_str().unwrap();
+        assert_ne!(copy, original);
+        assert!(owner.reveal(&session, original).is_none());
+        assert!(owner.reveal(&session, copy).is_none());
+        let rows = owner.search(&session, "").unwrap();
+        assert_eq!(rows.as_array().unwrap().len(), 8);
+        assert!(!rows.to_string().contains("New body"));
+        owner.select(&session, original).unwrap();
+        assert!(run(&mut owner, COPY, request.clone()).is_none());
+        assert!(run(&mut owner, UPDATE, request).is_none());
+        let source = run(&mut owner, BEGIN, item).unwrap();
+        assert_eq!(source["title"], "Before");
+        assert_eq!(source["note"], "Original");
+        owner.select(&session, copy).unwrap();
+        let saved = run(&mut owner, BEGIN, json!({"session":session,"id":copy})).unwrap();
+        assert_eq!(saved["title"], "Second note");
+        assert_eq!(saved["note"], "New body\n東京");
+        owner.lock();
+        let fresh = owner.unlock().unwrap();
+        assert_eq!(
+            owner
+                .search(fresh["session"].as_str().unwrap(), "Second note")
+                .unwrap(),
+            json!([])
+        );
+    }
+
+    #[test]
+    fn copy_rejects_same_titles_bad_payloads_stale_selection_and_full_collection() {
+        let (mut owner, session) = opened();
+        let item = selected_note(&mut owner, &session);
+        let id = item["id"].as_str().unwrap();
+        for (field, value) in [
+            ("title", "Before"),
+            ("title", "  bEfOrE  "),
+            ("note", " "),
+            ("extra", "unused"),
+        ] {
+            let request = copy_request(&mut owner, &item);
+            let mut bad = request.clone();
+            bad[field] = json!(value);
+            assert!(run(&mut owner, COPY, bad).is_none());
+            assert!(run(&mut owner, COPY, request).is_none());
+        }
+        let stale = copy_request(&mut owner, &item);
+        owner.search(&session, "").unwrap();
+        owner.select(&session, id).unwrap();
+        assert!(run(&mut owner, COPY, stale).is_none());
+        for _ in 0..18 {
+            owner.insert_note(&session, "Filler", "Synthetic").unwrap();
+        }
+        owner.search(&session, "").unwrap();
+        owner.select(&session, id).unwrap();
+        let full = copy_request(&mut owner, &item);
+        assert!(run(&mut owner, COPY, full.clone()).is_none());
+        assert!(run(&mut owner, UPDATE, full).is_none());
+        assert_eq!(owner.reveal(&session, id).unwrap()["note"], "Original");
+        assert_eq!(
+            owner
+                .search(&session, "")
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .len(),
+            25
+        );
     }
 
     #[test]
@@ -242,6 +348,8 @@ mod tests {
             let item = json!({"session":session,"id":id});
             owner.search(&session, "").unwrap();
             owner.select(&session, id.as_str().unwrap()).unwrap();
+            let unsupported = copy_request(&mut owner, &item);
+            assert!(run(&mut owner, COPY, unsupported).is_none());
             let draft = run(&mut owner, BEGIN, item.clone()).unwrap();
             assert_eq!(&draft["record"], record);
             assert_eq!(draft["kind"], record["kind"]);
@@ -374,7 +482,7 @@ mod tests {
         let state = DemoState::default();
         let generation = state.generation();
         state.advance();
-        for name in [BEGIN, CANCEL, UPDATE, DELETE] {
+        for name in [BEGIN, CANCEL, UPDATE, COPY, DELETE] {
             assert!(
                 state
                     .owner_for(generation, Command::parse(name).unwrap())

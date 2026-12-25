@@ -24,7 +24,78 @@ const DONE: u8 = 4;
 const FOCUS_EVENT: &str = "demo-smoke-focus-lost";
 
 #[derive(Default)]
-pub(super) struct SmokeState(AtomicU8);
+pub(super) struct SmokeState(AtomicU8, AtomicU8);
+
+// Accumulate observations instead of attributing a lock to the most recent
+// callback. A single transient blur can trigger both native and renderer locks.
+pub(super) const COMMAND: u8 = 1;
+pub(super) const FOCUS: u8 = 2;
+pub(super) const RESUME: u8 = 4;
+pub(super) const DOCUMENT: u8 = 8;
+
+pub(super) fn signal(app: &AppHandle, bit: u8) {
+    app.state::<SmokeState>().1.fetch_or(bit, Ordering::AcqRel);
+}
+
+pub(super) fn reset_signals(app: &AppHandle) {
+    app.state::<SmokeState>().1.store(0, Ordering::Release);
+}
+
+fn lock_labels(payload: &str) -> Option<(&'static str, &'static str)> {
+    let (stage, signal) = payload.split_once('|')?;
+    let stage = [
+        "unlock",
+        "unlock results",
+        "unlock focus",
+        "search",
+        "reveal",
+        "otp",
+        "create",
+        "copy",
+        "delete",
+        "import",
+        "edit begin",
+        "edit draft",
+        "edit save",
+        "edit refresh",
+        "edit focus",
+        "edit reveal",
+        "edit cancel",
+        "edit generator",
+        "idle reopen",
+        "stale reopen",
+        "stale access",
+    ]
+    .into_iter()
+    .find(|s| *s == stage)?;
+    let signal = [
+        "timeout",
+        "inactive",
+        "pause",
+        "blur",
+        "pagehide",
+        "hidden",
+        "cancel",
+        "unfocused",
+        "none",
+    ]
+    .into_iter()
+    .find(|s| *s == signal)?;
+    Some((stage, signal))
+}
+
+#[test]
+fn unexpected_lock_diagnostics_only_accept_known_labels() {
+    assert_eq!(lock_labels("edit draft|blur"), Some(("edit draft", "blur")));
+    for payload in [
+        "arbitrary|none",
+        "copy|arbitrary",
+        "copy|none|extra",
+        "copy",
+    ] {
+        assert!(lock_labels(payload).is_none());
+    }
+}
 
 impl SmokeState {
     fn transition(&self, from: u8, to: u8) -> bool {
@@ -99,6 +170,21 @@ pub(super) fn document_title_changed(window: WebviewWindow, title: String) {
         }
         return;
     }
+    if let Some(payload) =
+        title.strip_prefix("DeepHatch native demo smoke: failed unexpected lock|")
+    {
+        let (stage, signal) = lock_labels(payload).unwrap_or(("unknown", "unknown"));
+        let bits = app.state::<SmokeState>().1.load(Ordering::Acquire);
+        println!(
+            "Smoke lock observations: stage={stage} web={signal} command={} focus_lost={} resumed={} document_ended={}",
+            bits & COMMAND != 0,
+            bits & FOCUS != 0,
+            bits & RESUME != 0,
+            bits & DOCUMENT != 0
+        );
+        finish(app, false, "unexpected lock");
+        return;
+    }
     match title.as_str() {
         "DeepHatch native demo smoke: hide" => {
             if !window.state::<SmokeState>().transition(STARTED, HIDING)
@@ -130,6 +216,7 @@ pub(super) fn document_title_changed(window: WebviewWindow, title: String) {
         "DeepHatch native demo smoke: failed search" => finish(app, false, "search"),
         "DeepHatch native demo smoke: failed reveal" => finish(app, false, "reveal"),
         "DeepHatch native demo smoke: failed create" => finish(app, false, "create"),
+        "DeepHatch native demo smoke: failed copy" => finish(app, false, "copy"),
         "DeepHatch native demo smoke: failed delete" => finish(app, false, "delete"),
         "DeepHatch native demo smoke: failed import" => finish(app, false, "import"),
         "DeepHatch native demo smoke: failed otp" => finish(app, false, "otp"),

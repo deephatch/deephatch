@@ -539,6 +539,59 @@ test("edit selection, revision and delayed replies cannot cross lock", async () 
   }
 });
 
+test("copy requires a temporary note edit, distinct title and a fresh reply ID", async () => {
+  const source = { id: "session-note-" + "a".repeat(32), title: "Original", kind: "secure_note" };
+  const neighbor = { ...source, id: "session-note-" + "b".repeat(32), title: "Neighbor" };
+  const fresh = "session-note-" + "c".repeat(32);
+  for (const outcome of [source.id, neighbor.id, "invalid", "late"]) {
+    const pending = deferred();
+    const sent = [];
+    let title = "  ORIGINAL  ";
+    let rejected = 0;
+    const f = await fixture({
+      demo_search: () => [source, neighbor, notes[0]],
+      demo_begin_edit: () => ({ title: source.title, note: "First", kind: source.kind, revision: "d".repeat(32) }),
+      demo_copy_note: fields => { sent.push({ ...fields }); return pending.promise; },
+    }, false, {
+      allowNotes: true, fillEdit() {}, requireCopyTitle() { rejected++; },
+      readDraft: () => ({ title, note: "Separate" }),
+    });
+    await f.started;
+    await f.client.unlock();
+    await settled();
+    f.client.beginNote();
+    await f.client.copyNote();
+    f.client.cancelNote();
+    await f.client.select(notes[0].id);
+    await f.client.beginEdit();
+    await f.client.copyNote();
+    await f.client.select(source.id);
+    await f.client.beginEdit();
+    await f.client.copyNote();
+    assert.equal(rejected, 1);
+    assert.deepEqual(sent, []);
+    title = "Separate title";
+    const copying = f.client.copyNote();
+    await f.client.copyNote();
+    await f.client.saveNote();
+    await settled();
+    assert.deepEqual(sent, [{ id: source.id, session: "synthetic-session", revision: "d".repeat(32),
+      title, note: "Separate" }]);
+    const payload = f.commands.at(-1).fields;
+    if (outcome === "late") {
+      f.revoke("timeout");
+      assert.deepEqual([payload.session, payload.revision, payload.title, payload.note], ["", "", "", ""]);
+      await f.client.unlock();
+    }
+    pending.resolve(outcome === "late" ? fresh : outcome);
+    await copying;
+    assert.equal(f.state().composer, outcome === "late" ? undefined : "error");
+    assert.equal(f.state().selected?.id, outcome === "late" ? undefined : source.id);
+    assert.deepEqual([payload.session, payload.revision, payload.title, payload.note], ["", "", "", ""]);
+    assert.equal(f.commands.some(c => ["demo_update_item", "demo_create_note"].includes(c.command)), false);
+  }
+});
+
 const sampleLogin = { id: "synthetic-login", title: "Sample login", kind: "sample_login" };
 const sampleCode = { code: "004201", expires_at_ms: 30000 };
 

@@ -1125,6 +1125,34 @@ mod tests {
     }
 
     #[test]
+    fn copying_an_imported_note_invalidates_the_preview_and_keeps_the_row_consumed() {
+        let (mut owner, session) = opened();
+        let first = preview(&mut owner, &session, "bitwarden");
+        let id = run(&mut owner, NOTE, first).unwrap()[0].clone();
+        owner.search(&session, "").unwrap();
+        owner.select(&session, id.as_str().unwrap()).unwrap();
+        let pending = preview(&mut owner, &session, "one_password");
+        let draft = run(
+            &mut owner,
+            "demo_begin_edit",
+            json!({"session":session,"id":id}),
+        )
+        .unwrap();
+        let copy = run(&mut owner, "demo_copy_note", json!({
+            "session":session,"id":id,"revision":draft["revision"],"title":"Separate note","note":"Copy"
+        })).unwrap();
+        assert_ne!(copy, id);
+        assert!(run(&mut owner, NOTE, pending).is_none());
+        let report = run(
+            &mut owner,
+            PREVIEW,
+            json!({"session":session,"source":"bitwarden"}),
+        )
+        .unwrap();
+        assert_eq!(report["rows"][1]["imported"], true);
+    }
+
+    #[test]
     fn editing_and_removing_a_copy_revoke_previews_and_keep_the_row_consumed() {
         let (mut owner, session) = opened();
         let first = preview(&mut owner, &session, "bitwarden");

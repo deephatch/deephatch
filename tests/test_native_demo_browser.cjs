@@ -444,7 +444,8 @@ test("sample item composer validates, selects, masks and purges on lock", { skip
     });
     await page.addInitScript(() => {
       window.__DEEPHATCH_SAMPLE_NOTES__ = true;
-      let saved;
+      let saved, copy;
+      window.noteWrites = [];
       window.creates = 0;
       window.removed = 0;
       let revision;
@@ -452,7 +453,10 @@ test("sample item composer validates, selects, masks and purges on lock", { skip
         event: { listen: async () => {} },
         core: { async invoke(command, fields) {
           if (command === "demo_unlock") return { session: "sample" };
-          if (command === "demo_lock") saved = undefined;
+          if (command === "demo_lock") saved = copy = undefined;
+          if (["demo_update_item", "demo_copy_note", "demo_create_note"].includes(command)) {
+            window.noteWrites.push(command);
+          }
           if (command === "demo_generate_password") {
             if (fields.session !== "sample") throw new Error("bad scope");
             if (fields.mode === "passphrase") return Array(fields.words).fill("garden").join("-");
@@ -463,6 +467,13 @@ test("sample item composer validates, selects, masks and purges on lock", { skip
             revision = "c".repeat(32);
             return { revision, title: saved.title, kind: saved.kind, ...(saved.record
               ? { record: { ...saved.record } } : { note: saved.note }) };
+          }
+          if (command === "demo_copy_note") {
+            if (!revision || fields.revision !== revision || fields.id !== saved.id ||
+                fields.session !== "sample" || saved.kind !== "secure_note" || copy) throw new Error("invalid copy");
+            revision = null;
+            copy = { title: fields.title, note: fields.note, id: "session-note-" + "e".repeat(32), kind: saved.kind };
+            return copy.id;
           }
           if (["demo_update_item", "demo_cancel_edit", "demo_delete_item"].includes(command)) {
             if (!revision || fields.revision !== revision || fields.id !== saved.id) throw new Error("stale");
@@ -503,8 +514,9 @@ test("sample item composer validates, selects, masks and purges on lock", { skip
             saved = { ...fields, kind: "secure_note", id: "session-note-" + "a".repeat(32) };
             return saved.id;
           }
-          if (command === "demo_search") return saved && saved.title.includes(fields.query)
-            ? [{ id: saved.id, title: saved.title, kind: saved.kind }] : [];
+          if (command === "demo_search") return [saved, copy].filter(row => row?.title.includes(fields.query))
+            .map(({ id, title, kind }) => ({ id, title, kind }));
+          if (command === "demo_reveal" && fields.id === copy?.id) return { fields: [], ...copy };
           if (command === "demo_reveal" && fields.id === saved.id) {
             if (saved.kind !== "sample_login") return { fields: [], ...saved };
             const { title, kind, id, record } = saved;
@@ -534,6 +546,7 @@ test("sample item composer validates, selects, masks and purges on lock", { skip
     await page.keyboard.press("Enter");
     await page.getByRole("dialog", { name: "New Item" }).waitFor();
     assert.equal(await title.evaluate(element => element === document.activeElement), true);
+    assert.equal(await button("Save as copy").isVisible(), false);
     await title.fill("é".repeat(65));
     await submit.click();
     assert.match(await page.getByRole("alert").textContent(), /128/);
@@ -566,12 +579,56 @@ test("sample item composer validates, selects, masks and purges on lock", { skip
     assert.equal(await page.locator("#note-body").textContent(), "");
     await title.fill("Edited title");
     await note.fill("Revised example");
-    await save.click();
+    await save.press("Enter");
     await page.getByRole("heading", { name: "Edited title" }).waitFor();
     assert.equal(await page.locator("#items button[aria-pressed=true]").evaluate(el => el === document.activeElement), true);
     await draftGone();
     await button("Reveal note").click();
     await page.getByText("Revised example", { exact: true }).waitFor();
+    await page.setViewportSize({ width: 320, height: 530 });
+    await edit.click();
+    const duplicate = button("Save as copy");
+    await duplicate.waitFor();
+    assert.equal(await title.evaluate(el => el.form === null), true);
+    assert.equal(await duplicate.getAttribute("type"), "button");
+    assert.equal(await save.getAttribute("type"), "button");
+    await note.fill("New synthetic body");
+    const enterWithoutSaving = async () => {
+      await title.press("Enter");
+      assert.deepEqual(await page.evaluate(() => window.noteWrites), ["demo_create_note", "demo_update_item"]);
+      assert.equal(await title.evaluate(el => el === document.activeElement), true);
+      assert.equal(await note.inputValue(), "New synthetic body");
+    };
+    await enterWithoutSaving();
+    await title.fill("  EDITED TITLE  ");
+    await duplicate.click();
+    assert.match(await page.getByRole("alert").textContent(), /different title/);
+    await enterWithoutSaving();
+    assert.equal(await title.evaluate(el => el === document.activeElement), true);
+    assert.equal(await duplicate.evaluate(el => el.getBoundingClientRect().bottom <= innerHeight), true);
+    assert.equal(await page.getByRole("dialog").evaluate(el => el.scrollWidth <= el.clientWidth), true);
+    await title.fill("edited TITLE");
+    assert.match(await page.locator("#compose-error").textContent(), /different title/);
+    await title.fill("Practice copy");
+    assert.equal(await page.locator("#compose-error").textContent(), "");
+    await enterWithoutSaving();
+    await note.focus();
+    for (let step = 0; step < 3; step++) await page.keyboard.press("Tab");
+    assert.equal(await duplicate.evaluate(el => el === document.activeElement), true);
+    await page.keyboard.press("Enter");
+    await page.getByRole("heading", { name: "Practice copy" }).waitFor();
+    assert.deepEqual(await page.evaluate(() => window.noteWrites), ["demo_create_note", "demo_update_item", "demo_copy_note"]);
+    assert.equal(await page.locator("#items li").count(), 2);
+    assert.equal(await button("Practice copy Secure note").evaluate(el => el === document.activeElement), true);
+    await draftGone();
+    assert.doesNotMatch(await page.locator("body").textContent(), /New synthetic body|Revised example/);
+    await button("Reveal note").click();
+    await page.getByText("New synthetic body", { exact: true }).waitFor();
+    await button("Edited title Secure note").click();
+    await page.getByRole("heading", { name: "Edited title" }).waitFor();
+    await button("Reveal note").click();
+    await page.getByText("Revised example", { exact: true }).waitFor();
+    await page.setViewportSize({ width: 450, height: 540 });
     await edit.click();
     await note.fill("Discard on lock");
     await button("Remove…").click();
@@ -580,7 +637,7 @@ test("sample item composer validates, selects, masks and purges on lock", { skip
     await open.waitFor();
     await draftGone();
     assert.equal(await page.locator("#remove-help").textContent(), "");
-    assert.doesNotMatch(await page.locator("body").textContent(), /Edited title|Revised example|Discard on lock/);
+    assert.doesNotMatch(await page.locator("body").textContent(), /Edited title|Revised example|Discard on lock|Practice copy|New synthetic body/);
     await open.click();
     await add.click();
     const type = page.getByLabel("Item type");
@@ -611,6 +668,7 @@ test("sample item composer validates, selects, masks and purges on lock", { skip
     await page.getByText("0000000000000123", { exact: true }).waitFor();
     await edit.click();
     await remove.waitFor();
+    assert.equal(await duplicate.isVisible(), false);
     assert.equal(await digits.inputValue(), "0123");
     assert.equal(await type.isDisabled(), true);
     await digits.fill("1");

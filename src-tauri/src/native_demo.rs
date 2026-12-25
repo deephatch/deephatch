@@ -498,6 +498,8 @@ impl Command {
             #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
             "demo_update_item" => Self::Edit(edits::Action::Update),
             #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
+            "demo_copy_note" => Self::Edit(edits::Action::CopyNote),
+            #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
             "demo_delete_item" => Self::Edit(edits::Action::Delete),
             "demo_search" => Self::Search,
             "demo_select" => Self::Select,
@@ -602,6 +604,12 @@ fn handle_invoke(invoke: Invoke) -> bool {
                 {
                     session.activity = std::time::Instant::now();
                 }
+                #[cfg(feature = "native-demo-smoke")]
+                match command {
+                    Command::Unlock => smoke::reset_signals(caller.app_handle()),
+                    Command::Lock => smoke::signal(caller.app_handle(), smoke::COMMAND),
+                    _ => {}
+                }
                 invoke.resolver.resolve(result);
                 drop(owner);
                 if matches!(command, Command::Lock) {
@@ -619,6 +627,10 @@ fn handle_invoke(invoke: Invoke) -> bool {
 }
 
 fn revoke(app: &tauri::AppHandle, document_ended: bool) {
+    #[cfg(feature = "native-demo-smoke")]
+    if document_ended {
+        smoke::signal(app, smoke::DOCUMENT);
+    }
     let state = app.state::<DemoState>();
     if let Ok(mut owner) = state.owner.lock() {
         state.advance();
@@ -737,6 +749,8 @@ fn launch(state: DemoState, context: tauri::Context<tauri::Wry>) -> tauri::Resul
             RunEvent::WindowEvent { label, event, .. } if label == MAIN_WINDOW_LABEL => match event
             {
                 WindowEvent::Focused(false) => {
+                    #[cfg(feature = "native-demo-smoke")]
+                    smoke::signal(app, smoke::FOCUS);
                     revoke(app, false);
                     #[cfg(feature = "native-demo-smoke")]
                     smoke::focus_lost(app);
@@ -744,7 +758,11 @@ fn launch(state: DemoState, context: tauri::Context<tauri::Wry>) -> tauri::Resul
                 WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed => revoke(app, true),
                 _ => {}
             },
-            RunEvent::Resumed => revoke(app, false),
+            RunEvent::Resumed => {
+                #[cfg(feature = "native-demo-smoke")]
+                smoke::signal(app, smoke::RESUME);
+                revoke(app, false);
+            }
             _ => {}
         });
     Ok(())
@@ -801,6 +819,7 @@ mod tests {
             "demo_begin_edit",
             "demo_cancel_edit",
             "demo_update_item",
+            "demo_copy_note",
             "demo_delete_item",
         ] {
             assert!(Command::parse(name).is_none());

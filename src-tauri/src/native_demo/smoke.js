@@ -5,7 +5,10 @@
   // This is a request marker, never the fixture password. Only the separate
   // smoke executable can use it to read the test password natively.
   const marker = "local-smoke-request";
-  const report = (value) => { document.title = `DeepHatch native demo smoke: ${value}`; };
+  let unexpectedLock;
+  const report = (value) => {
+    document.title = `DeepHatch native demo smoke: ${unexpectedLock ?? value}`;
+  };
   const byId = (id) => document.getElementById(id);
   const rows = () => [...byId("items").querySelectorAll("button[data-item]")];
   const assert = (test) => { if (!test) throw new Error("smoke assertion"); };
@@ -40,8 +43,32 @@
   let lockEvents = 0;
   let expectedLocks;
   const focused = () => !document.hidden && document.hasFocus();
+  // Capture transient events even when the document has focus again by the
+  // time a wait expires. Never include DOM values or arbitrary event payloads.
+  let signal;
+  let resetStartup;
+  const observe = (kind) => {
+    resetStartup?.();
+    if (expectedLocks !== undefined && !signal) signal = kind;
+  };
+  window.addEventListener("blur", () => observe("blur"));
+  window.addEventListener("pagehide", () => observe("pagehide"));
+  document.addEventListener("visibilitychange", () => { if (document.hidden) observe("hidden"); });
+  document.addEventListener("cancel", () => observe("cancel"), true);
+  const onLock = (event) => {
+    lockEvents++;
+    resetStartup?.();
+    if (expectedLocks === undefined || unexpectedLock) return;
+    const kind = event.payload === "timeout" ? "timeout" :
+      event.payload === "inactive" ? "inactive" :
+      byId("gate-status")?.textContent === "The vault locked after the window paused." ? "pause" :
+      signal ?? (focused() ? "none" : "unfocused");
+    unexpectedLock = `failed unexpected lock|${stage}|${kind}`;
+    report(unexpectedLock);
+  };
   const open = async () => {
     assert(focused() && locked() && !byId("unlock").disabled);
+    signal = undefined;
     expectedLocks = lockEvents;
     if (live) {
       const password = byId("password");
@@ -74,7 +101,7 @@
     const { core } = ipc;
     let focusLost = false;
     await within(Promise.all([
-      ipc.event.listen("demo-locked", () => { lockEvents++; }),
+      ipc.event.listen("demo-locked", onLock),
       ipc.event.listen("demo-smoke-focus-lost", () => { focusLost = true; }),
     ]));
 
@@ -84,10 +111,34 @@
     assert(locked());
 
     stage = "document focus";
-    // Let WebKit finish its initial keyboard responder and visibility transitions.
-    let painted = false;
-    requestAnimationFrame(() => { painted = true; });
-    await waitFor(() => painted && focused() && !byId("unlock").disabled);
+    // WebKit can briefly report focus before native startup events arrive.
+    // Require continuous readiness for the first unlock within one wait budget.
+    let frame, firstPaint, lastPaint, paints;
+    resetStartup = () => { firstPaint = lastPaint = undefined; paints = 0; };
+    resetStartup();
+    const ready = () => focused() && !byId("unlock").disabled && locked();
+    const paint = () => {
+      const now = performance.now();
+      if (!ready()) {
+        resetStartup();
+      } else {
+        if (lastPaint !== undefined && now - lastPaint > 100) resetStartup();
+        firstPaint ??= now;
+        lastPaint = now;
+        paints++;
+      }
+      frame = requestAnimationFrame(paint);
+    };
+    frame = requestAnimationFrame(paint);
+    try {
+      await waitFor(() => {
+        if (!ready()) resetStartup();
+        return paints >= 4 && lastPaint - firstPaint >= 300 && performance.now() - lastPaint <= 100;
+      });
+    } finally {
+      cancelAnimationFrame(frame);
+      resetStartup = undefined;
+    }
     stage = "unlock";
     await open();
     assert(document.activeElement === byId("search"));
@@ -304,6 +355,7 @@
         assert(!fields.hidden && values.length === expected.length && expected.every(value => values.includes(value)));
         assert(byId("note-body").hidden && !byId("note-body").textContent);
         await edit();
+        assert(byId("copy-note").hidden);
         for (const [key, value] of Object.entries(draft)) assert(byId("draft-" + key).value === value);
         const card = kind === "card";
         byId(card ? "draft-digits" : "draft-alias").value = card ? "3210" : "revised";
@@ -380,6 +432,30 @@
       byId("confirm-remove").click();
       await waitFor(() => !byId("composer").open && rows().length === initialCount + 2 && document.activeElement === search);
       assert(draftEmpty() && rows().every(row => row.dataset.item !== loginId));
+      rows().find(row => row.dataset.item === created).click();
+      await waitFor(() => byId("item-id").textContent === created);
+      await edit();
+      stage = "copy";
+      const copy = byId("copy-note");
+      assert(!copy.hidden);
+      byId("draft-title").value = "  UPDATED SESSION ITEM  ";
+      copy.click();
+      assert(byId("compose-error").textContent && document.activeElement === byId("draft-title"));
+      byId("draft-title").value = "Copied session item";
+      byId("draft-note").value = "Separate synthetic copy";
+      copy.click();
+      await waitFor(() => !byId("composer").open && rows().length === initialCount + 3 &&
+        byId("detail-title").textContent === "Copied session item");
+      const copied = byId("item-id").textContent;
+      assert(copied !== created && copied.startsWith("session-note-") && document.activeElement.dataset.item === copied);
+      assert(draftEmpty() && byId("note-body").hidden && !byId("note-body").textContent);
+      reveal.click();
+      await waitFor(() => byId("note-body").textContent === "Separate synthetic copy");
+      rows().find(row => row.dataset.item === created).click();
+      await waitFor(() => byId("item-id").textContent === created);
+      assert(byId("note-body").hidden && byId("detail-title").textContent === "Updated session item");
+      reveal.click();
+      await waitFor(() => byId("note-body").textContent === "Updated example");
       if (importing) {
         stage = "import";
         byId("new-note").click();

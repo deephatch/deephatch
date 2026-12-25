@@ -90,16 +90,73 @@ struct Publication {
     attempted: bool,
 }
 
+#[derive(PartialEq)]
+enum Receipt {
+    Acknowledged,
+    SyncedWithoutAcknowledgement,
+}
+
+#[derive(PartialEq)]
+enum Failure {
+    Consumed,
+    Create(std::io::ErrorKind),
+    Write,
+    Sync,
+}
+
 impl Publication {
+    fn publish(
+        &mut self,
+        path: &Path,
+        sealed: &str,
+        acknowledge: bool,
+    ) -> Result<Receipt, Failure> {
+        self.once(acknowledge, || {
+            let mut file = File::create_new(path).map_err(|e| Failure::Create(e.kind()))?;
+            file.write_all(sealed.as_bytes())
+                .map_err(|_| Failure::Write)?;
+            file.sync_all().map_err(|_| Failure::Sync)
+        })
+    }
+
     // Consume even on I/O failure or loss of the success signal. Never truncate.
-    fn publish(&mut self, path: &Path, sealed: &str, acknowledge: bool) -> Option<()> {
+    fn once(
+        &mut self,
+        acknowledge: bool,
+        write_and_sync: impl FnOnce() -> Result<(), Failure>,
+    ) -> Result<Receipt, Failure> {
         if std::mem::replace(&mut self.attempted, true) {
-            return None;
+            return Err(Failure::Consumed);
         }
-        let mut file = File::create_new(path).ok()?;
-        file.write_all(sealed.as_bytes()).ok()?;
-        file.sync_all().ok()?;
-        acknowledge.then_some(())
+        write_and_sync()?;
+        Ok(if acknowledge {
+            Receipt::Acknowledged
+        } else {
+            Receipt::SyncedWithoutAcknowledgement
+        })
+    }
+}
+
+#[test]
+fn io_failures_never_simulate_a_synced_copy_or_allow_retries() {
+    for fail_sync in [false, true] {
+        for acknowledge in [false, true] {
+            let mut publication = Publication::default();
+            let result = publication.once(acknowledge, || {
+                Err(if fail_sync {
+                    Failure::Sync
+                } else {
+                    Failure::Write
+                })
+            });
+            assert!(matches!(
+                (fail_sync, result),
+                (false, Err(Failure::Write)) | (true, Err(Failure::Sync))
+            ));
+            assert!(
+                publication.once(true, || panic!("unexpected retry")) == Err(Failure::Consumed)
+            );
+        }
     }
 }
 
@@ -161,15 +218,13 @@ fn offline_note_child() {
             let sealed = envelope(copy, &mut ctx, key).expect("copy encryption");
             let mut publication = Publication::default();
             assert!(
-                publication
-                    .publish(Path::new(COPY), &sealed, false)
-                    .is_none()
+                publication.publish(Path::new(COPY), &sealed, false)
+                    == Ok(Receipt::SyncedWithoutAcknowledgement)
             );
             // An ambiguous result cannot be retried, even with a fresh name.
             assert!(
-                publication
-                    .publish(Path::new("retry.enc"), &sealed, true)
-                    .is_none()
+                publication.publish(Path::new("retry.enc"), &sealed, true)
+                    == Err(Failure::Consumed)
             );
             process::exit(COPY_EXIT);
         }
@@ -192,18 +247,18 @@ fn encrypted_copy_survives_restart_without_overwriting_or_retrying() {
     let key = ctx.add_local_symmetric_key(root.clone());
     let original = directory.0.join(ORIGINAL);
     let sealed = envelope(expected(false), &mut ctx, key).expect("source encryption");
-    assert!(
-        Publication::default()
-            .publish(&original, &sealed, true)
-            .is_some()
-    );
+    assert!(Publication::default().publish(&original, &sealed, true) == Ok(Receipt::Acknowledged));
     let wrong = ctx.generate_symmetric_key();
     assert!(reopen(&original, &expected(false), &mut ctx, wrong).is_none());
     let different = envelope(expected(true), &mut ctx, key).expect("alternate encryption");
+    let mut collision = Publication::default();
     assert!(
-        Publication::default()
-            .publish(&original, &different, true)
-            .is_none()
+        collision.publish(&original, &different, true)
+            == Err(Failure::Create(std::io::ErrorKind::AlreadyExists))
+    );
+    assert!(
+        collision.publish(&directory.0.join("retry.enc"), &different, true)
+            == Err(Failure::Consumed)
     );
     assert!(fs::read(&original).unwrap() == sealed.as_bytes());
     child(&directory.0, "copy", &root, COPY_EXIT);
