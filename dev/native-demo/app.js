@@ -18,10 +18,38 @@ function validField(field) {
     new TextEncoder().encode(field.value).length <= 512 && !/\p{Cc}/u.test(field.label + field.value);
 }
 
+const importKinds = { ...kinds, login: "Login", other: "Other" };
+const omissions = {
+  credentials: "credentials", custom_fields: "custom fields", history: "history",
+  files: "files", inactive: "inactive item", unsupported_type: "unsupported type",
+};
+
+function validPreview(plan) {
+  if (!plan || Object.keys(plan).length !== 3 || typeof plan.imported !== "boolean" ||
+      typeof plan.preview !== "string" || (plan.imported ? plan.preview !== "" : !/^[a-f0-9]{32}$/.test(plan.preview)) ||
+      !Array.isArray(plan.rows) || plan.rows.length !== 4) return false;
+  let eligible = 0;
+  for (const [index, row] of plan.rows.entries()) {
+    if (!row || Object.keys(row).length !== 4 || row.ordinal !== index + 1 ||
+        typeof row.kind !== "string" || !Object.hasOwn(importKinds, row.kind) ||
+        !Array.isArray(row.omissions) || row.omissions.length > 6 ||
+        !row.omissions.every(code => typeof code === "string" && Object.hasOwn(omissions, code)) ||
+        new Set(row.omissions).size !== row.omissions.length) return false;
+    if (row.mapping === "secure_note") {
+      if (row.kind !== "secure_note" || row.omissions.length) return false;
+      eligible++;
+    } else if (!row.omissions.length || row.mapping !==
+      (["login", "secure_note"].includes(row.kind) ? "review" : "unsupported")) return false;
+  }
+  return eligible === 1;
+}
+
 export function createDemoSession(bridge, view, now = Date.now) {
   let state = emptyState();
   let session = null;
   let pendingDraft;
+  let previewToken;
+  let pendingImport;
   let pendingPassword;
   function clearPassword() {
     view.clearPassword?.();
@@ -53,6 +81,9 @@ export function createDemoSession(bridge, view, now = Date.now) {
     clearPassword();
     if (pendingDraft) pendingDraft.note = pendingDraft.title = "";
     pendingDraft = undefined;
+    previewToken = undefined;
+    if (pendingImport) pendingImport.preview = pendingImport.session = "";
+    pendingImport = undefined;
     if (state.phase === "locked") return;
     const sendLock = notifyNative && connected;
     if (sendLock) locking = true;
@@ -98,7 +129,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
   }
 
   function quickAccess() {
-    if (!pulse() || !connected || locking || state.composer) return;
+    if (!pulse() || !connected || locking || state.composer || state.importPlan) return;
     if (state.phase === "open") {
       void search("");
       view.focus("search");
@@ -172,8 +203,69 @@ export function createDemoSession(bridge, view, now = Date.now) {
     }
   }
 
+  async function previewImport(source) {
+    if (!view.allowImport || !pulse() || state.phase !== "open" || state.composer ||
+        state.importPlan?.phase === "adding" || !["one_password", "bitwarden"].includes(source)) return;
+    clearSelection();
+    previewToken = undefined;
+    const plan = { source, phase: "loading" };
+    state.importPlan = plan;
+    render();
+    const current = () => state.importPlan === plan;
+    try {
+      const result = await navigate("demo_import_preview", { session, source }, current);
+      if (!current() || !pulse()) return;
+      if (!validPreview(result)) throw new Error("Invalid sample preview");
+      previewToken = result.preview;
+      plan.rows = result.rows;
+      plan.phase = result.imported ? "imported" : "ready";
+    } catch {
+      if (!current() || !pulse()) return;
+      plan.phase = "error";
+    }
+    render();
+  }
+
+  function closeImport() {
+    if (!state.importPlan || state.importPlan.phase === "adding") return;
+    previewToken = undefined;
+    state.importPlan = null;
+    render();
+    view.focus("sample-import");
+  }
+
+  async function confirmImport() {
+    const plan = state.importPlan;
+    if (!pulse() || !previewToken || plan?.phase !== "ready") return;
+    const started = epoch;
+    const args = { session, source: plan.source, preview: previewToken };
+    pendingImport = args;
+    previewToken = undefined;
+    plan.phase = "adding";
+    render();
+    const current = () => state.importPlan === plan;
+    let id;
+    try {
+      id = await navigate("demo_import_note", args, current);
+    } catch {
+      // Check the source again before offering another confirmation.
+    } finally {
+      args.preview = args.session = "";
+      if (pendingImport === args) pendingImport = undefined;
+    }
+    if (!current() || !pulse()) return;
+    if (typeof id !== "string" || !/^session-note-[0-9a-f]{32}$/.test(id)) {
+      plan.phase = "unconfirmed";
+      render();
+      view.focus("import-close");
+      return;
+    }
+    state.importPlan = null;
+    await showCreated(started, id);
+  }
+
   function beginNote() {
-    if (!view.allowNotes || !pulse() || state.phase !== "open" || state.composer) return;
+    if (!view.allowNotes || !pulse() || state.phase !== "open" || state.composer || state.importPlan) return;
     clearSelection();
     state.composer = "editing";
     render();
@@ -213,10 +305,15 @@ export function createDemoSession(bridge, view, now = Date.now) {
       return;
     }
     state.composer = null;
+    await showCreated(started, id);
+  }
+
+  async function showCreated(started, id) {
+    render();
     view.focus("search");
     const nextSearch = searchVersion + 1;
     await search("");
-    if (started !== epoch || nextSearch !== searchVersion || state.composer) return;
+    if (started !== epoch || nextSearch !== searchVersion || state.composer || state.importPlan) return;
     if (state.rows.some(row => row.id === id)) {
       view.focusCreated(id);
       await select(id);
@@ -226,7 +323,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
   }
 
   async function search(query) {
-    if (!pulse() || state.phase !== "open" || state.composer) return;
+    if (!pulse() || state.phase !== "open" || state.composer || state.importPlan) return;
     const started = epoch;
     const request = ++searchVersion;
     const isCurrent = () => started === epoch && request === searchVersion;
@@ -254,7 +351,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
   }
 
   async function select(id) {
-    if (!pulse() || state.phase !== "open" || state.composer) return;
+    if (!pulse() || state.phase !== "open" || state.composer || state.importPlan) return;
     const item = state.rows.find(row => row.id === id);
     if (!item) return;
     const started = epoch;
@@ -312,6 +409,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
 
   return {
     start, unlock, lock, pulse, search, select, toggleReveal, quickAccess,
+    previewImport, closeImport, confirmImport,
     beginNote, cancelNote, saveNote,
     retrySearch: () => search(state.query),
     windowFocused() {
@@ -321,7 +419,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
   };
 }
 
-function createView(doc, local, shortcut, idleSeconds, allowNotes) {
+function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport) {
   const element = id => doc.getElementById(id);
   const gate = element("gate");
   const workspace = element("workspace");
@@ -363,6 +461,48 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes) {
     quickButton.setAttribute("aria-describedby", hint.id);
     element("lock").before(quickButton, hint);
   }
+  function renderImport(plan) {
+    const dialog = element("import-dialog");
+    const source = element("import-source");
+    const rows = element("import-rows");
+    rows.replaceChildren();
+    source.value = plan?.source ?? "one_password";
+    source.disabled = element("import-close").disabled = plan?.phase === "adding";
+    element("import-confirm").disabled = plan?.phase !== "ready";
+    const status = element("import-status");
+    status.textContent = "";
+    if (!plan) {
+      if (dialog.open) dialog.close();
+      return;
+    }
+    if (!dialog.open) dialog.showModal();
+    if (plan.rows) {
+      let skipped = 0;
+      for (const row of plan.rows) {
+        const item = doc.createElement("li");
+        const name = doc.createElement("strong");
+        name.textContent = row.ordinal + ". " + importKinds[row.kind];
+        const action = doc.createElement("span");
+        const eligible = row.mapping === "secure_note";
+        const decision = row.mapping === "review" ? "Review separately" : "Unsupported";
+        action.textContent = eligible ? (plan.phase === "imported" ? "Already added" : "Eligible") :
+          decision + " · " + row.omissions.map(code => omissions[code]).join(", ");
+        if (!eligible) skipped++;
+        item.classList.toggle("eligible", eligible);
+        item.append(name, action);
+        rows.append(item);
+      }
+      status.textContent = plan.rows.length + " items · 1 eligible · " + skipped + " omitted";
+    }
+    const message = {
+      loading: "Checking the sample…", adding: "Adding the note…",
+      imported: "Already added in this session. Choose another sample or close.",
+      error: "Couldn’t preview this sample. Choose another source or close.",
+      unconfirmed: "Couldn’t confirm the import. Check the list before trying again.",
+    }[plan.phase];
+    if (message) status.textContent = message;
+  }
+
   const composer = element("composer");
   const draftTitle = element("draft-title");
   const draftNote = element("draft-note");
@@ -410,7 +550,7 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes) {
 
   return {
     quickButton,
-    allowNotes,
+    allowNotes, allowImport,
     focusCreated(id) {
       if (doc.hasFocus()) focusItem([...list.querySelectorAll("button")].find(row => row.dataset.item === id));
     },
@@ -445,6 +585,8 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes) {
       const open = state.phase === "open";
       const opening = state.phase === "opening";
       if (quickButton) quickButton.disabled = !connected || opening || locking;
+      element("sample-import").hidden = !open || !allowImport;
+      renderImport(state.importPlan);
       element("new-note").hidden = !open || !allowNotes;
       const saving = state.composer === "saving";
       draftTitle.readOnly = draftNote.readOnly = saving || state.composer === "error";
@@ -539,7 +681,8 @@ function mount(win) {
   const doc = win.document;
   const ipc = win.__TAURI__;
   const view = createView(doc, win.__DEEPHATCH_LOCAL__ === true, win.__DEEPHATCH_QUICK__, win.__DEEPHATCH_IDLE__,
-    win.__DEEPHATCH_SAMPLE_NOTES__ === true && win.__DEEPHATCH_LOCAL__ !== true);
+    win.__DEEPHATCH_SAMPLE_NOTES__ === true && win.__DEEPHATCH_LOCAL__ !== true,
+    win.__DEEPHATCH_IMPORT__ === true && win.__DEEPHATCH_LOCAL__ !== true);
   const demo = createDemoSession({
     invoke: (command, fields) => ipc.core.invoke(command, fields),
     listen: (event, callback) => ipc.event.listen(event, callback),
@@ -549,6 +692,11 @@ function mount(win) {
   const workspace = doc.getElementById("workspace");
   const button = id => doc.getElementById(id);
 
+  button("sample-import").addEventListener("click", () => { void demo.previewImport("one_password"); });
+  button("import-source").addEventListener("change", event => { void demo.previewImport(event.target.value); });
+  button("import-dialog").addEventListener("cancel", event => { event.preventDefault(); void demo.lock(); });
+  button("import-close").addEventListener("click", demo.closeImport);
+  button("import-confirm").addEventListener("click", () => { void demo.confirmImport(); });
   button("new-note").addEventListener("click", demo.beginNote);
   button("cancel-note").addEventListener("click", demo.cancelNote);
   button("composer").addEventListener("cancel", event => { event.preventDefault(); void demo.lock(); });
@@ -585,7 +733,7 @@ function mount(win) {
       if (!event.repeat) demo.quickAccess();
       return;
     }
-    if (workspace.hidden || event.isComposing || button("composer").open) return;
+    if (workspace.hidden || event.isComposing || button("composer").open || button("import-dialog").open) return;
     if (event.key.toLowerCase() === "f" && (event.metaKey || event.ctrlKey)) {
       event.preventDefault();
       view.focus("search");

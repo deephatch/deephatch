@@ -414,3 +414,32 @@ h1, h2, p { margin: 0; }
 #note-form :is(input, textarea):focus { outline: 2px solid var(--focus); outline-offset: 2px; }
 #note-form #compose-error { color: #953528; }
 .compose-actions { display: flex; flex-wrap: wrap; justify-content: end; gap: 10px; }
+
+#sample-import { margin-left: auto; color: var(--accent); }
+#sample-import:not([hidden]) ~ :is(#lock, #quick-access) { margin-left: 0; }
+#import-dialog {
+  width: min(500px, 94vw); max-height: 92vh; overflow: auto; padding: clamp(14px, 4vw, 26px);
+  color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 16px;
+  box-shadow: 0 18px 68px #0b271e38;
+}
+#import-dialog::backdrop { background: #0a231ecc; }
+#import-help { color: var(--muted); line-height: 1.5; margin: 8px 0 18px; }
+#import-dialog label, #import-status { font-weight: 650; }
+#import-source {
+  display: block; width: 100%; padding: 9px; font: inherit; color: inherit;
+  margin: 6px 0 14px; border: 1px solid #71877d; border-radius: 8px; background: white;
+}
+#import-source:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+#import-rows { padding: 0; list-style: none; margin: 10px 0 20px; }
+#import-rows li { display: grid; grid-template-columns: 32% 1fr; padding: 10px; gap: 8px; border-top: 1px solid var(--line); }
+#import-rows .eligible { background: #deefdc; color: #184b37; border-radius: 6px; }
+#import-rows span { font-size: 13px; line-height: 1.45; }
+@media (max-width: 820px) {
+  .masthead:has(#sample-import:not([hidden])) :is(.workspace-name, #quick-hint) { display: none; }
+}
+@media (max-width: 525px) {
+  .masthead:has(#sample-import:not([hidden])) .brand { display: none; }
+  #sample-import:not([hidden]) { margin-left: 0; }
+  .masthead:has(#sample-import:not([hidden])) { flex-wrap: wrap; padding-block: 8px; }
+  #import-rows li { grid-template-columns: 1fr; gap: 3px; }
+}

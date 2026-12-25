@@ -41,6 +41,11 @@ mod local;
 #[cfg(feature = "native-local-host")]
 pub use local::run_local;
 
+#[cfg(all(
+    feature = "sample-import-host",
+    not(any(feature = "native-local-host", feature = "native-search-smoke"))
+))]
+pub mod imports;
 #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
 mod notes;
 
@@ -116,6 +121,11 @@ fn kind_name(kind: BrowseItemKind) -> &'static str {
 }
 
 struct DemoSession {
+    #[cfg(all(
+        feature = "sample-import-host",
+        not(any(feature = "native-local-host", feature = "native-search-smoke"))
+    ))]
+    imports: imports::SessionImports,
     #[cfg(feature = "native-local-host")]
     activity: std::time::Instant,
     token: String,
@@ -126,6 +136,11 @@ struct DemoSession {
 
 #[derive(Default)]
 struct DemoOwner {
+    #[cfg(all(
+        feature = "sample-import-host",
+        not(any(feature = "native-local-host", feature = "native-search-smoke"))
+    ))]
+    import_backend: Option<imports::ImportBackend>,
     vault: VaultService<(), BrowseCollection, ()>,
     session: Option<DemoSession>,
     document_ready: bool,
@@ -220,6 +235,11 @@ impl DemoOwner {
         }
         let response = json!({ "session": &token });
         self.session = Some(DemoSession {
+            #[cfg(all(
+                feature = "sample-import-host",
+                not(any(feature = "native-local-host", feature = "native-search-smoke"))
+            ))]
+            imports: Default::default(),
             #[cfg(feature = "native-local-host")]
             activity: std::time::Instant::now(),
             token,
@@ -342,6 +362,11 @@ enum Command {
     Unlock,
     #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
     CreateNote,
+    #[cfg(all(
+        feature = "sample-import-host",
+        not(any(feature = "native-local-host", feature = "native-search-smoke"))
+    ))]
+    Import(imports::Action),
     Search,
     Select,
     Reveal,
@@ -378,6 +403,16 @@ impl Command {
             "demo_unlock" => Self::Unlock,
             #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
             "demo_create_note" => Self::CreateNote,
+            #[cfg(all(
+                feature = "sample-import-host",
+                not(any(feature = "native-local-host", feature = "native-search-smoke"))
+            ))]
+            "demo_import_preview" => Self::Import(imports::Action::Preview),
+            #[cfg(all(
+                feature = "sample-import-host",
+                not(any(feature = "native-local-host", feature = "native-search-smoke"))
+            ))]
+            "demo_import_note" => Self::Import(imports::Action::Confirm),
             "demo_search" => Self::Search,
             "demo_select" => Self::Select,
             "demo_reveal" => Self::Reveal,
@@ -400,6 +435,11 @@ impl Command {
             }
             #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
             Self::CreateNote => owner.create_note(body),
+            #[cfg(all(
+                feature = "sample-import-host",
+                not(any(feature = "native-local-host", feature = "native-search-smoke"))
+            ))]
+            Self::Import(action) => owner.import(action, body),
             Self::Search => {
                 let args = SearchArgs::deserialize(body).ok()?;
                 owner.search(&args.session, &args.query)
@@ -534,6 +574,20 @@ fn launch(state: DemoState, context: tauri::Context<tauri::Wry>) -> tauri::Resul
                 });
             #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
             let window = window.initialization_script("window.__DEEPHATCH_SAMPLE_NOTES__ = true;");
+            #[cfg(all(
+                feature = "sample-import-host",
+                not(any(feature = "native-local-host", feature = "native-search-smoke"))
+            ))]
+            let window = if app
+                .state::<DemoState>()
+                .owner
+                .lock()
+                .is_ok_and(|owner| owner.import_backend.is_some())
+            {
+                window.initialization_script("window.__DEEPHATCH_IMPORT__ = true;")
+            } else {
+                window
+            };
             #[cfg(feature = "native-local-host")]
             let window = if app.state::<DemoState>().backend.is_some() {
                 window.initialization_script(format!(

@@ -1,7 +1,9 @@
 //! Offline inventory and field-level loss preview for synthetic 1PUX.
-//! Outputs contain only counts, ordinals and fixed codes.
+//! Reports contain only counts, ordinals and fixed codes. The separate sample
+//! action returns one synthetic Secure Note from a built-in example.
 
 mod loss;
+pub mod sample;
 mod schema;
 
 pub use loss::{
@@ -118,7 +120,7 @@ pub enum PreviewError {
 
 impl fmt::Display for PreviewError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "1PUX preview rejected: {self:?}")
+        write!(f, "Import preview rejected: {self:?}")
     }
 }
 

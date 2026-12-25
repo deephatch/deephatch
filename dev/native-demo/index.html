@@ -15,6 +15,7 @@
       <span>DeepHatch</span>
     </div>
     <span class="workspace-name">Sample Vault</span>
+    <button id="sample-import" class="button button-quiet" type="button" aria-haspopup="dialog" hidden>Import sample</button>
     <button id="lock" class="button button-quiet" type="button" aria-keyshortcuts="Escape" hidden>
       <span class="lock-icon" aria-hidden="true"></span>Lock<span class="key-hint" aria-hidden="true">Esc</span>
     </button>
@@ -74,6 +75,21 @@
         </div>
       </section>
     </div>
+    <dialog id="import-dialog" aria-labelledby="import-title" aria-describedby="import-help">
+      <h2 id="import-title">Import a sample</h2>
+      <p id="import-help">Explore a built-in example. No files are opened. Only the eligible note can be added. Locking removes it.</p>
+      <label for="import-source">Sample source</label>
+      <select id="import-source" autofocus>
+        <option value="one_password">1Password · 1PUX</option>
+        <option value="bitwarden">Bitwarden · JSON</option>
+      </select>
+      <p id="import-status" role="status"></p>
+      <ol id="import-rows" aria-label="Import decisions"></ol>
+      <div class="compose-actions">
+        <button id="import-close" type="button" class="button button-quiet">Close</button>
+        <button id="import-confirm" type="button" class="button button-primary" disabled>Add 1 note</button>
+      </div>
+    </dialog>
     <dialog id="composer" aria-labelledby="compose-title" aria-describedby="compose-help">
       <form id="note-form" autocomplete="off" novalidate>
         <h2 id="compose-title">New Secure Note</h2>

@@ -150,6 +150,8 @@
       assert(!search.value && byId("note-body").hidden && !byId("note-body").textContent);
     }
 
+    const importing = window.__DEEPHATCH_IMPORT__ === true && !live;
+    assert(byId("sample-import").hidden === !importing);
     if (live) {
       assert(byId("new-note").hidden);
     } else {
@@ -173,6 +175,33 @@
       await waitFor(() => !byId("note-card").hidden);
       byId("reveal").click();
       await waitFor(() => byId("note-body").textContent === "Synthetic ephemeral body");
+      if (importing) {
+        stage = "import";
+        const source = byId("import-source");
+        const confirm = byId("import-confirm");
+        const openPreview = async (key) => {
+          byId("sample-import").click();
+          if (key !== source.value) {
+            source.value = key;
+            source.dispatchEvent(new Event("change"));
+          }
+          await waitFor(() => byId("import-rows").childElementCount === 4);
+          assert(byId("note-body").hidden && !byId("note-body").textContent && !fields.childElementCount);
+        };
+        for (const [key, name] of [["one_password", "1Password"], ["bitwarden", "Bitwarden"]]) {
+          await openPreview(key);
+          assert(!confirm.disabled && byId("import-status").textContent.includes("3 omitted"));
+          confirm.click();
+          await waitFor(() => byId("detail-title").textContent === name + " sample note");
+          assert(document.activeElement.dataset.item === byId("item-id").textContent);
+          assert(byId("note-body").hidden);
+          byId("reveal").click();
+          await waitFor(() => byId("note-body").textContent === "Synthetic " + name + " note for this session only.");
+          await openPreview(key);
+          assert(confirm.disabled && byId("import-status").textContent.includes("Already added"));
+          byId("import-close").click();
+        }
+      }
       byId("new-note").click();
       byId("draft-note").value = "Discard this draft";
     }
@@ -182,20 +211,31 @@
     await waitFor(() => locked() && !byId("unlock").disabled);
 
     assert(!byId("composer").open && !byId("draft-title").value && !byId("draft-note").value);
-    stage = "stale access";
+    stage = "stale unlock";
     // Exercise an actual, formerly authorized identifier through the same
     // bridge without adding token access to the renderer or smoke IPC.
     const { session } = await core.invoke("demo_unlock", live ? new TextEncoder().encode(marker) : undefined);
     if (!live) {
       const afterLock = await core.invoke("demo_search", { session, query: "session item" });
       assert(afterLock.length === 0);
+      if (importing) {
+        stage = "stale preview";
+        assert((await core.invoke("demo_search", { session, query: "sample note" })).length === 0);
+        for (const source of ["one_password", "bitwarden"]) {
+          const preview = await core.invoke("demo_import_preview", { session, source });
+          assert(preview.imported === false);
+        }
+      }
     }
+    stage = "stale select";
     const stale = { session, id: first };
     await core.invoke("demo_search", { session, query: "Shared" });
     await core.invoke("demo_select", stale);
+    stage = "stale lock";
     const beforeLock = lockEvents;
     await core.invoke("demo_lock", { session });
     await waitFor(() => lockEvents > beforeLock);
+    stage = "stale access";
     const expectDenied = async () => {
       try {
         await core.invoke("demo_reveal", stale);

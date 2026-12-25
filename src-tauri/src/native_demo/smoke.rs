@@ -130,7 +130,12 @@ pub(super) fn document_title_changed(window: WebviewWindow, title: String) {
         "DeepHatch native demo smoke: failed search" => finish(app, false, "search"),
         "DeepHatch native demo smoke: failed reveal" => finish(app, false, "reveal"),
         "DeepHatch native demo smoke: failed create" => finish(app, false, "create"),
+        "DeepHatch native demo smoke: failed import" => finish(app, false, "import"),
         "DeepHatch native demo smoke: failed lock" => finish(app, false, "lock"),
+        "DeepHatch native demo smoke: failed stale unlock" => finish(app, false, "stale unlock"),
+        "DeepHatch native demo smoke: failed stale preview" => finish(app, false, "stale preview"),
+        "DeepHatch native demo smoke: failed stale select" => finish(app, false, "stale select"),
+        "DeepHatch native demo smoke: failed stale lock" => finish(app, false, "stale lock"),
         "DeepHatch native demo smoke: failed stale access" => finish(app, false, "stale access"),
         "DeepHatch native demo smoke: failed focus loss" => finish(app, false, "focus loss"),
         _ => {}

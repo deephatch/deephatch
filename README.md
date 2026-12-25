@@ -141,6 +141,26 @@ python3 -B dev/package_native_demo.py \
 
 If you use a custom Cargo target directory, use its built executable for `--binary`. The helper requires an unused `.app` destination under the checkout's target directory. Open the resulting bundle in Finder.
 
+## Preview a synthetic import in the sample vault
+
+This separate debug build includes two built-in examples. It opens no personal exports and makes no server writes. Use the same prerequisites as the native sample.
+
+```sh
+cargo run --locked --manifest-path src-tauri/sample-import/Cargo.toml --features sample-import
+```
+
+1. Unlock the sample vault and choose **Import sample**. Switch between 1Password 1PUX and Bitwarden JSON. Each preview shows four source records with proposed actions and omissions. No original titles, credentials or note bodies are shown in the preview.
+2. Choose **Add 1 note** to add just the eligible Secure Note. Two items need review and one has an unsupported type. Each of those three stays out of the vault. The imported title is searchable. Choose **Reveal note** to read the body.
+3. Reopen the same source to see that it was already added. You can add each source once per unlock. Lock or leave the window to discard both imports and restore the five original items on the next unlock.
+
+Both examples use the same 25-item limit as manual notes. The default desktop, ordinary sample and local Vaultwarden client do not offer import. The [sample import design](openspec/changes/sample-import-preview/design.md) describes the accepted fixture shapes and limits. Run these checks from the repository root. The last command requires a logged-in graphical session.
+
+```sh
+cargo run --locked --manifest-path crates/import-preview/Cargo.toml --example sample_preview
+cargo test --locked --manifest-path src-tauri/Cargo.toml --features sample-import-host
+cargo run --locked --manifest-path src-tauri/sample-import/Cargo.toml --features sample-import-smoke
+```
+
 ## Try the local Vaultwarden client on macOS
 
 Use **DeepHatch Local Vault** only with the five-item synthetic fixture from [#22](https://github.com/deephatch/deephatch/issues/22). This separate debug build links the pinned Bitwarden SDK under the [development exception](KNOWN_ISSUES.md). It has no server picker and no write commands. Never enter a personal password. To explore without configuring a server, [use the sample vault](#run-the-native-sample-vault-on-macos).

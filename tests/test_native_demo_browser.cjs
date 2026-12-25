@@ -154,6 +154,7 @@ test("local login clears input on blur, failure, pending lock and successful unl
     });
     await page.addInitScript(() => {
       window.__DEEPHATCH_LOCAL__ = true;
+      window.__DEEPHATCH_IMPORT__ = true;
       window.__DEEPHATCH_SAMPLE_NOTES__ = true; // A conflicting hint must never enable live creation.
       window.__DEEPHATCH_QUICK__ = "Shortcut unavailable";
       window.attempts = 0;
@@ -214,6 +215,7 @@ test("local login clears input on blur, failure, pending lock and successful unl
     await page.locator("#unlock").click();
     await page.locator("#search").waitFor();
     assert.equal(await page.locator("#new-note").isHidden(), true);
+    assert.equal(await page.locator("#sample-import").isHidden(), true);
     await page.locator("#search").fill("previous");
     await page.keyboard.press("Meta+k");
     assert.equal(await page.locator("#search").inputValue(), "");
@@ -442,6 +444,7 @@ test("sample note composer validates, selects, masks and purges on lock", { skip
       ["draft-title", "draft-note"].map(id => document.getElementById(id).value)), ["", ""]);
     await open.click();
     await page.getByRole("searchbox").waitFor();
+    assert.equal(await page.locator("#sample-import").isHidden(), true);
     await page.keyboard.press("Shift+Tab");
     assert.equal(await add.evaluate(element => element === document.activeElement), true);
     await page.keyboard.press("Enter");
@@ -486,6 +489,110 @@ test("sample note composer validates, selects, masks and purges on lock", { skip
     assert.deepEqual(await page.evaluate(() => [window.pending.title, window.pending.note]), ["", ""]);
     await draftGone();
     assert.equal(await add.isVisible(), false);
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+});
+
+test("opt-in sample preview imports only confirmed notes, once per source", { skip: !playwright }, async () => {
+  const browser = await require(playwright).chromium.launch();
+  try {
+    const context = await browser.newContext({ offline: true, viewport: { width: 800, height: 600 } });
+    const page = await context.newPage();
+    page.setDefaultTimeout(4000);
+    const errors = [];
+    page.on("pageerror", error => errors.push(error.message));
+    await page.route("**/*", route => {
+      const url = new URL(route.request().url());
+      const asset = files[url.pathname];
+      if (url.origin !== "https://native-demo.test" || !asset) {
+        errors.push(url.pathname);
+        return route.abort();
+      }
+      return route.fulfill({ contentType: asset[1], body: readFileSync(path.join(assets, asset[0])) });
+    });
+    await page.addInitScript(() => {
+      window.__DEEPHATCH_SAMPLE_NOTES__ = true;
+      window.__DEEPHATCH_IMPORT__ = true;
+      window.additions = [];
+      let rows = [];
+      let expected;
+      window.__TAURI__ = {
+        event: { listen: async () => {} },
+        core: { async invoke(command, fields) {
+          if (command === "demo_unlock") return { session: "synthetic" };
+          if (command === "demo_lock") { rows = []; window.additions = []; return; }
+          if (command === "demo_search") return rows.filter(row => row.title.includes(fields.query));
+          const one = fields.source === "one_password";
+          if (command === "demo_import_preview") {
+            const imported = window.additions.includes(fields.source);
+            const preview = imported ? "" : (one ? "a" : "b").repeat(32);
+            expected = { session: "synthetic", source: fields.source, preview };
+            const note = { kind: "secure_note", mapping: "secure_note", omissions: [] };
+            const login = { kind: "login", mapping: "review", omissions: ["credentials"] };
+            const unsupported = { kind: "identity", mapping: "unsupported", omissions: ["unsupported_type"] };
+            const review = { kind: "secure_note", mapping: "review", omissions: [one ? "files" : "custom_fields"] };
+            return { imported, preview, rows: (one ? [note, login, unsupported, review] : [login, note, review, unsupported])
+              .map((row, i) => ({ ordinal: i + 1, ...row })) };
+          }
+          if (command === "demo_import_note") {
+            if (!expected.preview || JSON.stringify(expected) !== JSON.stringify(fields)) throw new Error("wrong preview");
+            window.additions.push(fields.source);
+            const title = (one ? "1Password" : "Bitwarden") + " sample note";
+            const id = "session-note-" + expected.preview;
+            rows.push({ id, title, kind: "secure_note" });
+            expected = null;
+            return id;
+          }
+        } },
+      };
+    });
+    await page.goto("https://native-demo.test/");
+    const button = name => page.getByRole("button", { name, exact: true });
+    const open = button("Unlock sample vault");
+    const preview = button("Import sample");
+    const confirm = button("Add 1 note");
+    const source = page.getByRole("combobox", { name: "Sample source" });
+    const status = page.locator("#import-status");
+    const dialog = page.getByRole("dialog", { name: "Import a sample" });
+    await open.click();
+    for (const [width, key, name] of [[800, "one_password", "1Password"], [320, "bitwarden", "Bitwarden"]]) {
+      await page.setViewportSize({ width, height: 530 });
+      await preview.focus();
+      await page.keyboard.press("Enter");
+      await source.waitFor();
+      assert.equal(await source.evaluate(el => el === document.activeElement), true);
+      await source.selectOption(key);
+      await page.getByText("4 items · 1 eligible · 3 omitted").waitFor();
+      assert.equal(await dialog.getByRole("listitem").count(), 4);
+      assert.match(await dialog.textContent(), key === "bitwarden" ? /custom fields/ : /files/);
+      assert.doesNotMatch(await dialog.textContent(), /sample note|a{32}|b{32}/);
+      assert.equal(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth), true);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+      assert.equal(await page.evaluate(k => window.additions.includes(k), key), false);
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Tab");
+      assert.equal(await confirm.evaluate(el => el === document.activeElement), true);
+      await page.keyboard.press("Enter");
+      await page.getByRole("heading", { name: name + " sample note" }).waitFor();
+      const selected = page.locator('#items button[aria-pressed="true"]');
+      assert.equal(await selected.evaluate(el => el === document.activeElement), true);
+      assert.equal(await page.locator("#note-body").isHidden(), true);
+      await preview.click();
+      await source.selectOption(key);
+      await page.getByText(/Already added in this session/).waitFor();
+      assert.equal(await confirm.isDisabled(), true);
+      await button("Close").click();
+    }
+    assert.deepEqual(await page.evaluate(() => window.additions), ["one_password", "bitwarden"]);
+    await preview.click();
+    await status.waitFor();
+    await page.keyboard.press("Escape");
+    await open.waitFor();
+    assert.equal(await page.locator("#import-rows li").count(), 0);
+    assert.equal(await status.textContent(), "");
+    assert.doesNotMatch(await page.locator("body").textContent(), /sample note|Already added/);
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

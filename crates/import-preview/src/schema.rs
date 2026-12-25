@@ -15,7 +15,7 @@ const MAX_DEPTH: usize = 32;
 
 // Derived structs also accept positional arrays. The documented dictionaries
 // here are always JSON objects, including the nested account/vault/item lists.
-struct Object<T>(T);
+pub(super) struct Object<T>(pub(super) T);
 
 impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
@@ -244,7 +244,7 @@ fn has_entries<T>(values: Option<Vec<T>>) -> bool {
 
 /// The JSON decoder handles grammar. Preflight imposes the same nesting cap
 /// on skipped values as on those projected, ignoring brackets in JSON strings.
-fn check_depth(bytes: &[u8]) -> Result<(), E> {
+pub(super) fn check_depth(bytes: &[u8]) -> Result<(), E> {
     let (mut depth, mut in_string, mut escaped) = (0usize, false, false);
     for &byte in bytes {
         if in_string {
