@@ -202,6 +202,14 @@ python3 -B dev/package_native_demo.py \
 
 If you use a custom Cargo target directory, use its built executable for `--binary`. The helper requires an unused `.app` destination under the checkout's target directory. Open the resulting bundle in Finder.
 
+Before sharing a candidate for review, run the following read-only check on its executable on the build Mac. The same check works with the Local Vault executable.
+
+```sh
+python3 -B dev/check_native_home.py 'target/DeepHatch Native Demo.app/Contents/MacOS/deephatch-desktop'
+```
+
+Exit 1 means the file contains this user’s literal home path. Review build path remapping and recheck a fresh build. Exit 2 means the check could not run. Exit 0 covers only that byte sequence in the supplied file. Other paths, encodings, compressed data and other bundle files remain unchecked.
+
 The existing Ubuntu Desktop build job runs the native sample tests, the import host tests and the separate import wrapper tests and build. It fetches the locked Linux dependencies before running Cargo offline. The renderer controller tests run across the desktop matrix with synthetic IPC. The [sample CI checks](openspec/changes/offline-sample-ci/design.md) leave focus-dependent sample window tests to a logged-in desktop.
 
 ## Preview a synthetic import in the sample vault
