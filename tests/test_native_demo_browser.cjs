@@ -93,13 +93,50 @@ test("packaged renderer supports keyboard selection and clears the DOM on lock",
     await query.waitFor();
     await page.waitForFunction(() => document.activeElement?.id === "search");
     const filter = page.getByRole("combobox", { name: "Filter by type" });
-    await page.keyboard.press("Tab");
-    assert.equal(await filter.evaluate(el => document.activeElement === el), true);
+    const types = page.getByRole("group", { name: "Common item types" });
+    const shortcuts = [
+      ["all items", ""], ["logins", "sample_login"], ["cards", "card"],
+      ["identities", "identity"], ["notes", "secure_note"],
+    ].map(([name, value]) => ({
+      button: types.getByRole("button", { name: "Filter by " + name, exact: true }), value,
+    }));
+    const tabTo = async (target, key = "Tab") => {
+      await page.keyboard.press(key);
+      assert.equal(await target.evaluate(el => document.activeElement === el), true, String(target));
+    };
+    for (const { button, value } of shortcuts) {
+      await tabTo(button);
+      await page.keyboard.press("Space");
+      assert.equal(await filter.inputValue(), value);
+      assert.equal(await button.getAttribute("aria-pressed"), "true");
+      assert.equal(await types.getByRole("button", { pressed: true }).count(), 1);
+    }
+    await tabTo(filter);
+    for (const { button } of shortcuts.slice().reverse()) await tabTo(button, "Shift+Tab");
+    await tabTo(query, "Shift+Tab");
+
+    const checkCompactOrder = async () => {
+      assert.equal(await types.isHidden(), true);
+      await query.focus();
+      await tabTo(filter);
+      await tabTo(query, "Shift+Tab");
+    };
+    await page.keyboard.press("Control+k");
+    await checkCompactOrder();
+    await page.getByRole("button", { name: "Back to vault" }).click();
+    for (const scale of ["125", "150", "200", "100"]) {
+      await page.locator("#settings").click();
+      await page.locator("#scale").selectOption(scale);
+      await page.locator("#settings-close").click();
+      if (scale !== "100") await checkCompactOrder();
+    }
+    assert.equal(await types.isVisible(), true);
     const options = await filter.locator("option").allTextContents();
     assert.equal(options[0], "All types");
     assert.equal(options.length, 23);
     assert.deepEqual(options.slice(1).sort(), (await page.locator("#draft-kind option").allTextContents()).sort());
     await page.setViewportSize({ width: 320, height: 530 });
+    await checkCompactOrder();
     await filter.selectOption("sample_social_security_number");
     await page.getByText("No items of this type.").waitFor();
     assert.equal(await page.locator("#item-count").textContent(), "0");

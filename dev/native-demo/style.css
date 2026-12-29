@@ -236,7 +236,6 @@ body {
 .workspace-name { color: white; display: block; margin-bottom: .3rem; }
 .sidebar { display: flex; flex-direction: column; padding-inline: var(--gutter); }
 .hero {
-  order: -1;
   position: relative;
   isolation: isolate;
   padding-block: 1.6rem 1.2rem;
