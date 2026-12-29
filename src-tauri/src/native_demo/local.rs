@@ -251,6 +251,9 @@ pub(super) fn begin(invoke: Invoke, backend: Backend, generation: u64, focused: 
 }
 
 #[cfg(test)]
+mod windows;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use deephatch_core::vault_browse::BrowseItem;
