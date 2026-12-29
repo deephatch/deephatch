@@ -189,6 +189,35 @@ impl DemoState {
         self.generation.fetch_add(1, Ordering::Release);
     }
 
+    // Apply classified events under the same lock as synchronous replies.
+    // The caller schedules renderer clearing only after this method returns.
+    #[cfg(any(
+        all(test, feature = "native-local-host"),
+        all(
+            target_os = "macos",
+            any(feature = "mac-quick-access", feature = "native-local-host")
+        )
+    ))]
+    fn process_lifecycle(
+        &self,
+        signal: deephatch_core::vault_service::VaultLifecycleEvent<'_>,
+    ) -> bool {
+        use deephatch_core::vault_service::VaultLifecycleOutcome;
+
+        let Ok(mut owner) = self.owner.lock() else {
+            return true;
+        };
+        if matches!(
+            owner.vault.on_native_event(signal, &mut NoClipboard),
+            VaultLifecycleOutcome::Ignored
+        ) {
+            return false;
+        }
+        owner.session = None;
+        self.advance();
+        true
+    }
+
     fn owner_for(&self, generation: u64, command: Command) -> Option<MutexGuard<'_, DemoOwner>> {
         let owner = self.owner.lock().ok()?;
         // A queued lock can always remove authority. Its optional non-null

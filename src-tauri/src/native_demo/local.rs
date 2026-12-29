@@ -264,22 +264,28 @@ mod tests {
         .ok()
     }
 
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn power_signal_on_worker_revokes_inflight_unlock_before_renderer_delivery() {
-        use super::super::mac::process;
-        use nsworkspace::Event;
+    fn locking_events() -> [VaultLifecycleEvent<'static>; 4] {
+        use VaultLifecycleEvent::*;
+        [SessionLock, Suspend, Resume, Resume]
+    }
 
+    #[test]
+    fn native_worker_revokes_inflight_unlock_before_renderer_delivery() {
         let state = DemoState::default();
         state.owner.lock().unwrap().document_ready = true;
-        for event in [Event::DidSleep, Event::DidWake, Event::DidWake] {
+        for event in locking_events() {
             let pending = state.generation();
             assert!(state.reserve_unlock(pending, true));
-            assert!(!process(&state, Event::DidScreenSleep));
+            assert!(!state.process_lifecycle(VaultLifecycleEvent::DisplaySleep));
             assert_eq!(state.generation(), pending);
-            // No AppKit loop or renderer is running during this test.
+            // No application loop or renderer is running during this test.
             std::thread::scope(|scope| {
-                assert!(scope.spawn(|| process(&state, event)).join().unwrap());
+                assert!(
+                    scope
+                        .spawn(|| state.process_lifecycle(event))
+                        .join()
+                        .unwrap()
+                );
             });
             assert_ne!(state.generation(), pending);
             assert!(!state.reserve_unlock(state.generation(), true));
@@ -288,28 +294,57 @@ mod tests {
         }
     }
 
-    #[cfg(target_os = "macos")]
     #[test]
-    fn reply_and_wake_serialize_on_the_owner_and_stale_work_cannot_reenter() {
-        use super::super::mac::process;
-        use nsworkspace::Event;
+    fn reply_and_native_revocation_serialize_and_stale_work_cannot_reenter() {
+        let state = DemoState::default();
+        state.owner.lock().unwrap().document_ready = true;
+        for event in locking_events() {
+            let pending = state.generation();
+            assert!(state.reserve_unlock(pending, true));
+            assert!(!state.process_lifecycle(VaultLifecycleEvent::DisplaySleep));
+            let (reply, guard) = state.finish_local(pending, true, collection()).unwrap();
+            let before = state.generation();
+            assert!(state.owner.try_lock().is_err());
+            let token = reply["session"].as_str().unwrap();
+            let cancellation = guard.vault.permit().unwrap().cancellation();
+            std::thread::scope(|scope| {
+                let worker = scope.spawn(|| state.process_lifecycle(event));
+                drop(guard);
+                assert!(worker.join().unwrap());
+            });
+            assert!(cancellation.is_cancelled());
+            assert!(state.owner_for(before, Command::Reveal).is_none());
+            let mut owner = state.owner.lock().unwrap();
+            assert!(owner.session.is_none() && owner.vault.permit().is_none());
+            assert!(owner.search(token, "").is_none());
+            drop(owner);
+            let fresh = state.generation();
+            assert!(state.reserve_unlock(fresh, true));
+            let (_, mut owner) = state.finish_local(fresh, true, collection()).unwrap();
+            assert!(owner.search(token, "").is_none());
+            drop(owner);
+            assert!(state.owner_for(before, Command::Reveal).is_none());
+            assert!(state.process_lifecycle(VaultLifecycleEvent::Resume));
+        }
+    }
 
+    #[test]
+    fn display_sleep_alone_preserves_active_access_and_idle_deadline() {
         let state = DemoState::default();
         state.owner.lock().unwrap().document_ready = true;
         assert!(state.reserve_unlock(0, true));
-        assert!(!process(&state, Event::DidScreenSleep));
         let (reply, guard) = state.finish_local(0, true, collection()).unwrap();
         let before = state.generation();
-        assert!(state.owner.try_lock().is_err());
-        let token = reply["session"].as_str().unwrap();
-        std::thread::scope(|scope| {
-            let worker = scope.spawn(|| process(&state, Event::DidWake));
-            drop(guard);
-            assert!(worker.join().unwrap());
-        });
-        assert!(state.owner_for(before, Command::Reveal).is_none());
-        assert!(state.owner.lock().unwrap().search(token, "").is_none());
-        assert!(state.reserve_unlock(state.generation(), true));
+        let activity = guard.session.as_ref().unwrap().activity;
+        drop(guard);
+        assert!(!state.process_lifecycle(VaultLifecycleEvent::DisplaySleep));
+        let mut owner = state.owner_for(before, Command::Search).unwrap();
+        assert_eq!(owner.session.as_ref().unwrap().activity, activity);
+        assert!(
+            owner
+                .search(reply["session"].as_str().unwrap(), "")
+                .is_some()
+        );
     }
 
     #[test]

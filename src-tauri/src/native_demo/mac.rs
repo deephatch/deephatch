@@ -1,7 +1,7 @@
 //! Optional native-only Mac window activation and power notifications.
 use std::cell::RefCell;
 
-use deephatch_core::vault_service::{VaultLifecycleEvent, VaultLifecycleOutcome};
+use deephatch_core::vault_service::VaultLifecycleEvent;
 #[cfg(feature = "mac-quick-access")]
 use global_hotkey::{
     GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState,
@@ -12,7 +12,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 #[cfg(feature = "mac-quick-access")]
 use super::revoke;
-use super::{DemoState, LOCK_EVENT, MAIN_WINDOW_LABEL, NoClipboard};
+use super::{DemoState, LOCK_EVENT, MAIN_WINDOW_LABEL};
 
 thread_local! {
     // Both registrations belong to AppKit's main thread. Tauri already owns
@@ -70,18 +70,7 @@ pub(super) fn process(state: &DemoState, event: Event) -> bool {
         Event::DidScreenSleep => VaultLifecycleEvent::DisplaySleep,
         _ => return false,
     };
-    let Ok(mut owner) = state.owner.lock() else {
-        return true;
-    };
-    if matches!(
-        owner.vault.on_native_event(signal, &mut NoClipboard),
-        VaultLifecycleOutcome::Ignored
-    ) {
-        return false;
-    }
-    owner.session = None;
-    state.advance();
-    true
+    state.process_lifecycle(signal)
 }
 
 pub(super) fn observe_power(app: &AppHandle) -> std::io::Result<()> {

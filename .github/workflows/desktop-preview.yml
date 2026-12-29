@@ -51,6 +51,8 @@ jobs:
         run: cargo +1.100.1 test --manifest-path src-tauri/Cargo.toml --locked
       - name: Build and test desktop policy with shell smoke enabled
         run: cargo +1.100.1 test --manifest-path src-tauri/Cargo.toml --locked --features shell-smoke
+      - name: Test synthetic native lifecycle without a running desktop
+        run: cargo +1.100.1 test --manifest-path src-tauri/Cargo.toml --locked --lib --features native-local-host
       - name: Run the locked WebKitGTK preview on a virtual X11 display
         if: runner.os == 'Linux'
         env:

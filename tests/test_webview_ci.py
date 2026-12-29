@@ -37,6 +37,14 @@ class HostedWebviewTests(unittest.TestCase):
             re.IGNORECASE,
         ))
 
+    def test_synthetic_native_lifecycle_runs_on_every_desktop_target(self):
+        _, tail = WORKFLOW.split("      - name: Test synthetic native lifecycle without a running desktop\n")
+        step = tail.split("      - name: ", 1)[0]
+        self.assertEqual(step.strip(), (
+            "run: cargo +1.100.1 test --manifest-path src-tauri/Cargo.toml "
+            "--locked --lib --features native-local-host"
+        ))
+
     def test_gnome_probe_has_private_home_bus_and_display(self):
         _, tail = WORKFLOW.split("sudo apt-get install -y --no-install-recommends gnome-shell", 1)
         step = tail.split("      - name: Run the locked WebView2", 1)[0]
