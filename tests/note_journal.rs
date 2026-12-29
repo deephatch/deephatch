@@ -116,6 +116,45 @@ fn restart_boundary() {
 }
 
 #[test]
+fn repeated_reopen_requires_current_case_and_never_replays_save() {
+    let f = Fixture::new();
+    let g = unlocked();
+    let p = g.permit().unwrap();
+    let s = Selection {
+        session: &p,
+        id: "example",
+        generation: 1,
+    };
+    let mut saves = 0;
+    let mut save = |_: Dispatch<'_>| saves += 1;
+    let mut e = Editor::initialize(&f.path()).unwrap();
+    assert!(e.begin(s, note("base", "old")) && e.change(s, "changed"));
+    save(e.dispatch(s).unwrap());
+    drop(e); // Interrupted before the fake save returned any acknowledgement.
+
+    let previous = Editor::reopen(&f.path()).unwrap().pending_case().unwrap();
+    let mut e = Editor::reopen(&f.path()).unwrap();
+    assert!(!e.resolve(&p, &previous, Resolution::ConfirmedNoCommit));
+    assert!(fs::read(f.marker()).unwrap() == b"P");
+    assert!(!e.begin(s, note("base", "old")));
+    if let Some(request) = e.dispatch(s) {
+        save(request);
+    }
+    let current = e.pending_case().unwrap();
+    assert!(e.resolve(&p, &current, Resolution::ConfirmedNoCommit));
+    drop(e);
+
+    let mut e = Editor::reopen(&f.path()).unwrap();
+    assert!(!e.unresolved() && e.pending_case().is_none());
+    assert!(e.draft(s).is_none() && e.begin(s, note("base", "old")));
+    if let Some(request) = e.dispatch(s) {
+        save(request);
+    }
+    assert_eq!(saves, 1);
+    assert!(fs::read(f.marker()).unwrap() == b"I");
+}
+
+#[test]
 fn only_matching_completion_clears_newer_attempt() {
     let f = Fixture::new();
     let g = unlocked();
