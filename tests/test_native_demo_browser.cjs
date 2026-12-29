@@ -67,7 +67,10 @@ test("packaged renderer supports keyboard selection and clears the DOM on lock",
             if (ipc.holdReveal) await new Promise(resolve => { resolveReveal = resolve; });
             return detail;
           }
-          if (command === "demo_lock") selected = null;
+          if (command === "demo_lock") {
+            selected = null;
+            if (ipc.holdLock) await new Promise((_, reject) => { ipc.failLock = () => reject(new Error()); });
+          }
         } },
       };
     });
@@ -246,6 +249,34 @@ test("packaged renderer supports keyboard selection and clears the DOM on lock",
     assert.equal(await page.locator("#settings-dialog").isHidden(), true);
     await open.waitFor();
     assert.doesNotMatch(await page.locator("body").textContent(), /Sample card|Shared title/);
+
+    await open.click();
+    await query.waitFor();
+    await page.keyboard.press("Control+k");
+    await query.fill("shared");
+    await south.click();
+    await reveal.click();
+    await page.getByText("Synthetic detail for synthetic-note-south", { exact: true }).waitFor();
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.evaluate(() => { window.fixture.holdLock = true; });
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => typeof window.fixture.failLock === "function");
+    assert.equal(await focused.getAttribute("id"), "gate-status");
+    assert.equal(await focused.innerText(), "Locking…");
+    assert.equal(await open.isDisabled(), true);
+    assert.equal(await page.locator("#search").inputValue(), "");
+    assert.equal(await page.locator("html").getAttribute("data-view"), "vault");
+    assert.doesNotMatch(await page.locator("body").textContent(), /Shared title|Synthetic detail/);
+    await page.evaluate(() => window.fixture.failLock());
+    await page.getByText("Native lock could not be confirmed. Close and reopen this window.").waitFor();
+    assert.equal(await focused.getAttribute("id"), "gate-status");
+    assert.equal(await open.isDisabled(), true);
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Control+k");
+    assert.equal(await page.locator("#workspace").isHidden(), true);
+    assert.equal(await focused.getAttribute("id"), "gate-status");
+    await page.keyboard.press("Shift+Tab");
+    assert.equal(await focused.getAttribute("id"), "settings");
     assert.deepEqual(unexpectedRequests, []);
     assert.deepEqual(errors, []);
   } finally {
