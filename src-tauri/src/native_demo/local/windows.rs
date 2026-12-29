@@ -2,41 +2,9 @@
 use super::{Command, DemoState, VaultLifecycleEvent};
 use deephatch_core::vault_browse::{BrowseCollection, BrowseItem};
 
-// WinUser.h values, also present in the locked windows-sys 0.61.2 bindings.
-const WM_WTSSESSION_CHANGE: u32 = 0x02b1;
-const WTS_SESSION_LOCK: usize = 0x7;
-const WM_POWERBROADCAST: u32 = 0x0218;
-const PBT_APMSUSPEND: usize = 0x4;
-const PBT_APMRESUMECRITICAL: usize = 0x6;
-const PBT_APMRESUMESUSPEND: usize = 0x7;
-const PBT_APMRESUMESTANDBY: usize = 0x8;
-const PBT_APMRESUMEAUTOMATIC: usize = 0x12;
-
-fn classify(
-    current_session: u32,
-    message: u32,
-    wparam: usize,
-    lparam: isize,
-) -> Option<VaultLifecycleEvent<'static>> {
-    use VaultLifecycleEvent::*;
-    match (message, wparam) {
-        (WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK)
-            if u32::try_from(lparam as usize) == Ok(current_session) =>
-        {
-            Some(SessionLock)
-        }
-        (WM_POWERBROADCAST, PBT_APMSUSPEND) => Some(Suspend),
-        (
-            WM_POWERBROADCAST,
-            PBT_APMRESUMECRITICAL
-            | PBT_APMRESUMESUSPEND
-            | PBT_APMRESUMESTANDBY
-            | PBT_APMRESUMEAUTOMATIC,
-        ) => Some(Resume),
-        // Never dereference an LPARAM, including a power setting payload.
-        _ => None,
-    }
-}
+#[path = "win_messages.rs"]
+mod messages;
+use messages::*;
 
 const CURRENT: u32 = 42;
 

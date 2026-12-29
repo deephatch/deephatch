@@ -49,6 +49,19 @@ class HostedWebviewTests(unittest.TestCase):
         # An unquoted Rust test filter ending in :: prevents any job from starting.
         self.assertNotRegex(WORKFLOW, r"(?m)^[ \t]*run:[ \t]+.*:[ \t]*$")
 
+    def test_win32_listener_is_an_isolated_windows_test_only(self):
+        _, tail = WORKFLOW.split("      - name: Check isolated Windows session notifications\n")
+        self.assertEqual(tail.split("      - name: ", 1)[0].strip(), (
+            "if: runner.os == 'Windows'\n"
+            "        timeout-minutes: 3\n"
+            "        run: cargo +1.100.1 test --manifest-path dev/windows-session/Cargo.toml "
+            "--locked --features native-proof --test session"
+        ))
+        for filename in ("src-tauri/Cargo.toml", "src-tauri/native-live/Cargo.toml"):
+            manifest = (Path(__file__).resolve().parents[1] / filename).read_text()
+            self.assertNotIn("windows-session", manifest)
+            self.assertIn('unsafe_code = "forbid"', manifest)
+
     def test_gnome_observer_is_tested_without_a_bus(self):
         _, tail = WORKFLOW.split("      - name: Test GNOME event decoding and revocation without connecting to logind\n")
         self.assertEqual(tail.split("      - name: ", 1)[0].strip(), (

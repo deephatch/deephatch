@@ -53,6 +53,10 @@ jobs:
         run: cargo +1.100.1 test --manifest-path src-tauri/Cargo.toml --locked --features shell-smoke
       - name: Test synthetic native lifecycle without a running desktop
         run: cargo +1.100.1 test --manifest-path src-tauri/Cargo.toml --locked --lib --features native-local-host
+      - name: Check isolated Windows session notifications
+        if: runner.os == 'Windows'
+        timeout-minutes: 3
+        run: cargo +1.100.1 test --manifest-path dev/windows-session/Cargo.toml --locked --features native-proof --test session
       - name: Test GNOME event decoding and revocation without connecting to logind
         if: runner.os == 'Linux'
         run: 'cargo +1.100.1 test --manifest-path src-tauri/Cargo.toml --locked --lib --features gnome-session native_demo::gnome::'
