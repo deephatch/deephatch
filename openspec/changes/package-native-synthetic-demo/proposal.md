@@ -15,3 +15,7 @@ The default locked shell and the standalone browser demo exercise separate piece
 ### New capabilities
 
 - `native-synthetic-demo` describes the packaged development demo and its session boundary.
+
+## Private packaging diagnostics
+
+For [#4](https://github.com/deephatch/deephatch/issues/4), keep local paths out of wrapper diagnostics and add a separate read-only candidate check for the local home directory.

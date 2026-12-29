@@ -8,3 +8,5 @@
 - [ ] 6. Verify physical macOS sleep and wake delivery.
 - [x] 7. Verify keyboard focus, status, selection and masking in Chromium’s accessibility tree with synthetic local IPC.
 - [ ] 8. Check the packaged WebView with a screen reader, including spoken status and focus changes.
+- [x] 9. Exercise path-free wrapper output, captured signing diagnostics and failed-bundle cleanup with synthetic inputs.
+- [x] 10. Check literal home path presence, absence, input refusal and chunk boundaries without executing a candidate.

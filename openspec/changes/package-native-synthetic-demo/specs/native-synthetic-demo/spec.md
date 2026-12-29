@@ -40,3 +40,17 @@ The shared renderer in local preview mode SHALL expose keyboard focus, control n
 - **WHEN** the user navigates equal titles, selects a result and reveals its note
 - **THEN** the result exposes its title, kind, identifier and pressed state, and the reveal control exposes its expanded state
 - **AND** a timeout while the window is active restores focus to the password field with the lock reason and removes all result and detail content from the accessibility tree
+
+### Requirement: Keep private packaging diagnostics bounded
+
+The developer wrapper SHALL omit supplied paths, raw errors and signing tool output from its CLI diagnostics while retaining signature verification.
+
+#### Scenario: Signing or verification fails
+
+- **WHEN** ad hoc signing or subsequent verification fails
+- **THEN** the wrapper removes the new bundle and reports fixed failure guidance without disclosing paths
+
+#### Scenario: Inspect one candidate before review
+
+- **WHEN** the operator separately checks an executable for the current local home path
+- **THEN** the read-only check distinguishes a literal match, absence and unavailable evidence without printing that path
