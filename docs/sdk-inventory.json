@@ -325,7 +325,7 @@
   "profiles": {
     "default": {
       "feature": null,
-      "lock_lf_sha256": "bc73f2509afc9de1c1a511659e90ef3b3bd116c46d608a735eb9980a3eb79dfb",
+      "lock_lf_sha256": "369368d05a155e06a3f84c5ea2ea7d5cb113d65a82aa71bccd01e45ab27f8884",
       "manifest": "src-tauri/Cargo.toml"
     },
     "live": {

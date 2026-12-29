@@ -42,6 +42,9 @@ mod smoke;
 ))]
 mod mac;
 
+#[cfg(all(target_os = "linux", feature = "gnome-session"))]
+mod gnome;
+
 #[cfg(feature = "native-local-host")]
 mod local;
 #[cfg(feature = "native-local-host")]
@@ -193,6 +196,7 @@ impl DemoState {
     // The caller schedules renderer clearing only after this method returns.
     #[cfg(any(
         all(test, feature = "native-local-host"),
+        all(target_os = "linux", feature = "gnome-session"),
         all(
             target_os = "macos",
             any(feature = "mac-quick-access", feature = "native-local-host")
@@ -583,6 +587,11 @@ fn handle_invoke(invoke: Invoke) -> bool {
                 local::begin(invoke, backend, generation, focused);
                 return;
             }
+            #[cfg(all(target_os = "linux", feature = "gnome-session"))]
+            if !matches!(command, Command::Lock) && !gnome::allows(caller.app_handle()) {
+                invoke.resolver.reject(DENIED);
+                return;
+            }
             let Some(mut owner) = state.owner_for(generation, command) else {
                 invoke.resolver.reject(DENIED);
                 return;
@@ -720,6 +729,8 @@ fn launch(state: DemoState, context: tauri::Context<tauri::Wry>) -> tauri::Resul
                 any(feature = "mac-quick-access", feature = "native-local-host")
             ))]
             mac::observe_power(app.handle())?;
+            #[cfg(all(target_os = "linux", feature = "gnome-session"))]
+            gnome::observe(app.handle())?;
             #[cfg(all(target_os = "macos", feature = "mac-quick-access"))]
             let window = {
                 let label = mac::install_shortcut(app.handle());
