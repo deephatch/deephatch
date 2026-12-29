@@ -254,3 +254,129 @@ fn removed_marker_before_dispatch_or_confirmation_blocks() {
         assert!(Editor::reopen(&f.path()).is_err());
     }
 }
+
+// Serial, inert fixture. The editor only receives an exit with no save reply.
+// Run a new store process per request and keep the parent as an independent
+// observer. The journal's pending byte cannot establish who wrote the winner.
+#[test]
+fn cold_editor_and_store_after_lost_commit_reply() {
+    use std::io::Write;
+    use std::path::Path;
+
+    const BEFORE: &str = "left:1:unchanged\nexample:base:old\nright:2:unrelated\n";
+    const AFTER: &str = "left:1:unchanged\nexample:next:changed\nright:2:unrelated\n";
+    const LOST: i32 = 61;
+    const CONFLICT: i32 = 62;
+    const BLOCKED: i32 = 63;
+    let run = |root: &Path, mode: &str| {
+        Command::new(env::current_exe().unwrap())
+            .current_dir(root)
+            .args([
+                "--exact",
+                "cold_editor_and_store_after_lost_commit_reply",
+                "--skip",
+                "__cold_child",
+                "--skip",
+                mode,
+            ])
+            .status()
+            .unwrap()
+            .code()
+            .unwrap()
+    };
+    if env::args().any(|a| a == "__cold_child") {
+        let root = env::current_dir().unwrap();
+        assert_eq!(
+            root.parent().unwrap(),
+            env::temp_dir().canonicalize().unwrap()
+        );
+        assert!(
+            root.file_name()
+                .unwrap()
+                .as_encoded_bytes()
+                .starts_with(b"note-journal-")
+        );
+        assert_eq!(root.metadata().unwrap().permissions().mode() & 0o777, 0o700);
+        let guard = root.join("guard");
+        if env::args().any(|a| a == "__store") {
+            assert_eq!(fs::read(guard.join("state")).unwrap(), b"P");
+            let request = fs::read_to_string("request").unwrap();
+            let fields: Vec<_> = request.split(':').collect();
+            assert_eq!(fields.len(), 3);
+            let rows = fs::read_to_string("rows").unwrap();
+            let mut records: Vec<_> = rows.lines().map(String::from).collect();
+            let target = records
+                .iter_mut()
+                .find(|row| row.split(':').next() == Some(fields[0]))
+                .unwrap();
+            let mut attempts = fs::OpenOptions::new()
+                .append(true)
+                .open("attempts")
+                .unwrap();
+            writeln!(attempts, "{request}").unwrap();
+            if target.split(':').nth(1) != Some(fields[1]) {
+                process::exit(CONFLICT);
+            }
+            *target = format!("{}:next:{}", fields[0], fields[2]);
+            let mut replacement = fs::File::create_new("replacement").unwrap();
+            writeln!(replacement, "{}", records.join("\n")).unwrap();
+            replacement.sync_all().unwrap();
+            fs::rename("replacement", "rows").unwrap();
+            process::exit(LOST);
+        }
+
+        let gate = unlocked();
+        let permit = gate.permit().unwrap();
+        let selection = Selection {
+            session: &permit,
+            id: "example",
+            generation: 1,
+        };
+        let mut editor = Editor::reopen(&guard).unwrap();
+        if env::args().any(|a| a == "__editor") {
+            assert!(editor.begin(selection, note("base", "old")));
+            assert!(editor.change(selection, "changed"));
+            let save = editor.dispatch(selection).unwrap();
+            let mut request = fs::File::create_new("request").unwrap();
+            write!(
+                request,
+                "{}:{}:{}",
+                save.id, save.expected_revision, save.body
+            )
+            .unwrap();
+            drop(request);
+            assert_eq!(run(&root, "__store"), LOST);
+            process::exit(LOST);
+        }
+        assert!(env::args().any(|a| a == "__reopen"));
+        assert_eq!(fs::read_to_string("rows").unwrap(), AFTER);
+        assert!(editor.unresolved() && editor.pending_case().is_some());
+        assert!(editor.draft(selection).is_none());
+        for snapshot in [note("base", "old"), note("next", "changed")] {
+            assert!(!editor.begin(selection, snapshot));
+            assert!(!editor.change(selection, "retry"));
+            assert!(editor.dispatch(selection).is_none());
+        }
+        process::exit(BLOCKED);
+    }
+
+    let _exclusive = PROCESS_CREATION.write().unwrap();
+    let f = Fixture::new();
+    drop(Editor::initialize(&f.path()).unwrap());
+    fs::write(f.0.join("rows"), BEFORE).unwrap();
+    fs::write(f.0.join("attempts"), "").unwrap();
+    assert_eq!(run(&f.0, "__editor"), LOST);
+    assert_eq!(fs::read_to_string(f.0.join("rows")).unwrap(), AFTER);
+    // A separate writer captured the old revision before the first commit.
+    fs::write(f.0.join("request"), "example:base:competing").unwrap();
+    assert_eq!(run(&f.0, "__store"), CONFLICT);
+    for _ in 0..2 {
+        assert_eq!(run(&f.0, "__reopen"), BLOCKED);
+        assert_eq!(fs::read(f.marker()).unwrap(), b"P");
+        assert_eq!(fs::read_to_string(f.0.join("rows")).unwrap(), AFTER);
+        assert_eq!(
+            fs::read_to_string(f.0.join("attempts")).unwrap(),
+            "example:base:changed\nexample:base:competing\n"
+        );
+    }
+}
