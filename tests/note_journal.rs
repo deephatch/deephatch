@@ -5,7 +5,13 @@ use std::{
     os::unix::fs::{DirBuilderExt, PermissionsExt, symlink},
     path::PathBuf,
     process::{self, Command},
+    sync::RwLock,
 };
+
+// A child can briefly inherit another test's locked file before exec, even
+// with close-on-exec. Keep process creation outside sibling journal lifetimes.
+// Non-spawning cases still run concurrently and test real nonblocking locks.
+static PROCESS_CREATION: RwLock<()> = RwLock::new(());
 
 struct Fixture(PathBuf);
 impl Fixture {
@@ -88,6 +94,7 @@ fn restart_boundary() {
     }
     let f = Fixture::new();
     drop(Editor::initialize(&f.path()).unwrap());
+    let spawning = PROCESS_CREATION.write().unwrap();
     for (mode, code) in [
         ("__success", 43),
         ("__dispatch", 41),
@@ -107,6 +114,7 @@ fn restart_boundary() {
             .unwrap();
         assert_eq!(status.code(), Some(code));
     }
+    drop(spawning);
     let mut e = Editor::reopen(&f.path()).unwrap();
     assert!(e.unresolved() && e.draft(s).is_none());
     let case = e.pending_case().unwrap();
@@ -117,6 +125,7 @@ fn restart_boundary() {
 
 #[test]
 fn repeated_reopen_requires_current_case_and_never_replays_save() {
+    let _no_spawn = PROCESS_CREATION.read().unwrap();
     let f = Fixture::new();
     let g = unlocked();
     let p = g.permit().unwrap();
@@ -156,6 +165,7 @@ fn repeated_reopen_requires_current_case_and_never_replays_save() {
 
 #[test]
 fn only_matching_completion_clears_newer_attempt() {
+    let _no_spawn = PROCESS_CREATION.read().unwrap();
     let f = Fixture::new();
     let g = unlocked();
     let p = g.permit().unwrap();
@@ -189,6 +199,7 @@ fn only_matching_completion_clears_newer_attempt() {
 
 #[test]
 fn absent_corrupt_or_exposed_state_never_initializes_on_open() {
+    let _no_spawn = PROCESS_CREATION.read().unwrap();
     let f = Fixture::new();
     assert!(Editor::reopen(&f.path()).is_err());
     drop(Editor::initialize(&f.path()).unwrap());
@@ -218,6 +229,7 @@ fn absent_corrupt_or_exposed_state_never_initializes_on_open() {
 
 #[test]
 fn removed_marker_before_dispatch_or_confirmation_blocks() {
+    let _no_spawn = PROCESS_CREATION.read().unwrap();
     let g = unlocked();
     let p = g.permit().unwrap();
     let s = Selection {
