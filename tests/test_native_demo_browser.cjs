@@ -43,10 +43,19 @@ test("packaged renderer supports keyboard selection and clears the DOM on lock",
       ];
       let selected;
       let resolveReveal;
-      const ipc = window.fixture = { holdReveal: false, release: () => resolveReveal?.() };
+      const ipc = window.fixture = { commands: [], holdReveal: false, release: () => resolveReveal?.() };
+      // Replace both Web APIs before the app loads. Never touch a real clipboard.
+      ipc.clipboard = [];
+      const blocked = method => () => { ipc.clipboard.push(method); return false; };
+      Object.defineProperty(navigator, "clipboard", { value: {
+        read: blocked("read"), readText: blocked("readText"),
+        write: blocked("write"), writeText: blocked("writeText"),
+      } });
+      document.execCommand = blocked("execCommand");
       window.__TAURI__ = {
         event: { listen: async () => {} },
         core: { async invoke(command, fields) {
+          ipc.commands.push(command);
           if (command === "demo_unlock") return { session: "synthetic-session" };
           if (command === "demo_search") {
             return rows.filter(row => row.title.toLowerCase().includes(fields.query.toLowerCase()));
@@ -81,6 +90,25 @@ test("packaged renderer supports keyboard selection and clears the DOM on lock",
     const focused = page.locator(":focus");
     const reveal = page.getByRole("button", { name: "Reveal note" });
     const list = page.getByRole("list", { name: "Vault items" });
+    // Only exercise app handlers. Native menu actions and manual text selection
+    // are separate from Quick Access and must not touch the host in this test.
+    async function checkCopyGestures(target) {
+      const observed = await target.evaluate(async element => {
+        const start = window.fixture.commands.length;
+        for (const modifier of ["metaKey", "ctrlKey"]) {
+          document.activeElement.dispatchEvent(new KeyboardEvent("keydown", {
+            key: "c", code: "KeyC", [modifier]: true, bubbles: true, cancelable: true,
+          }));
+        }
+        element.dispatchEvent(new MouseEvent("contextmenu", { button: 2, bubbles: true, cancelable: true }));
+        const clipboardData = new DataTransfer();
+        element.dispatchEvent(new ClipboardEvent("copy", { clipboardData, bubbles: true, cancelable: true }));
+        await new Promise(resolve => setTimeout(resolve, 0));
+        return { commands: window.fixture.commands.slice(start), types: [...clipboardData.types] };
+      });
+      assert.deepEqual(observed, { commands: [], types: [] });
+      assert.deepEqual(await page.evaluate(() => window.fixture.clipboard), []);
+    }
     await open.waitFor();
     await page.waitForFunction(() => document.activeElement?.id === "unlock");
     await page.locator("#settings").click();
@@ -236,11 +264,18 @@ test("packaged renderer supports keyboard selection and clears the DOM on lock",
     await page.keyboard.press("ArrowDown");
     await page.keyboard.press("Enter");
     await page.waitForFunction(() => document.activeElement.id === "detail");
+    await checkCopyGestures(page.locator("#detail"));
+    assert.equal(await page.locator("#note-body").textContent(), "");
     await page.keyboard.press("ArrowUp");
     assert.equal(await focused.getAttribute("data-item"), "synthetic-note-south");
     await reveal.click();
     await page.getByText("Synthetic detail for synthetic-note-south", { exact: true }).waitFor();
+    const body = page.locator("#note-body");
+    await body.evaluate(node => window.getSelection().selectAllChildren(node));
+    assert.equal(await page.evaluate(() => window.getSelection().toString()), "Synthetic detail for synthetic-note-south");
+    await checkCopyGestures(body);
     await page.getByRole("button", { name: "View in vault" }).click();
+    assert.equal(await page.evaluate(() => window.getSelection().toString()), "");
     assert.equal(await focused.getAttribute("data-item"), "synthetic-note-south");
     assert.equal(await page.locator("#items [data-item=synthetic-note-south] + #detail").count(), 1);
     assert.equal(await page.locator("#note-body").textContent(), "");
@@ -258,11 +293,15 @@ test("packaged renderer supports keyboard selection and clears the DOM on lock",
     await reveal.click();
     await page.getByText("Synthetic detail for synthetic-note-south", { exact: true }).waitFor();
     await page.setViewportSize({ width: 320, height: 568 });
+    await body.evaluate(node => window.getSelection().selectAllChildren(node));
+    assert.equal(await page.evaluate(() => window.getSelection().toString()), "Synthetic detail for synthetic-note-south");
     await page.evaluate(() => { window.fixture.holdLock = true; });
     await page.keyboard.press("Escape");
     await page.waitForFunction(() => typeof window.fixture.failLock === "function");
     assert.equal(await focused.getAttribute("id"), "gate-status");
     assert.equal(await focused.innerText(), "Locking…");
+    assert.equal(await page.evaluate(() => window.getSelection().toString()), "");
+    await checkCopyGestures(focused);
     assert.equal(await open.isDisabled(), true);
     assert.equal(await page.locator("#search").inputValue(), "");
     assert.equal(await page.locator("html").getAttribute("data-view"), "vault");
@@ -277,6 +316,9 @@ test("packaged renderer supports keyboard selection and clears the DOM on lock",
     assert.equal(await focused.getAttribute("id"), "gate-status");
     await page.keyboard.press("Shift+Tab");
     assert.equal(await focused.getAttribute("id"), "settings");
+    await checkCopyGestures(focused);
+    assert.deepEqual(await page.evaluate(() => [...new Set(window.fixture.commands)].sort()),
+      ["demo_lock", "demo_reveal", "demo_search", "demo_select", "demo_unlock"]);
     assert.deepEqual(unexpectedRequests, []);
     assert.deepEqual(errors, []);
   } finally {
