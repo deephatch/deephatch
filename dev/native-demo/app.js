@@ -1460,7 +1460,10 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
     }),
     focus(id) {
       if (doc.hidden || !doc.hasFocus()) return;
-      (id === "unlock" && password ? password : element(id)).focus();
+      const target = id === "unlock" && password ? password : element(id);
+      // Pending and unconfirmed locks must keep both unlock controls disabled.
+      if (id === "unlock" && target.disabled) element("gate-status").focus();
+      else target.focus();
     },
     focusItem,
     render(state, { connected, connecting, locking }) {
