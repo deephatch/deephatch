@@ -23,3 +23,17 @@ The inventory SHALL represent declared Cargo metadata only.
 
 - **WHEN** an optional dependency appears in a review path
 - **THEN** the documented verification procedure distinguishes metadata from the active normal and build dependency tree
+
+### Requirement: Compare Mac Quick Access notice evidence
+
+The separate developer check SHALL compare the locked offline Apple Silicon Quick Access normal and build graph with the pinned external notice index without publishing private paths or documents.
+
+#### Scenario: Existing evidence matches
+
+- **WHEN** the active packages, recorded inputs and referenced documents match
+- **THEN** the check reports aggregate counts including outstanding gaps without authorizing distribution
+
+#### Scenario: Evidence changed or missing
+
+- **WHEN** a package differs, a referenced document changes or a required input is unavailable
+- **THEN** the check exits unsuccessfully with a fixed diagnostic
