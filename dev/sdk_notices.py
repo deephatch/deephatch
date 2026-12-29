@@ -15,7 +15,7 @@ ROOT, FEATURE = inv.PROFILES["quick"]
 TARGET = inv.TARGETS["mac"]
 MANIFEST = inv.LOCAL[ROOT]
 # Updating the packet requires separate review of its index and evidence.
-INDEX_SHA256 = "00127a766d06f4c9415662d5f16ca5602e92e3c46f677acefc5c254bb9d70aa4"
+INDEX_SHA256 = "938e1cd87ec70f9778609d38e1e34c865182f66a4fae193fedd817213c657815"
 
 
 def active_packages():
