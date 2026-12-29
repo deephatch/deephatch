@@ -98,6 +98,18 @@
         </div>
       </nav>
       <section class="sidebar" aria-labelledby="items-heading">
+        <div class="hero">
+          <h1 id="items-heading"><span class="ledger-name">Vault items</span><span class="quick-name">Quick Access</span></h1>
+          <div class="search-field">
+            <label class="sr-only" for="search">Search item titles</label>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+            <span id="search-guidance" class="sr-only">Use Down Arrow to move to results, Up and Down Arrows to navigate, and Enter to select. Press Escape to lock.</span>
+            <input id="search" aria-describedby="search-guidance" type="search" placeholder="Search titles" autocomplete="off" spellcheck="false">
+            <button id="clear-search" class="button" type="button" aria-label="Clear search" hidden>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
+            </button>
+          </div>
+        </div>
         <div id="type-shortcuts" role="group" aria-label="Common item types" hidden>
           <button class="button" type="button" data-filter="" aria-label="Filter by all items" aria-pressed="false">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 8l10-5 10 5-10 5ZM2 12l10 5 10-5M2 16l10 5 10-5"/></svg>All items
@@ -114,18 +126,6 @@
           <button class="button" type="button" data-filter="secure_note" aria-label="Filter by notes" aria-pressed="false">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 2h14v20H5ZM9 7h6M9 11h6M9 15h3"/></svg>Notes
           </button>
-        </div>
-        <div class="hero">
-          <h1 id="items-heading"><span class="ledger-name">Vault items</span><span class="quick-name">Quick Access</span></h1>
-          <div class="search-field">
-            <label class="sr-only" for="search">Search item titles</label>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
-            <span id="search-guidance" class="sr-only">Use Down Arrow to move to results, Up and Down Arrows to navigate, and Enter to select. Press Escape to lock.</span>
-            <input id="search" aria-describedby="search-guidance" type="search" placeholder="Search titles" autocomplete="off" spellcheck="false">
-            <button id="clear-search" class="button" type="button" aria-label="Clear search" hidden>
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
-            </button>
-          </div>
         </div>
         <div class="sidebar-heading">
           <span class="result-count" aria-hidden="true">Items <span id="item-count"></span></span>
