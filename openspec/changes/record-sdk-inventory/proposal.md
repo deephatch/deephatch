@@ -19,3 +19,7 @@
 ## Impact
 
 This adds development evidence only. Product dependencies and distribution gates remain unchanged.
+
+## Mac Quick Access follow-up
+
+Compare one active normal and build dependency tree against an external, pinned notice index. Keep the private evidence outside the repository and use synthetic packets in CI.

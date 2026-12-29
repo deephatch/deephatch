@@ -8,3 +8,8 @@
 
 - [ ] 2.1 Verify packaged dependencies, notices and source materials before owner distribution review.
 - [ ] 2.2 Keep advisory and native runtime evidence current on each target.
+
+## 3. Mac Quick Access pilot
+
+- [x] 3.1 Compare the active graph with the pinned external notice packet and report aggregate counts including gaps.
+- [x] 3.2 Test missing or changed documents, dependencies and input evidence offline with synthetic fixtures.

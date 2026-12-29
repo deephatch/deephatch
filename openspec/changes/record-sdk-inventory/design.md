@@ -45,3 +45,16 @@ At the [fork pin](../pin-sdk-time-fork/design.md), all nine active trees exclude
 ## Review still required
 
 The 23 SDK packages declare `GPL-3.0-only OR LicenseRef-Bitwarden-SDK`. Five registry packages declare MPL-2.0 across the nine projections. The Linux projections also include target-lexicon under `Apache-2.0 WITH LLVM-exception`. Both live-mac and quick-mac use [deephatch-nsworkspace](../../../vendor/nsworkspace-0.2.0/README.md), counted as local because Cargo resolves it by path. Its upstream MIT notice is retained. Only quick-mac adds global-hotkey. These statements describe manifest declarations. Review actual license texts, third-party notices, corresponding source materials, packaged resources, native libraries and the final artifact separately. The [open qualification gates](../../../KNOWN_ISSUES.md) remain in effect.
+
+## Compare the Mac Quick Access notice packet
+
+Use Python 3.11 or newer on Apple Silicon macOS with a populated offline Cargo cache. Keep the external packet outside the checkout. Set `NOTICE_PACKET` to its directory, then run from the repository root.
+
+```sh
+python3 -B -m dev.sdk_notices "$NOTICE_PACKET"
+python3 -B -m unittest discover -s tests -p test_sdk_notices.py -v
+```
+
+The first command checks the pinned index, exact inventory and lockfile bytes, the resolved metadata fingerprint and the active normal and build graph. It compares the source and declaration for each package, registry checksums from the lockfile, local license bytes and every referenced document. It does not execute packet scripts or verify unrelated files. Exit 1 means evidence changed or was unavailable. Investigate before reviewing a replacement index. The tests use synthetic inputs only.
+
+A match means the same evidence still covers the same graph. The 436 active packages include one standalone document gap with an embedded header, 16 with upstream-only evidence and 23 with SDK root documents. The 19 metadata-only packages are outside this comparison. Artifact inspection, corresponding source and distribution review remain open under [#4](https://github.com/deephatch/deephatch/issues/4).
