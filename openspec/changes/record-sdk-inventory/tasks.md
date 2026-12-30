@@ -13,3 +13,8 @@
 
 - [x] 3.1 Compare the active graph with the pinned external notice packet and report aggregate counts including gaps.
 - [x] 3.2 Test missing or changed documents, dependencies and input evidence offline with synthetic fixtures.
+
+## 4. Mac Quick Access source comparison
+
+- [x] 4.1 Check cached archives, unpacked members, packaged documents and SDK tracked contents offline.
+- [x] 4.2 Exercise changed archives and files, unsafe paths, missing manifests, document mismatches and fixed diagnostics.
