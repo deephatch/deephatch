@@ -58,3 +58,18 @@ python3 -B -m unittest discover -s tests -p test_sdk_notices.py -v
 The first command checks the pinned index, exact inventory and lockfile bytes, the resolved metadata fingerprint and the active normal and build graph. It compares the source and declaration for each package, registry checksums from the lockfile, local license bytes and every referenced document. It does not execute packet scripts or verify unrelated files. Exit 1 means evidence changed or was unavailable. Investigate before reviewing a replacement index. The tests use synthetic inputs only.
 
 A match means the same evidence still covers the same graph. The 436 active packages include one standalone document gap with an embedded header, 16 with upstream-only evidence and 23 with SDK root documents. The 19 metadata-only packages are outside this comparison. Artifact inspection, corresponding source and distribution review remain open under [#4](https://github.com/deephatch/deephatch/issues/4).
+
+## Compare local Mac Quick Access sources
+
+With the same trusted packet and a quiet Apple Silicon Mac Cargo cache, run:
+
+```sh
+python3 -B -m dev.sdk_sources "$NOTICE_PACKET"
+python3 -B -m unittest discover -s tests -p test_sdk_sources.py -v
+```
+
+The source check first requires a successful packet comparison. It uses the checked normal and build package list and the standard Cargo registry cache layout. Each compressed registry archive must match the reviewed checksum before any member is read. Compare every regular member with its unpacked source file without extracting the archive. Check packaged document paths and bytes and the recorded selectors header. Upstream-only candidate documents remain outside the archive comparison.
+
+For each selected SDK package compare tracked file bytes with Git blob IDs from the pinned revision. Include the workspace manifest and referenced root documents. Disable Git replacement objects and lazy fetching. Missing sources or drift return exit 1 with a fixed diagnostic. No package sources, notice documents or local paths are written to the report.
+
+This is a file-content check against trusted local caches. It does not check extra files, file modes, generated sources, local project sources beyond the existing notice checks, the whole SDK workspace, host libraries, toolchains or a packaged executable. It cannot establish exactly which files were compiled, reproduce a binary or demonstrate a complete corresponding source delivery. The standalone notice gap, upstream-only evidence, applicable terms and distribution review remain open under [#4](https://github.com/deephatch/deephatch/issues/4).
