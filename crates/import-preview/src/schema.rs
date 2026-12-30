@@ -41,18 +41,48 @@ struct Attributes {
     version: u64,
 }
 
+// Check only direct hierarchy keys. Borrow the validated JSON token to avoid
+// allocating a second tree or interpreting unrelated metadata recursively.
+#[derive(Default)]
+struct ExtraCollection {
+    nonempty: bool,
+}
+
+impl<'de> Deserialize<'de> for ExtraCollection {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let raw = <&serde_json::value::RawValue>::deserialize(d)?;
+        let nonempty = raw
+            .get()
+            .strip_prefix('[')
+            .is_some_and(|tail| !tail.trim_start().starts_with(']'));
+        Ok(Self { nonempty })
+    }
+}
+
 #[derive(Deserialize)]
 pub(super) struct Data<T> {
+    #[serde(default)]
+    vaults: ExtraCollection,
+    #[serde(default)]
+    items: ExtraCollection,
     accounts: Vec<Object<Account<T>>>,
 }
 
 #[derive(Deserialize)]
 struct Account<T> {
+    #[serde(default)]
+    accounts: ExtraCollection,
+    #[serde(default)]
+    items: ExtraCollection,
     vaults: Vec<Object<Vault<T>>>,
 }
 
 #[derive(Deserialize)]
 struct Vault<T> {
+    #[serde(default)]
+    accounts: ExtraCollection,
+    #[serde(default)]
+    vaults: ExtraCollection,
     items: Vec<T>,
 }
 
@@ -68,6 +98,12 @@ impl<T> Data<T> {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Item {
+    #[serde(default)]
+    accounts: ExtraCollection,
+    #[serde(default)]
+    vaults: ExtraCollection,
+    #[serde(default)]
+    items: ExtraCollection,
     #[serde(deserialize_with = "category")]
     category_uuid: Category,
     #[serde(deserialize_with = "state")]
@@ -164,10 +200,14 @@ pub(super) fn inventory(
     };
     let preview = &mut report.preview;
     let mut ordinal = 0;
+    let mut misplaced = data.items.nonempty || data.vaults.nonempty;
     for Object(account) in data.accounts {
+        misplaced |= account.items.nonempty || account.accounts.nonempty;
         preview.vaults += account.vaults.len();
         for Object(vault) in account.vaults {
+            misplaced |= vault.accounts.nonempty || vault.vaults.nonempty;
             for Object(item) in vault.items {
+                misplaced |= item.accounts.nonempty || item.vaults.nonempty || item.items.nonempty;
                 ordinal += 1;
                 let mut reasons = ReviewReasons {
                     not_active: item.trashed || !matches!(item.state, State::Active),
@@ -215,6 +255,11 @@ pub(super) fn inventory(
                 }
             }
         }
+    }
+    // Preserve empty projections for library callers and the CLI's dedicated
+    // inconclusive outcome. Never publish a positive count from a mixed layout.
+    if ordinal > 0 && misplaced {
+        return Err(E::InvalidExportData);
     }
     Ok(report)
 }

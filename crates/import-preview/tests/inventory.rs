@@ -239,3 +239,33 @@ fn a_trashed_unknown_item_still_counts_without_candidate_fields() {
     assert_eq!(report["categories"]["Unknown"], 1);
     assert_eq!(report["items_needing_review"], 1);
 }
+
+#[test]
+fn mixed_item_layout_does_not_report_one_item_as_the_whole_inventory() {
+    for level in ["root", "account"] {
+        let mut data =
+            json!({"accounts":[{"vaults":[{"items":[{"categoryUuid":"003","state":"active"}]}]}]});
+        let misplaced: Vec<_> = (1..1000).map(|n| json!({
+            "categoryUuid":"001","state":"active","overview":{"title":format!("sentinel-private-{n}")}
+        })).collect();
+        let parent = if level == "root" {
+            &mut data
+        } else {
+            &mut data["accounts"][0]
+        };
+        parent["items"] = Value::Array(misplaced);
+        let bytes = build_1pux(
+            &[
+                ("export.attributes", ATTRIBUTES_V3),
+                ("export.data", data.to_string().as_bytes()),
+            ],
+            CompressionMethod::Deflated,
+        );
+        rejected(
+            &["--stdin"],
+            &bytes,
+            4,
+            "Invalid or unsupported 1PUX archive. Expected version 3.",
+        );
+    }
+}

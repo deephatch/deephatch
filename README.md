@@ -492,6 +492,8 @@ The tool reads one archive into memory, without extracting files, contacting ser
 
 Exit 2 means incorrect arguments, 3 a reported safety limit, 4 an invalid or unsupported archive and 5 an input, output or processing failure. Exit 6 means no items were recognized. A genuinely empty export and records outside the supported structure can look identical. No JSON is printed in this case. Check your source and export before continuing. Even on success, compare the total with your source because the preview cannot detect every unsupported layout. Discard output on failure. The command accepts no filenames or additional arguments.
 
+The inventory follows `accounts → vaults → items`. If it finds at least one item there and also encounters a nonempty `accounts`, `vaults` or `items` array at the wrong level directly on the export, account, vault or item, it rejects the mixed layout with exit 4. Duplicate hierarchy keys also fail validation. These checks do not search inside unrelated metadata.
+
 ### Library preview and limits
 
 Call `preview_1pux` for counts of accounts, vaults, source categories, item states and selected field classes. Its file count covers direct entries under `files/`. Call `review_1pux` for the same inventory and the first 128 items flagged for special state, unclassified category, password history, section fields or a file reference.

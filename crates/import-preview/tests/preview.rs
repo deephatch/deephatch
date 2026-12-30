@@ -1085,3 +1085,59 @@ fn no_hotp_inference_from_counter_parameters_labels_free_text_or_malformed_value
     assert_eq!(report.losses.count(L::ConcealedFieldDeferred), 1);
     assert!(!format!("{report:?}").contains("sentinel"));
 }
+
+#[test]
+fn misplaced_hierarchy_collections_cannot_silently_shrink_an_inventory() {
+    use deephatch_import_preview::{plan_1pux, review_1pux};
+    use serde_json::json;
+    let valid =
+        json!({"accounts":[{"vaults":[{"items":[{"categoryUuid":"003","state":"active"}]}]}]});
+    for (pointer, key) in [
+        ("", "items"),
+        ("", "vaults"),
+        ("/accounts/0", "items"),
+        ("/accounts/0", "accounts"),
+        ("/accounts/0/vaults/0", "accounts"),
+        ("/accounts/0/vaults/0", "vaults"),
+        ("/accounts/0/vaults/0/items/0", "accounts"),
+        ("/accounts/0/vaults/0/items/0", "vaults"),
+        ("/accounts/0/vaults/0/items/0", "items"),
+    ] {
+        let mut data = valid.clone();
+        data.pointer_mut(pointer).unwrap()[key] = json!([{"private":"sentinel-private"}]);
+        let bytes = with_data(data.to_string().as_bytes());
+        for error in [
+            preview_1pux(&bytes).unwrap_err(),
+            review_1pux(&bytes).unwrap_err(),
+            plan_1pux(&bytes).unwrap_err(),
+        ] {
+            assert_eq!(error, PreviewError::InvalidExportData);
+        }
+    }
+}
+
+#[test]
+fn unrelated_metadata_and_empty_extra_lists_leave_valid_counts_intact() {
+    let data = br#"{"vaults":[],"metadata":{"items":[{"private":"sentinel-private"}]},
+    "accounts":[{"items":42,"vaults":[{"attrs":{"accounts":["sentinel-private"]},
+    "items":[{"categoryUuid":"001","state":"active","details":{"items":[{}]}}]}]}]}"#;
+    let bytes = with_data(data);
+    assert_eq!(preview(&bytes).active_items, 1);
+    assert_eq!(
+        deephatch_import_preview::plan_1pux(&bytes)
+            .unwrap()
+            .preview
+            .active_items,
+        1
+    );
+}
+
+#[test]
+fn duplicate_collection_keys_cannot_hide_items_with_an_empty_replacement() {
+    for data in [
+        br#"{"accounts":[{"vaults":[{"items":[{"categoryUuid":"001","state":"active"}],"items":[]}]}]}"#.as_slice(),
+        br#"{"accounts":[{"vaults":[{"items":[{"categoryUuid":"001","state":"active"}]}]}],"items":[{"title":"sentinel-private"}],"it\u0065ms":[]}"#,
+    ] {
+        assert_eq!(err(&with_data(data)), PreviewError::InvalidExportData);
+    }
+}
