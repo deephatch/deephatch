@@ -332,8 +332,12 @@ struct Details {
     document_attributes: Option<Object<IgnoredAny>>,
 }
 
-fn onepassword(bytes: &[u8]) -> Result<Plan, PreviewError> {
-    preflight(bytes)?;
+/// Apply the ordinary inventory rules to the built-in 1Password example.
+pub fn inventory() -> Result<crate::LossReport, PreviewError> {
+    archive_plan(ONE)
+}
+
+fn archive_plan(bytes: &[u8]) -> Result<crate::LossReport, PreviewError> {
     // Build the tiny v3 archive in memory so the same ZIP and loss gates apply.
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
     for (name, contents) in [
@@ -348,7 +352,12 @@ fn onepassword(bytes: &[u8]) -> Result<Plan, PreviewError> {
         zip.write_all(contents).map_err(|_| INVALID)?;
     }
     let archive = zip.finish().map_err(|_| INVALID)?.into_inner();
-    let mut report = plan_1pux(&archive)?;
+    plan_1pux(&archive)
+}
+
+fn onepassword(bytes: &[u8]) -> Result<Plan, PreviewError> {
+    preflight(bytes)?;
+    let mut report = archive_plan(bytes)?;
     if report.omitted != 0 || !(1..=MAX_ITEMS).contains(&report.items.len()) {
         return Err(INVALID);
     }

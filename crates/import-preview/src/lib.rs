@@ -25,7 +25,8 @@ use zip::{
     unstable::read::ZipIterable,
 };
 
-const MAX_ARCHIVE: usize = 8 * 1024 * 1024;
+/// Maximum accepted input in bytes, shared with the bounded stdin reader.
+pub const MAX_ARCHIVE: usize = 8 * 1024 * 1024;
 const MAX_ENTRIES: usize = 128;
 const MAX_NAME: usize = 256;
 const MAX_ENTRY: u64 = 8 * 1024 * 1024;
