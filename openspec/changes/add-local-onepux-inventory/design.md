@@ -1,0 +1,7 @@
+## Decisions
+
+Limit the buffer passed to the planner to the existing archive cap plus one byte to detect oversize input without accepting a truncated prefix. Standard input is dedicated to one archive because Rust may read ahead beyond that buffer. Both modes use the ordinary planner and retain its validation and expansion limits. Project only numeric totals and fixed enum keys. Keep source rows and parser diagnostics out of the process output. Use distinct exit codes for usage, resource limits, unsupported input and operational failure.
+
+## Limits
+
+The owner's shell controls redirection. The command cannot protect shell history, system copies or memory after use. Counts may themselves be sensitive. Synthetic fixtures establish no guarantee of compatibility with a real export. Transfer, credential usability and source retirement remain outside this change.

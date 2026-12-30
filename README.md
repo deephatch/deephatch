@@ -460,11 +460,39 @@ The [offline synthetic vault browser](dev/vault-browser/README.md) bundles this 
 
 ## Test the offline 1PUX inventory preview
 
-[Issue #7](https://github.com/deephatch/deephatch/issues/7) tracks import preview and eventual crash-safe import. This isolated Rust crate currently inventories in-memory synthetic version 3 archives only. Run its synthetic fixtures from the repository root after fetching the locked dependencies:
+[Issue #7](https://github.com/deephatch/deephatch/issues/7) tracks import preview and eventual crash-safe import. The isolated inventory tool accepts a bounded subset of version 3 archives. Its behavior has been tested with synthetic fixtures only. Run its synthetic fixtures from the repository root after fetching the locked dependencies:
 
 ```sh
 cargo test --manifest-path crates/import-preview/Cargo.toml --locked --offline
 ```
+
+### Rehearse a local inventory
+
+Build once and try the built-in sample first. Expect seven items, six needing review and zero migrated.
+
+```sh
+cargo build --manifest-path crates/import-preview/Cargo.toml --locked --offline --bin onepux-inventory
+crates/import-preview/target/debug/onepux-inventory --sample
+```
+
+A 1PUX export contains **unencrypted secrets**. Keep it local, outside source control and synced folders. Never upload it to chat, a ticket or a test runner. Keep your original 1Password vault. Only the owner should select a local archive for a private rehearsal. With a local shell variable `archive` pointing to that file, run the built binary directly. The shell handles the path and may expose it in history or shell errors. Avoid session recording and shell tracing.
+
+```sh
+crates/import-preview/target/debug/onepux-inventory --stdin < "$archive"
+```
+
+Supply a dedicated stream for one archive only. The inventory buffer passes at most 8 MiB plus one overflow byte to the planner. Rust may read ahead from the underlying stream, so do not append other data.
+
+The tool reads one archive into memory, without extracting files, contacting services or writing to a vault. It leaves the export untouched and cannot guarantee erasure of memory or system copies. Keep even aggregate results private. A successful run prints one JSON object, with counts covering the entire accepted archive.
+
+- `accounts`, `vaults` and `items` count source records. Each item belongs to one category in `categories` and one of `active_items`, `archived_items` or `trashed_items`. A trash flag takes precedence.
+- `archive_files` counts direct file entries. `unreferenced_file_entries` counts those without a recognized path reference.
+- `candidate_fields` counts provisional field matches by kind. `findings` counts occurrences of each review code, which can overlap or repeat. `items_needing_review` counts distinct items with findings. A zero count cannot prove that a field or credential type is absent or usable.
+- `migrated_items` is always zero. No passwords, passkeys, OTPs or other data are transferred or verified.
+
+Exit 2 means incorrect arguments, 3 a reported safety limit, 4 an invalid or unsupported archive and 5 an input, output or processing failure. Discard output on failure. The command accepts no filenames or additional arguments.
+
+### Library preview and limits
 
 Call `preview_1pux` for counts of accounts, vaults, source categories, item states and selected field classes. Its file count covers direct entries under `files/`. Call `review_1pux` for the same inventory and the first 128 items flagged for special state, unclassified category, password history, section fields or a file reference.
 
@@ -474,7 +502,7 @@ The fixture rules recognize title and note text on active Logins and Secure Note
 
 Each displayed row with candidates proposes a Login or Secure Note in `item.target`. Use `FieldCandidate::destination_path()` for the fixed field path. The preview never reveals the values. Synthetic login records accept a single compatible `type` or `fieldType` hint. A conflicting hint, repeated metadata or malformed field requires review. Concealed section values stay unmapped, with a separate warning against copying them into visible text. Section labels and grouping require review even on otherwise empty sections. These findings can overlap.
 
-The report contains fixed codes, counts and positions. The plan flags active items without candidate fields and counts all items needing review, including those omitted from the rows. It streams each synthetic attachment through bounded expansion and ZIP CRC checks without extracting it. The lighter `preview_1pux` and `review_1pux` paths inspect attachment metadata only. Proposed destination mappings, attachment contents and transfer await round-trip verification. The crate operates in memory and performs zero vault writes. Only use the repository's synthetic fixtures with this prototype. Real exports contain unencrypted data.
+The report contains fixed codes, counts and positions. The plan flags active items without candidate fields and counts all items needing review, including those omitted from the rows. It streams each synthetic attachment through bounded expansion and ZIP CRC checks without extracting it. The lighter `preview_1pux` and `review_1pux` paths inspect attachment metadata only. Proposed destination mappings, attachment contents and transfer await round-trip verification. The crate operates in memory and performs zero vault writes. Use synthetic fixtures for development and tests.
 
 The accepted subset is Stored or Deflate ZIP with exact `export.attributes`, `export.data`, and optional `files/` and direct children. Bounds: 8 MiB input, 128 entries, 256-byte entry names, 8 MiB per declared entry, 24 MiB declared expanded total, 200:1 declared per-entry ratio, 64 KiB attributes and 2 MiB data observed/declared JSON caps, and JSON nesting depth 32. Unsupported shapes or ambiguous archive entries are rejected without returning data.
 
