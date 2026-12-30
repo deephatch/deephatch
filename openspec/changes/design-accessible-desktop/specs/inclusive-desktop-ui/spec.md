@@ -36,6 +36,13 @@ Controls SHALL expose localized names, roles and state. Errors SHALL be associat
 - **WHEN** a user searches, copies and waits for expiry
 - **THEN** settled result count and meaningful outcome are announced once each without reading a password or counting seconds aloud
 
+#### Scenario: Inspect a fictional sample by keyboard
+
+- **WHEN** focus reaches the sample detail Reveal, Cancel reveal or Hide button
+- **THEN** its description references the visible selected title and, only for duplicate titles in the results, the visible sample ID
+- **AND** changing selection or locking clears the previous context without a live announcement
+- **AND** local Vaultwarden items and concealed fields supply no such description
+
 ### Requirement: AX05 Authentication
 
 Sign-in SHALL allow paste, accessible assistance and a supported route without unsupported cognitive tests.
