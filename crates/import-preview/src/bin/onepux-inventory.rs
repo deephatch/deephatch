@@ -16,6 +16,7 @@ enum Failure {
     Usage,
     Limit(PreviewError),
     Invalid,
+    Inconclusive,
     Io,
 }
 
@@ -54,8 +55,12 @@ fn inventory() -> Result<LossReport, Failure> {
 }
 
 // Project only counts indexed by fixed, fieldless enums. Never serialize the plan or rows.
-fn summary(report: LossReport) -> Value {
+fn summary(report: LossReport) -> Result<Value, Failure> {
     let p = report.preview;
+    let items = p.active_items + p.archived_items + p.trashed_items;
+    if items == 0 {
+        return Err(Failure::Inconclusive);
+    }
     let categories: BTreeMap<_, _> = CATEGORIES
         .iter()
         .map(|row| (format!("{:?}", row.category), p.items.count(row.category)))
@@ -68,10 +73,10 @@ fn summary(report: LossReport) -> Value {
         .into_iter()
         .map(|code| (format!("{code:?}"), report.losses.count(code)))
         .collect();
-    json!({
+    Ok(json!({
         "accounts": p.accounts,
         "vaults": p.vaults,
-        "items": p.active_items + p.archived_items + p.trashed_items,
+        "items": items,
         "active_items": p.active_items,
         "archived_items": p.archived_items,
         "trashed_items": p.trashed_items,
@@ -82,13 +87,13 @@ fn summary(report: LossReport) -> Value {
         "categories": categories,
         "candidate_fields": candidates,
         "findings": findings,
-    })
+    }))
 }
 
 fn main() -> ExitCode {
     std::panic::set_hook(Box::new(|_| {}));
     let result = std::panic::catch_unwind(|| {
-        let counts = summary(inventory()?);
+        let counts = summary(inventory()?)?;
         let mut out = io::stdout().lock();
         writeln!(out, "{counts}")
             .and_then(|_| out.flush())
@@ -115,6 +120,13 @@ fn main() -> ExitCode {
                 "Invalid or unsupported 1PUX archive. Expected version 3."
             );
             ExitCode::from(4)
+        }
+        Err(Failure::Inconclusive) => {
+            let _ = writeln!(
+                err,
+                "Inventory inconclusive. No items recognized. Check the source and export."
+            );
+            ExitCode::from(6)
         }
         Err(Failure::Io) => {
             let _ = writeln!(err, "Inventory could not complete.");

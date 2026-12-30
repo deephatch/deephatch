@@ -11,7 +11,7 @@ The standalone inventory SHALL process one bounded archive from standard input o
 
 #### Scenario: The archive contains private fields and attachments
 
-- **WHEN** the command receives only `--stdin` and a supported archive
+- **WHEN** the command receives only `--stdin` and a supported archive with at least one recognized item
 - **THEN** it emits only fixed-key aggregate counts across the full inventory, including provisional field matches, review findings and zero migrations
 - **AND** neither stream includes source values, names, paths or row identifiers
 
@@ -33,3 +33,17 @@ The command SHALL retain existing planner limits and report fixed failures witho
 
 - **WHEN** the consumer closes its pipe before the command can send the inventory
 - **THEN** the command reports a fixed operational failure and exits with status 5
+
+### Requirement: Distinguish an inconclusive inventory
+
+The CLI SHALL withhold a zero-item inventory while preserving the planner's support for empty archives.
+
+#### Scenario: An empty array or misplaced records yield no recognized items
+
+- **WHEN** the planner counts no active, archived or trashed items
+- **THEN** the command emits no JSON, returns exit 6 and prints a fixed inconclusive diagnostic without source data
+
+#### Scenario: Every item lacks candidate fields
+
+- **WHEN** a supported inventory contains only a trashed item with an unknown category
+- **THEN** the command succeeds and counts that item
