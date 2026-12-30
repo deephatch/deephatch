@@ -47,3 +47,22 @@ The CLI SHALL withhold a zero-item inventory while preserving the planner's supp
 
 - **WHEN** a supported inventory contains only a trashed item with an unknown category
 - **THEN** the command succeeds and counts that item
+
+### Requirement: Withhold partial counts from mixed hierarchies
+
+Preview, review and planning SHALL reject an otherwise positive inventory with a nonempty `accounts`, `vaults` or `items` array directly on an incorrect hierarchy level. The checked levels are export, account, vault and item.
+
+#### Scenario: A valid item coexists with misplaced items
+
+- **WHEN** one properly nested item appears alongside 999 items at the export or account level
+- **THEN** the CLI returns exit 4 with a fixed diagnostic and no inventory
+
+#### Scenario: A hierarchy key occurs twice
+
+- **WHEN** a direct hierarchy key repeats, even with an equivalent escaped spelling
+- **THEN** validation rejects the ambiguous input
+
+#### Scenario: An extension uses similar field names
+
+- **WHEN** unrelated metadata contains nested hierarchy names or a misplaced key holds a single scalar or empty array
+- **THEN** the additional check leaves the valid inventory unchanged
