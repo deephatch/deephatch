@@ -83,12 +83,8 @@ jobs:
           GSETTINGS_BACKEND: memory
         run: |
           export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
-          session=$(mktemp -d)
-          trap 'rm -rf -- "$session"' EXIT
-          export HOME="$session" XDG_RUNTIME_DIR="$session/runtime"
           unset XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME WAYLAND_DISPLAY SESSION_MANAGER
-          mkdir -m 700 "$XDG_RUNTIME_DIR"
-          xvfb-run -a dbus-run-session -- python -B tests/run_gnome_smoke.py
+          /usr/bin/python3 -I -B tests/gnome_session.py xvfb-run -a dbus-run-session -- python -B tests/run_gnome_smoke.py
       - name: Run the locked WebView2 preview on Windows
         if: runner.os == 'Windows'
         env:
