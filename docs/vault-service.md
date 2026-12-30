@@ -41,3 +41,22 @@ Run this matrix once the native adapter and an unlocked desktop fixture are avai
 2. For lock, suspend, resume, and a current timeout, capture notification receipt and the owner's lock transition. Verify the old permit and any pending authentication are cancelled, the index is released, and the UI shows a locked view with item data removed. Release held work both while locked and after fresh authentication. Check that delayed results cannot repopulate the index, renderer, or clipboard. Check that OS unlock or wake leaves the vault locked. After a suspend and resume, authenticate and populate a fresh index, then deliver a delayed second resume. Verify it locks again, cancels the fresh work, and clears the fresh index. For shipped SSH or passkey integrations, also hold and release their pending approvals across the same transitions.
 3. Repeat locking with an unchanged app-owned copy, then with an intervening write from a second fixture application. Verify conditional clear for the owned copy where the backend can prove ownership and preservation of the replacement. Record unavailable conditional clear explicitly. For display sleep, verify the session and pending work continue if no separate lock, system suspend, or vault timeout occurs. Deliver a held timeout from the previous unlock after a fresh unlock and verify the new session survives.
 4. Record the tested commit, platform and OS build, graphical session type where relevant, trigger and native event order, and pass, fail, or blocked status for cancellation, session, index, UI, and clipboard. Include only event names, timing, and fixture assertion outcomes in the evidence.
+
+### Optional Mac power evidence for #28
+
+The isolated developer probe uses the vendored workspace monitor and the core vault service. Run only its synthetic tests during ordinary development. They deliver channel events in memory without subscribing to AppKit.
+
+```sh
+cargo test --locked --offline --manifest-path dev/mac-workspace/Cargo.toml
+```
+
+For a separately approved physical run in a disposable macOS session, build first and then invoke the binary directly. Keep build logs separate from the evidence.
+
+```sh
+cargo build --locked --offline --manifest-path dev/mac-workspace/Cargo.toml
+dev/mac-workspace/target/debug/workspace-proof --observe
+```
+
+Wait for `ready`. Have the operator exercise one approved case per run. The probe requests no power changes. It listens for up to 180 seconds of monotonic elapsed time, which may exclude time asleep. Record each observed event in order. Compare the observed sequence with the trigger independently. Missing expected events remain blocked even if another event arrived. Exit 0 means at least one delivered event passed all owner checks and none failed. Exit 3 indicates silence, 2 indicates incorrect arguments and 1 indicates failure or the 64-event cutoff.
+
+Each event tests a separate synthetic session with a populated index and held permit. Suspend and resume must cancel the permit, drop the index, remove authority and reject delayed publication and sync. Display sleep must preserve access and allow completion. A fresh fixture after each event exercises repeated revocation. It does not represent user reauthentication. Times measure dequeue after run loop processing in 50 ms slices. They cannot establish revocation before physical sleep. This probe does not run the Tauri adapter, verify the origin of a notification, exercise Lock Screen or timeout, or validate pending authentication, renderer or clipboard behavior.

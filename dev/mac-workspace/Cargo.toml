@@ -1,0 +1,19 @@
+[package]
+name = "deephatch-mac-workspace-proof"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.92"
+license = "GPL-3.0-only"
+publish = false
+
+[[bin]]
+name = "workspace-proof"
+path = "proof.rs"
+
+[dependencies]
+deephatch-core = { path = "../.." }
+nsworkspace = { package = "deephatch-nsworkspace", path = "../../vendor/nsworkspace-0.2.0" }
+objc2-foundation = "=0.3.2"
+
+[lints.rust]
+unsafe_code = "forbid"
