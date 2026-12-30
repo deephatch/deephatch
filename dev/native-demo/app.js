@@ -1586,6 +1586,12 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
       element("note-card").hidden = !ready;
       element("note-label").textContent = note ? "Secure note" : ready ? kinds[state.selected.kind] + " details" : "";
       const button = element("reveal");
+      if (!local && ready) {
+        const duplicate = state.rows.some(row => row.title === state.selected.title && row.id !== state.selected.id);
+        button.setAttribute("aria-describedby", duplicate ? "detail-title item-id" : "detail-title");
+      } else {
+        button.removeAttribute("aria-describedby");
+      }
       button.setAttribute("aria-expanded", String(revealed));
       button.textContent = state.reveal === "loading" ? "Cancel reveal" : (revealed ? "Hide " : "Reveal ") + subject;
       element("login-mask").hidden = !(login || standalone || (ready && isStructured(state.selected.kind))) || revealed;

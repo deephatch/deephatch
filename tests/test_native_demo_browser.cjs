@@ -19,6 +19,14 @@ test("packaged renderer supports keyboard selection and clears the DOM on lock",
   try {
     const context = await browser.newContext({ offline: true, viewport: { width: 860, height: 580 } });
     const page = await context.newPage();
+    const ax = await context.newCDPSession(page);
+    await ax.send("Accessibility.enable");
+    async function checkDescription(name, description) {
+      const { nodes } = await ax.send("Accessibility.getFullAXTree");
+      const buttons = nodes.filter(node => !node.ignored && node.role.value === "button" &&
+        node.properties?.some(p => p.name === "focused" && p.value.value));
+      assert.deepEqual(buttons.map(node => [node.name.value, node.description?.value]), [[name, description]]);
+    }
     const unexpectedRequests = [];
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));
@@ -200,17 +208,21 @@ test("packaged renderer supports keyboard selection and clears the DOM on lock",
     assert.doesNotMatch(await page.locator("body").textContent(), /Synthetic detail/);
     await page.keyboard.press("Tab");
     assert.equal(await focused.innerText(), "Reveal note");
+    await checkDescription("Reveal note", "Shared title synthetic-note-south");
     await page.keyboard.press("Enter");
     await page.getByText("Synthetic detail for synthetic-note-south", { exact: true }).waitFor();
+    await checkDescription("Hide note", "Shared title synthetic-note-south");
     await page.keyboard.press("Enter");
     assert.doesNotMatch(await page.locator("body").textContent(), /Synthetic detail/);
 
     await page.evaluate(() => { window.fixture.holdReveal = true; });
     await page.keyboard.press("Enter");
     await page.getByRole("button", { name: "Cancel reveal" }).waitFor();
+    await checkDescription("Cancel reveal", "Shared title synthetic-note-south");
     await page.keyboard.press("Escape");
     await open.waitFor();
     await page.evaluate(() => window.fixture.release());
+    assert.equal(await page.locator("#reveal").getAttribute("aria-describedby"), null);
     await page.waitForFunction(() => document.activeElement?.id === "unlock");
     assert.doesNotMatch(await page.locator("body").textContent(), /Shared title|Synthetic detail/);
     assert.equal(await page.locator("#search").inputValue(), "");
@@ -224,6 +236,7 @@ test("packaged renderer supports keyboard selection and clears the DOM on lock",
     assert.doesNotMatch(await page.locator("body").textContent(), /Sample name/);
     await page.keyboard.press("Tab");
     assert.equal(await focused.innerText(), "Reveal card details");
+    await checkDescription("Reveal card details", "Sample card");
     await page.keyboard.press("Space");
     await page.getByText("<b>Sample name</b>", { exact: true }).waitFor();
     assert.equal(await page.locator("#item-fields b").count(), 0);
@@ -237,6 +250,7 @@ test("packaged renderer supports keyboard selection and clears the DOM on lock",
     assert.equal(await page.locator("#note-body").textContent(), "");
     await page.getByRole("button", { name: "Cancel" }).click();
     await query.fill("identity");
+    assert.equal(await page.locator("#reveal").getAttribute("aria-describedby"), null);
     assert.doesNotMatch(await page.locator("body").textContent(), /Sample name/);
     await list.getByText("Sample identity").click();
     await page.getByRole("button", { name: "Reveal identity details" }).click();
@@ -607,6 +621,7 @@ test("local renderer exposes keyboard focus and revocation in Chromium's accessi
       assert.equal(property(await focused("button", "Twin Secure note south"), "pressed"), "true");
       await press("Tab");
       assert.equal(property(await focused("button", "Reveal note"), "expanded"), false);
+      assert.equal((await focused("button", "Reveal note")).description, undefined);
       assert.doesNotMatch(JSON.stringify(await tree()), /Synthetic contents/);
       await press("Space");
       await page.getByText("Synthetic contents").waitFor();
