@@ -67,12 +67,8 @@ jobs:
           XDG_SESSION_TYPE: x11
           GSETTINGS_BACKEND: memory
         run: |
-          session=$(mktemp -d)
-          trap 'rm -rf -- "$session"' EXIT
-          export HOME="$session" XDG_RUNTIME_DIR="$session/runtime"
           unset XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME WAYLAND_DISPLAY SESSION_MANAGER
-          mkdir -m 700 "$XDG_RUNTIME_DIR"
-          xvfb-run -a dbus-run-session -- /usr/bin/python3 -B tests/run_gnome_smoke.py --clipboard
+          /usr/bin/python3 -I -B tests/gnome_session.py xvfb-run -a dbus-run-session -- /usr/bin/python3 -B tests/run_gnome_smoke.py --clipboard
 
       - name: Verify GTK ownership under headless GNOME Wayland
         timeout-minutes: 3
@@ -86,10 +82,6 @@ jobs:
           XDG_SESSION_TYPE: wayland
           GSETTINGS_BACKEND: memory
         run: |
-          session=$(mktemp -d)
-          trap 'rm -rf -- "$session"' EXIT
-          export HOME="$session" XDG_RUNTIME_DIR="$session/runtime"
           unset XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME WAYLAND_DISPLAY WAYLAND_SOCKET SESSION_MANAGER
           unset DISPLAY XAUTHORITY DBUS_SESSION_BUS_ADDRESS
-          mkdir -m 700 "$XDG_RUNTIME_DIR"
-          dbus-run-session -- /usr/bin/python3 -B tests/run_gnome_smoke.py --clipboard-wayland
+          /usr/bin/python3 -I -B tests/gnome_session.py dbus-run-session -- /usr/bin/python3 -B tests/run_gnome_smoke.py --clipboard-wayland

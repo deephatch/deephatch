@@ -74,7 +74,7 @@ class ClipboardProofTests(unittest.TestCase):
         self.assertEqual(workflow.count("DEEPHATCH_RUNNER_TYPE: ${{ runner.environment }}"), 4)
         self.assertIn("xvfb-run -a /usr/bin/python3 -I -B dev/clipboard/gtk_probe.py", workflow)
         self.assertIn("xvfb-run -a dbus-run-session -- /usr/bin/python3 -B tests/run_gnome_smoke.py --clipboard", workflow)
-        self.assertIn('export HOME="$session" XDG_RUNTIME_DIR="$session/runtime"', workflow)
+        self.assertEqual(workflow.count("/usr/bin/python3 -I -B tests/gnome_session.py "), 2)
         self.assertIn("GSETTINGS_BACKEND: memory", workflow)
         self.assertIn("unset DISPLAY XAUTHORITY DBUS_SESSION_BUS_ADDRESS", workflow)
         self.assertIn("dbus-run-session -- /usr/bin/python3 -B tests/run_gnome_smoke.py --clipboard-wayland", workflow)

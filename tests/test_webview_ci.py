@@ -75,10 +75,9 @@ class HostedWebviewTests(unittest.TestCase):
         step = tail.split("      - name: Run the locked WebView2", 1)[0]
         for expected in (
             "if: runner.os == 'Linux'", "timeout-minutes: 4", "RUSTUP_TOOLCHAIN: '1.100.1'",
-            "XDG_SESSION_TYPE: x11", "GSETTINGS_BACKEND: memory", "session=$(mktemp -d)",
-            'export HOME="$session" XDG_RUNTIME_DIR="$session/runtime"',
-            'mkdir -m 700 "$XDG_RUNTIME_DIR"',
-            "xvfb-run -a dbus-run-session -- python -B tests/run_gnome_smoke.py",
+            "XDG_SESSION_TYPE: x11", "GSETTINGS_BACKEND: memory",
+            "unset XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME WAYLAND_DISPLAY SESSION_MANAGER",
+            "/usr/bin/python3 -I -B tests/gnome_session.py xvfb-run -a dbus-run-session -- python -B tests/run_gnome_smoke.py",
         ):
             self.assertIn(expected, step)
         self.assertNotIn("sudo", step)
