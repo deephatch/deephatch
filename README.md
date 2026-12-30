@@ -490,7 +490,7 @@ The tool reads one archive into memory, without extracting files, contacting ser
 - `candidate_fields` counts provisional field matches by kind. `findings` counts occurrences of each review code, which can overlap or repeat. `items_needing_review` counts distinct items with findings. A zero count cannot prove that a field or credential type is absent or usable.
 - `migrated_items` is always zero. No passwords, passkeys, OTPs or other data are transferred or verified.
 
-Exit 2 means incorrect arguments, 3 a reported safety limit, 4 an invalid or unsupported archive and 5 an input, output or processing failure. Discard output on failure. The command accepts no filenames or additional arguments.
+Exit 2 means incorrect arguments, 3 a reported safety limit, 4 an invalid or unsupported archive and 5 an input, output or processing failure. Exit 6 means no items were recognized. A genuinely empty export and records outside the supported structure can look identical. No JSON is printed in this case. Check your source and export before continuing. Even on success, compare the total with your source because the preview cannot detect every unsupported layout. Discard output on failure. The command accepts no filenames or additional arguments.
 
 ### Library preview and limits
 

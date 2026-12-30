@@ -198,3 +198,44 @@ fn closed_output_pipe_reports_fixed_operational_failure() {
     assert_eq!(out.status.code(), Some(5));
     assert_eq!(out.stderr, b"Inventory could not complete.\n");
 }
+
+#[test]
+fn zero_recognized_items_are_inconclusive_even_for_valid_empty_archives() {
+    let misplaced = json!({"accounts":[],"items":vec![json!({"categoryUuid":"001","state":"active","overview":{"title":"sentinel-private"}});1000]});
+    for data in [
+        json!({"accounts":[]}),
+        json!({"accounts":[{"vaults":[{"items":[]}]}]}),
+        misplaced,
+    ] {
+        let bytes = build_1pux(
+            &[
+                ("export.attributes", ATTRIBUTES_V3),
+                ("export.data", data.to_string().as_bytes()),
+            ],
+            CompressionMethod::Stored,
+        );
+        let plan = deephatch_import_preview::plan_1pux(&bytes).unwrap();
+        assert!(plan.items.is_empty());
+        rejected(
+            &["--stdin"],
+            &bytes,
+            6,
+            "Inventory inconclusive. No items recognized. Check the source and export.",
+        );
+    }
+}
+
+#[test]
+fn a_trashed_unknown_item_still_counts_without_candidate_fields() {
+    let data =
+        br#"{"accounts":[{"vaults":[{"items":[{"categoryUuid":"999","state":"trashed"}]}]}]}"#;
+    let bytes = build_1pux(
+        &[("export.attributes", ATTRIBUTES_V3), ("export.data", data)],
+        CompressionMethod::Stored,
+    );
+    let report = summary(&["--stdin"], &bytes);
+    assert_eq!(report["items"], 1);
+    assert_eq!(report["trashed_items"], 1);
+    assert_eq!(report["categories"]["Unknown"], 1);
+    assert_eq!(report["items_needing_review"], 1);
+}
