@@ -23,3 +23,7 @@ This adds development evidence only. Product dependencies and distribution gates
 ## Mac Quick Access follow-up
 
 Compare one active normal and build dependency tree against an external, pinned notice index. Keep the private evidence outside the repository and use synthetic packets in CI.
+
+## Offline source provenance follow-up
+
+The pinned packet checks recorded checksums. Add a separate read-only command to compare cached archive bytes, unpacked source files, packaged notice members and tracked SDK files with that evidence. Keep private materials external and leave application build graphs unchanged.
