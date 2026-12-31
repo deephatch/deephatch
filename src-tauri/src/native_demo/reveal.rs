@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 pub(super) fn kind_name(kind: BrowseItemKind) -> &'static str {
     match kind {
         BrowseItemKind::Record(RecordKind::Structured(schema)) => schema.wire(),
+        BrowseItemKind::Record(RecordKind::SyncedLogin) => "synced_login",
         BrowseItemKind::Record(RecordKind::SampleLogin) => "sample_login",
         BrowseItemKind::Record(RecordKind::SamplePassword) => "sample_password",
         BrowseItemKind::Record(RecordKind::Card) => "card",

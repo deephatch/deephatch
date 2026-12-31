@@ -1380,3 +1380,58 @@ test("Quick Access respects settings, drafts and lock, and All items resets both
   assert.equal(settings, false);
   assert.equal(f.state().phase, "locked");
 });
+
+test("synced Logins require local mode, a current selection and an exact explicit reveal", async () => {
+  const one = { id: "one", kind: "synced_login", title: "Duplicate" };
+  const two = { ...one, id: "two" };
+  const unsupported = { ...one, id: "three", kind: "login" };
+  const fields = ["Website", "Username", "Password"].map(label => ({ label, value: "mock-" + label }));
+  const detail = { ...one, note: "", fields };
+  let result = detail;
+  let rows = [one, two, unsupported];
+  const api = { demo_search: () => rows, demo_reveal: () => result };
+  const sample = await fixture(api, false, { allowNotes: true });
+  await sample.started;
+  await sample.client.unlock();
+  await settled();
+  assert.equal(sample.state().search, "error");
+  const f = await fixture(api, false, { takePassword: () => new Uint8Array([1]) });
+  await f.started;
+  await f.client.unlock();
+  await settled();
+  await f.client.select("three");
+  await f.client.toggleReveal();
+  await f.client.select("one");
+  await f.client.beginEdit();
+  await f.client.toggleOtp();
+  assert.deepEqual(f.state().fields, []);
+  assert.ok(f.commands.every(({ command }) => ["demo_unlock", "demo_select", "demo_search"].includes(command)));
+  await f.client.toggleReveal();
+  assert.deepEqual(f.state().fields, fields);
+  await f.client.toggleReveal();
+  assert.deepEqual(f.state().fields, []);
+  for (result of [{ ...detail, id: "two" }, { ...detail, kind: "sample_login" }, { ...detail, fields: fields.slice(1) },
+    { ...detail, fields: [...fields].reverse() }, { ...detail, extra: true },
+    ...["", " ", "a\nb", "a\u2028b", "é".repeat(257)].map(value =>
+      ({ ...detail, fields: [fields[0], fields[1], { label: "Password", value }] }))]) {
+    await f.client.toggleReveal();
+    assert.equal(f.state().reveal, "error");
+    assert.deepEqual(f.state().fields, []);
+  }
+  for (const action of ["select", "lock"]) {
+    const late = deferred();
+    result = late.promise;
+    await f.client.select("one");
+    const pending = f.client.toggleReveal();
+    if (action === "select") await f.client.select("two");
+    else f.revoke();
+    late.resolve(detail);
+    await pending;
+    assert.deepEqual(f.state().fields, []);
+  }
+  rows = [{ ...one, username: "forbidden" }];
+  await f.client.unlock();
+  await settled();
+  assert.equal(f.state().search, "error");
+  assert.deepEqual(f.state().rows, []);
+});

@@ -60,8 +60,8 @@ class HostedSdkTests(unittest.TestCase):
     @patch.object(gate.subprocess, "run")
     def test_locked_host_coverage(self, run, preflight):
         run.return_value.stdout = TREE
-        for host, builds in (("Windows", []), ("Linux", ["native-live"]),
-                             ("macOS", ["native-live", "mac-quick-access"])):
+        for host, builds in (("Windows", []), ("Linux", ["native-live", "synthetic-logins"]),
+                             ("macOS", ["native-live", "synthetic-logins", "mac-quick-access"])):
             run.reset_mock()
             gate.qualify(host)
             commands = [call.args[0] for call in run.call_args_list]

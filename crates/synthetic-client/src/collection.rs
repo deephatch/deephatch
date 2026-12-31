@@ -42,17 +42,19 @@ pub(crate) fn open_collection(
                     let notes = decrypt(encrypted_note)?;
                     return Ok(BrowseItem::SecureNote { id, title, notes });
                 }
-                Kind::Login => UnsupportedItemKind::Login,
-                Kind::Card | Kind::Identity => {
-                    let kind = if item.kind() == Kind::Card {
-                        RecordKind::Card
-                    } else {
-                        RecordKind::Identity
+                Kind::Login if item.encrypted_fields().next().is_none() => {
+                    UnsupportedItemKind::Login
+                }
+                Kind::Login | Kind::Card | Kind::Identity => {
+                    let kind = match item.kind() {
+                        Kind::Login => RecordKind::SyncedLogin,
+                        Kind::Card => RecordKind::Card,
+                        _ => RecordKind::Identity,
                     };
                     let mut fields = Vec::new();
                     for (name, encrypted) in item.encrypted_fields() {
                         let value = decrypt(encrypted)?;
-                        if !value.is_empty() {
+                        if kind == RecordKind::SyncedLogin || !value.is_empty() {
                             fields.push((name.to_owned(), value));
                         }
                     }

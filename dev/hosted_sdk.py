@@ -82,7 +82,7 @@ def qualify(host):
     preflight()
     jobs = [(CLIENT, "live-synthetic-collection")]
     if host != "Windows":
-        jobs.append((NATIVE, "native-live"))
+        jobs.extend([(NATIVE, "native-live"), (NATIVE, "synthetic-logins")])
     if host == "macOS":
         jobs.append((NATIVE, "mac-quick-access"))
 

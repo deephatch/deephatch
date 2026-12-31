@@ -18,6 +18,7 @@ native-live = [
     "dep:deephatch-desktop",
     "dep:deephatch-synthetic-client",
 ]
+synthetic-logins = ["native-live"]
 mac-quick-access = ["native-live", "deephatch-desktop/mac-quick-access"]
 native-live-smoke = ["native-live", "deephatch-desktop/native-demo-smoke", "dep:zeroize"]
 

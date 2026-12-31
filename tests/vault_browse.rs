@@ -898,3 +898,57 @@ fn matching_titles_are_whole_trimmed_and_ascii_case_only() {
         assert!(!vault.has_matching_title(different));
     }
 }
+
+#[test]
+fn synced_login_is_exact_bounded_and_cannot_be_replaced_or_removed() {
+    use deephatch_core::vault_browse::RecordKind;
+    let login = |fields| BrowseItem::Record {
+        id: "login".into(),
+        title: "Title".into(),
+        kind: RecordKind::SyncedLogin,
+        fields,
+    };
+    let fields = vec![
+        ("website".into(), "https://example.invalid".into()),
+        ("username".into(), "alias".into()),
+        ("password".into(), "é".repeat(256)),
+    ];
+    for value in [
+        "",
+        "  ",
+        "tab\t",
+        "a\u{2028}b",
+        "a\u{2029}b",
+        "x\u{85}",
+        &"é".repeat(257),
+    ] {
+        let mut bad = fields.clone();
+        bad[2].1 = value.into();
+        assert!(BrowseCollection::try_new(vec![login(bad)]).is_err());
+    }
+    let mut swapped = fields.clone();
+    swapped.swap(0, 1);
+    for bad in [fields[..2].to_vec(), swapped, vec![]] {
+        assert!(BrowseCollection::try_new(vec![login(bad)]).is_err());
+    }
+    let mut service = Service::new();
+    let permit = unlock(&mut service);
+    let collection = BrowseCollection::try_new(vec![login(fields.clone())]).unwrap();
+    assert!(service.complete_sync(&permit, collection));
+    let selection = choose(&service, &permit, "login");
+    service
+        .with_session(&permit, |_, index| {
+            let items = index.unwrap();
+            assert!(
+                items
+                    .with_selection_change(&selection, "login", None)
+                    .is_none()
+            );
+            assert!(
+                items
+                    .with_selection_change(&selection, "login", Some(login(fields)))
+                    .is_none()
+            );
+        })
+        .unwrap();
+}

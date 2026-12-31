@@ -26,6 +26,25 @@ pub enum MultiError {
 /// Blocking. Run off the UI thread. The caller owns and clears the password
 /// and must recheck the native session generation before publishing items.
 pub fn unlock_multi(ca_pem: &[u8], password: &str) -> Result<BrowseCollection, MultiError> {
+    unlock_fixture(ca_pem, password, Dataset::Base)
+}
+
+/// Explicit opt-in only. Preserve the same origin, account and five base
+/// records, with one or two additional synthetic Login ciphers.
+pub fn unlock_login_fixture(ca_pem: &[u8], password: &str) -> Result<BrowseCollection, MultiError> {
+    unlock_fixture(ca_pem, password, Dataset::WithLogins)
+}
+
+enum Dataset {
+    Base,
+    WithLogins,
+}
+
+fn unlock_fixture(
+    ca_pem: &[u8],
+    password: &str,
+    dataset: Dataset,
+) -> Result<BrowseCollection, MultiError> {
     if !(1..=1024).contains(&password.len()) || password.contains(['\0', '\r', '\n']) {
         return Err(MultiError::InvalidPasswordInput);
     }
@@ -43,23 +62,30 @@ pub fn unlock_multi(ca_pem: &[u8], password: &str) -> Result<BrowseCollection, M
         SyncTransportError::Rejected(_) => MultiError::UnexpectedCollection,
         _ => MultiError::ExchangeFailed,
     })?;
-    require_fixture_kinds(items.iter().map(|item| item.kind()))?;
+    require_fixture_kinds(items.iter().map(|item| item.kind()), dataset)?;
     collection::open_collection(&unlock, password, items).map_err(|_| MultiError::DecryptionFailed)
 }
 
 // Treat an incomplete seed as a failed unlock. The separate readback proof
 // checks the full text against the manifest without embedding it in the app.
-fn require_fixture_kinds(kinds: impl Iterator<Item = Kind>) -> Result<(), MultiError> {
-    let mut counts = [0usize; 3];
+fn require_fixture_kinds(
+    kinds: impl Iterator<Item = Kind>,
+    dataset: Dataset,
+) -> Result<(), MultiError> {
+    let mut counts = [0usize; 4];
     for kind in kinds {
         counts[match kind {
             Kind::SecureNote => 0,
             Kind::Card => 1,
             Kind::Identity => 2,
+            Kind::Login => 3,
             _ => return Err(MultiError::UnexpectedCollection),
         }] += 1;
     }
-    if counts != [3, 1, 1] {
+    if !matches!(
+        (dataset, counts),
+        (Dataset::Base, [3, 1, 1, 0]) | (Dataset::WithLogins, [3, 1, 1, 1..=2])
+    ) {
         return Err(MultiError::UnexpectedCollection);
     }
     Ok(())
@@ -87,12 +113,36 @@ mod tests {
     fn incomplete_or_wrong_fixture_is_not_publishable() {
         use Kind::*;
         let dataset = [Card, SecureNote, Identity, SecureNote, SecureNote];
-        assert!(require_fixture_kinds(dataset.into_iter()).is_ok());
-        assert!(require_fixture_kinds(dataset[1..].iter().copied()).is_err());
+        assert!(require_fixture_kinds(dataset.into_iter(), Dataset::Base).is_ok());
+        assert!(require_fixture_kinds(dataset[1..].iter().copied(), Dataset::Base).is_err());
+        for count in 0..=3 {
+            let items = dataset.into_iter().chain(std::iter::repeat_n(Login, count));
+            assert_eq!(
+                require_fixture_kinds(items.clone(), Dataset::Base).is_ok(),
+                count == 0
+            );
+            assert_eq!(
+                require_fixture_kinds(items, Dataset::WithLogins).is_ok(),
+                (1..=2).contains(&count)
+            );
+        }
         for other in [Login, Card, SshKey, Identity] {
             let mut changed = dataset;
             changed[4] = other;
-            assert!(require_fixture_kinds(changed.into_iter()).is_err());
+            assert!(
+                require_fixture_kinds(changed.into_iter().chain([Login]), Dataset::WithLogins)
+                    .is_err()
+            );
+            assert!(require_fixture_kinds(changed.into_iter(), Dataset::Base).is_err());
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../support/offline_fixture.rs"]
+mod fixture_data;
+#[cfg(test)]
+mod login_tests;
+#[cfg(test)]
+#[path = "../../../src-tauri/src/native_demo/reveal.rs"]
+mod reveal;

@@ -36,12 +36,14 @@ const emptyState = () => ({
   detail: "idle", reveal: "hidden", note: "", fields: [], notice: "",
 });
 
-function validRows(rows, offline) {
+const localLogins = Object.freeze({ synced_login: "Synced Login", login: "Login (unavailable)" });
+function validRows(rows, offline, local) {
   return Array.isArray(rows) && rows.length <= 32 && rows.every(row =>
     row && typeof row.id === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(row.id) &&
     typeof row.title === "string" && row.title.length <= 4096 && typeof row.kind === "string" &&
-    Object.hasOwn(kinds, row.kind) && (Object.hasOwn(commonKinds, row.kind) ||
-      (offline && (builtInLogin(row) || editable(row)) && Object.keys(row).length === 3))
+    (Object.hasOwn(localLogins, row.kind) ? local && !offline && Object.keys(row).length === 3 :
+      Object.hasOwn(kinds, row.kind) && (Object.hasOwn(commonKinds, row.kind) ||
+        (offline && (builtInLogin(row) || editable(row)) && Object.keys(row).length === 3)))
   ) && new Set(rows.map(row => row.id)).size === rows.length;
 }
 
@@ -786,7 +788,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
     try {
       const rows = await navigate("demo_search", { session, query }, isCurrent);
       if (!isCurrent() || !pulse()) return;
-      if (!validRows(rows, view.allowNotes)) throw new Error("invalid native result");
+      if (!validRows(rows, view.allowNotes, Boolean(view.takePassword))) throw new Error("invalid native result");
       state.rows = filter ? rows.filter(row => row.kind === filter) : rows;
       state.search = "ready";
     } catch {
@@ -861,6 +863,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
   }
 
   async function toggleReveal() {
+    if (state.selected?.kind === "login") return;
     if (!pulse() || state.composer || state.importPlan || state.phase !== "open" || state.detail !== "ready" || !state.selected) return;
     clearOtp();
     const request = ++revealVersion;
@@ -888,6 +891,12 @@ export function createDemoSession(bridge, view, now = Date.now) {
           (kind === "sample_password" && (detail.fields.length !== 1 || detail.fields[0]?.label !== "Password" ||
             Object.keys(detail.fields[0]).length !== 2 || !validField(detail.fields[0]) ||
             !validShortText(detail.fields[0].value))) ||
+          (kind === "synced_login" && (Object.keys(detail).length !== 5 || detail.fields.length !== 3 ||
+            !["Website", "Username", "Password"].every((label, index) => {
+              const field = detail.fields[index];
+              return field?.label === label && Object.keys(field).length === 2 && validField(field) &&
+                field.value.trim() && !/[\u2028\u2029]/u.test(field.value);
+            }))) ||
           (kind === "sample_login" && (detail.fields.length !== 3 ||
             !["Website", "Username", "Password"].every((label, index) => detail.fields[index]?.label === label))) ||
           (kind === "secure_note"
@@ -920,6 +929,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
 }
 
 function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, otpEnabled) {
+  const labels = local ? { ...commonKinds, ...localLogins } : kinds;
   const element = id => doc.getElementById(id);
   const gate = element("gate");
   const workspace = element("workspace");
@@ -1341,7 +1351,7 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
       button.type = "button";
       button.className = "item";
       button.dataset.item = row.id;
-      if (duplicate) button.setAttribute("aria-label", [row.title, kinds[row.kind], row.id].join(" "));
+      if (duplicate) button.setAttribute("aria-label", [row.title, labels[row.kind], row.id].join(" "));
       button.tabIndex = index === 0 ? 0 : -1;
       button.setAttribute("aria-pressed", "false");
       icon.className = "item-icon " + (isStructured(row.kind) ? "structured" : row.kind);
@@ -1350,7 +1360,7 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
       title.className = "item-title";
       title.textContent = row.title;
       meta.className = duplicate ? "item-meta identifier" : "item-meta";
-      meta.textContent = duplicate ? row.id : kinds[row.kind];
+      meta.textContent = duplicate ? row.id : labels[row.kind];
       caption.append(title, meta);
       button.append(icon, caption);
       li.append(button);
@@ -1569,7 +1579,7 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
       element("detail-ready").hidden = !ready;
       element("detail-placeholder").hidden = ready;
       element("detail").setAttribute("aria-labelledby", ready ? "detail-title" : "placeholder-title");
-      element("item-kind").textContent = ready ? kinds[state.selected.kind] : "";
+      element("item-kind").textContent = ready ? labels[state.selected.kind] : "";
       element("detail-title").textContent = ready ? state.selected.title : "";
       element("item-id").textContent = ready ? state.selected.id : "";
       element("placeholder-title").textContent =
@@ -1578,14 +1588,16 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
       element("detail-status").textContent = state.detail === "error" ? "Couldn’t select that item. Try again." : "";
 
       renderOtp(state);
-      const login = ready && state.selected.kind === "sample_login";
+      const unavailable = ready && state.selected.kind === "login";
+      const login = ready && ["sample_login", "synced_login"].includes(state.selected.kind);
       const standalone = ready && state.selected.kind === "sample_password";
       const subject = login ? "login and password" : standalone ? "password" : note ? "note" :
-        ready ? kinds[state.selected.kind].toLowerCase() + " details" : "";
+        ready ? labels[state.selected.kind].toLowerCase() + " details" : "";
       const revealed = ready && state.reveal === "visible";
       element("note-card").hidden = !ready;
-      element("note-label").textContent = note ? "Secure note" : ready ? kinds[state.selected.kind] + " details" : "";
+      element("note-label").textContent = note ? "Secure note" : ready ? labels[state.selected.kind] + " details" : "";
       const button = element("reveal");
+      button.hidden = unavailable;
       if (!local && ready) {
         const duplicate = state.rows.some(row => row.title === state.selected.title && row.id !== state.selected.id);
         button.setAttribute("aria-describedby", duplicate ? "detail-title item-id" : "detail-title");
@@ -1613,7 +1625,8 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
       }
       const localRecord = local && ready && ["card", "identity"].includes(state.selected.kind);
       element("note-status").textContent = ready ? {
-        hidden: login ? "Website, username and password are hidden." :
+        hidden: unavailable ? "This Login is unavailable in the read-only client." :
+          login ? "Website, username and password are hidden." :
           standalone ? "Password is hidden." : note ? "Note contents are hidden." : "Details are hidden.",
         visible: note || state.fields.length ? "" : localRecord
           ? "No supported " + state.selected.kind + " fields were returned. Open DeepHatch Native Demo for filled examples."

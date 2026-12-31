@@ -1,5 +1,5 @@
-use bitwarden_core::key_management::MasterPasswordUnlockData;
-use bitwarden_crypto::{EncString, KeyStore, PrimitiveEncryptable};
+use super::{CollectionError, open_offline_fixture_collection};
+use crate::sdk::SdkError;
 use deephatch_core::{
     clipboard_expiry::{ConditionalClear, ConditionalClearResult},
     vault_browse::{
@@ -8,20 +8,11 @@ use deephatch_core::{
     vault_service::VaultService,
 };
 use deephatch_fixture_prelogin::sync::SyncResponseError;
-use deephatch_prelogin::{
-    fixture_login::{FixtureUnlock, PASSWORD_TOKEN_URL, decode_fixture_login},
-    vaultwarden_loopback_fixture::{
-        PASSWORD_PRELOGIN_URL, ROUNDTRIP_ACCOUNT, decode_fixture_prelogin,
-    },
-};
+use deephatch_prelogin::fixture_login::FixtureUnlock;
 use serde_json::{Value, json};
-
-use super::{CollectionError, open_offline_fixture_collection};
-use crate::sdk::{FixtureKeyIds, SdkError, sdk_kdf};
-
-const DATASET: &str = include_str!("../../dev/vaultwarden/synthetic-dataset.json");
-const PASSWORD: &str = "offline-collection-passphrase-never-registered";
-const ITERATIONS: u32 = 615_000;
+#[path = "../synthetic-client/support/offline_fixture.rs"]
+mod fixture_data;
+use fixture_data::{DATASET, PASSWORD, fixture_with_details};
 
 type Vault = VaultService<(), BrowseCollection, ()>;
 
@@ -36,112 +27,8 @@ impl ConditionalClear<()> for NoClipboard {
 fn fixture() -> (FixtureUnlock, Value) {
     fixture_with_details(
         &serde_json::from_str(include_str!("../../dev/vaultwarden/demo-details.json")).unwrap(),
+        false,
     )
-}
-
-fn fixture_with_details(data: &Value) -> (FixtureUnlock, Value) {
-    let dataset: Vec<Value> =
-        serde_json::from_str(DATASET).unwrap_or_else(|_| panic!("invalid synthetic dataset"));
-    let prelogin = decode_fixture_prelogin(
-        PASSWORD_PRELOGIN_URL,
-        ROUNDTRIP_ACCOUNT,
-        br#"{"salt":null,"kdfSettings":{"kdfType":0,"iterations":615000}}"#,
-    )
-    .expect("synthetic prelogin");
-    let kdf = sdk_kdf((0, ITERATIONS, None, None)).expect("fixture KDF");
-    let store: KeyStore<FixtureKeyIds> = KeyStore::default();
-    let mut context = store.context();
-    let user_key = context.generate_symmetric_key();
-    let unlock =
-        MasterPasswordUnlockData::derive(PASSWORD, &kdf, ROUNDTRIP_ACCOUNT, user_key, &context)
-            .expect("SDK fixture unlock");
-    let wrapped = unlock.master_key_wrapped_user_key.to_string();
-    let token = json!({
-        "access_token": "offline-placeholder",
-        "refresh_token": "offline-placeholder",
-        "expires_in": 7199,
-        "token_type": "Bearer",
-        "scope": "api offline_access",
-        "ForcePasswordReset": false,
-        "MasterPasswordPolicy": {"Object": "masterPasswordPolicy"},
-        "UserDecryptionOptions": {
-            "HasMasterPassword": true,
-            "Object": "userDecryptionOptions",
-            "MasterPasswordUnlock": {
-                "Kdf": {"KdfType": 0, "Iterations": ITERATIONS, "Memory": null, "Parallelism": null},
-                "Salt": ROUNDTRIP_ACCOUNT,
-                "MasterKeyWrappedUserKey": wrapped
-            }
-        }
-    });
-    let unlock = decode_fixture_login(
-        PASSWORD_TOKEN_URL,
-        ROUNDTRIP_ACCOUNT,
-        &prelogin,
-        &serde_json::to_vec(&token).unwrap(),
-    )
-    .expect("valid fixture response");
-    let ciphers: Vec<_> = dataset
-        .iter()
-        .enumerate()
-        .map(|(position, item)| {
-            let (key, item_key) = if position % 2 == 0 {
-                let key = context.generate_symmetric_key();
-                let wrapped = context.wrap_symmetric_key(user_key, key).expect("item key");
-                (key, Some(wrapped.to_string()))
-            } else {
-                (user_key, None)
-            };
-            let title: EncString = item["title"]
-                .as_str()
-                .unwrap()
-                .encrypt(&mut context, key)
-                .unwrap_or_else(|_| panic!("SDK failed to encrypt the fixture title"));
-            let mut cipher = json!({
-                "object": "cipherDetails", "id": item["id"], "name": title.to_string(),
-                "organizationId": null, "folderId": null, "deletedDate": null,
-                "reprompt": 0, "key": item_key, "attachments": null, "collectionIds": []
-            });
-            match item["kind"].as_str().unwrap() {
-                "secure_note" => {
-                    let notes: EncString = item["notes"]
-                        .as_str()
-                        .unwrap()
-                        .encrypt(&mut context, key)
-                        .unwrap_or_else(|_| panic!("SDK failed to encrypt the fixture note body"));
-                    cipher["type"] = json!(2);
-                    cipher["notes"] = json!(notes.to_string());
-                    cipher["secureNote"] = json!({"type": 0});
-                }
-                name @ ("card" | "identity") => {
-                    cipher["type"] = json!(if name == "card" { 3 } else { 4 });
-                    cipher[name] = json!({});
-                    for (field, value) in data[name].as_object().unwrap() {
-                        if value.is_null() {
-                            cipher[name][field] = Value::Null;
-                            continue;
-                        }
-                        let encrypted: EncString = value
-                            .as_str()
-                            .unwrap()
-                            .encrypt(&mut context, key)
-                            .expect("encrypt field");
-                        cipher[name][field] = json!(encrypted.to_string());
-                    }
-                }
-                _ => panic!("unsupported synthetic dataset kind"),
-            }
-            cipher
-        })
-        .collect();
-    let body = json!({
-        "object": "sync",
-        "profile": {"object": "profile", "email": ROUNDTRIP_ACCOUNT, "organizations": []},
-        "folders": [], "collections": [], "policies": [], "policiesNew": [],
-        "domains": null, "sends": [], "userDecryption": {"masterPasswordUnlock": null},
-        "ciphers": ciphers
-    });
-    (unlock, body)
 }
 
 #[test]
@@ -363,7 +250,7 @@ fn missing_null_and_encrypted_empty_details_remain_absent() {
 
 fn check_native_fields(data: &Value, card: &[(&str, &str, &str)], identity: &[(&str, &str, &str)]) {
     use crate::reveal::selected;
-    let (unlock, wire) = fixture_with_details(data);
+    let (unlock, wire) = fixture_with_details(data, false);
     let collection =
         open_offline_fixture_collection(&unlock, PASSWORD, &serde_json::to_vec(&wire).unwrap())
             .expect("authenticated records");

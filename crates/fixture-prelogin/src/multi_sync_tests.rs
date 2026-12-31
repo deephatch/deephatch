@@ -278,3 +278,85 @@ fn rejects_malformed_and_mismatched_details() {
     note["identity"] = json!({});
     assert!(decode_offline_fixture_collection(&body(&[note])).is_err());
 }
+
+#[test]
+fn personal_login_only_projects_exact_unrestricted_fields() {
+    let mut item = cipher("login");
+    item["type"] = json!(1);
+    item["secureNote"] = Value::Null;
+    item["notes"] = Value::Null;
+    item["archivedDate"] = Value::Null;
+    item["folderId"] = Value::Null;
+    item["edit"] = json!(true);
+    item["viewPassword"] = json!(true);
+    item["permissions"] = json!({"delete":true,"restore":true});
+    item["login"] = json!({"username":envelope(),"password":envelope(),"uri":envelope(),
+        "uris":[{"uri":envelope(),"match":null}],"totp":null,"fido2Credentials":[]});
+    let project = |v| decode_offline_fixture_collection(&body(&[v]));
+    let supported = project(item.clone()).unwrap();
+    assert!(
+        supported[0]
+            .encrypted_fields()
+            .map(|(k, _)| k)
+            .eq(["website", "username", "password"])
+    );
+    for pointer in [
+        "/login/username",
+        "/login/password",
+        "/login/uri",
+        "/login/uris",
+        "/viewPassword",
+        "/permissions",
+        "/edit",
+    ] {
+        let mut bad = item.clone();
+        *bad.pointer_mut(pointer).unwrap() = Value::Null;
+        assert_eq!(project(bad).unwrap()[0].encrypted_fields().count(), 0);
+    }
+    for key in [
+        "archivedDate",
+        "folderId",
+        "viewPassword",
+        "permissions",
+        "edit",
+    ] {
+        let mut missing = item.clone();
+        missing.as_object_mut().unwrap().remove(key);
+        assert_eq!(project(missing).unwrap()[0].encrypted_fields().count(), 0);
+    }
+    for (pointer, value) in [
+        ("/login/totp", json!(envelope())),
+        ("/login/fido2Credentials", json!([{}])),
+        (
+            "/login/uris",
+            json!([{"uri":envelope()},{"uri":envelope()}]),
+        ),
+        ("/login/uri", json!("mismatch")),
+        ("/login/uris/0/match", json!(1)),
+        ("/viewPassword", json!(false)),
+        ("/viewPassword", json!("true")),
+        ("/permissions/delete", json!(false)),
+        ("/edit", json!(false)),
+    ] {
+        let mut bad = item.clone();
+        *bad.pointer_mut(pointer).unwrap() = value;
+        assert_eq!(project(bad).unwrap()[0].encrypted_fields().count(), 0);
+    }
+    for parent in ["", "/login", "/login/uris/0", "/permissions"] {
+        let mut bad = item.clone();
+        bad.pointer_mut(parent).unwrap()["unknown"] = json!(true);
+        assert_eq!(project(bad).unwrap()[0].encrypted_fields().count(), 0);
+    }
+    for (field, value) in [
+        ("reprompt", json!(1)),
+        ("organizationId", json!("org")),
+        ("deletedDate", json!("date")),
+        ("archivedDate", json!("date")),
+    ] {
+        let mut bad = item.clone();
+        bad[field] = value;
+        assert!(project(bad).is_err());
+    }
+    item["login"]["password"] = json!("plaintext");
+    assert!(matches!(project(item), Err(Error::InvalidEncryptedField)));
+}

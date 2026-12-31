@@ -266,7 +266,9 @@ cargo run --locked --manifest-path src-tauri/sample-otp/Cargo.toml --features sa
 
 ## Try the local Vaultwarden client on macOS
 
-Use **DeepHatch Local Vault** only with the five-item synthetic fixture from [#22](https://github.com/deephatch/deephatch/issues/22). This separate debug build links the pinned Bitwarden SDK under the [development exception](KNOWN_ISSUES.md). It has no server picker and no write commands. Never enter a personal password. To explore without configuring a server, [use the sample vault](#run-the-native-sample-vault-on-macos).
+The [read-only synced Login proof](openspec/changes/read-synced-login/design.md) uses a separate opt-in build and an extended synthetic dataset. It does not add Logins to the default fixture.
+
+Use the standard **DeepHatch Local Vault** build only with the five-item synthetic fixture from [#22](https://github.com/deephatch/deephatch/issues/22). This separate debug build links the pinned Bitwarden SDK under the [development exception](KNOWN_ISSUES.md). It has no server picker and no write commands. Never enter a personal password. To explore without configuring a server, [use the sample vault](#run-the-native-sample-vault-on-macos).
 
 For a clean development environment, follow the [multi-item setup and ownership checks](openspec/changes/plan-live-synthetic-vault-seeding/design.md). The setup command creates disposable state and requires a bounded registration window. The new tooling intentionally refuses to reset an older unmarked pilot.
 
