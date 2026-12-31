@@ -1,5 +1,7 @@
 {"accounts":[{"attrs":{"uuid":"AAAAAAAAAAAAAAAAAAAAAAAAAA"},"vaults":[{"attrs":{"uuid":"bbbbbbbbbbbbbbbbbbbbbbbbbb","type":"P"},"items":[
 {"uuid":"cccccccccccccccccccccccccc","categoryUuid":"003","state":"active","overview":{"title":"Fictional travel plan"},"details":{"notesPlain":"North route via the lighthouse."}},
 {"uuid":"dddddddddddddddddddddddddd","categoryUuid":"003","state":"active","overview":{"title":"Fictional travel plan"},"details":{"notesPlain":"South route via the gardens."}},
-{"uuid":"eeeeeeeeeeeeeeeeeeeeeeeeee","categoryUuid":"003","state":"archived","overview":{"title":"Old plan"},"details":{"notesPlain":"Retired route."}}
+{"uuid":"eeeeeeeeeeeeeeeeeeeeeeeeee","categoryUuid":"003","state":"archived","overview":{"title":"Old plan"},"details":{"notesPlain":"Retired route."}},
+{"uuid":"ffffffffffffffffffffffffff","categoryUuid":"001","state":"active","overview":{"title":"Fictional lodge Login","url":"https://lodge.example.invalid"},"details":{"loginFields":[{"designation":"username","fieldType":"T","value":"guest.sample"},{"designation":"password","fieldType":"P","value":"lodge-demo-only"}]}},
+{"uuid":"gggggggggggggggggggggggggg","categoryUuid":"001","state":"active","overview":{"title":"Old lodge Login","url":"https://old.example.invalid"},"details":{"loginFields":[{"designation":"username","fieldType":"T","value":"retired.sample"},{"designation":"password","fieldType":"P","value":"retired-demo-only"}],"passwordHistory":[{"value":"omitted-example"}]}}
 ]}]}]}

@@ -1,4 +1,4 @@
-"""Exercise the locked preview or hosted synthetic clipboard probe inside an isolated GNOME Shell on Xvfb or headless Wayland."""
+"""Exercise the locked preview, fictional archive or hosted synthetic clipboard probe inside an isolated GNOME Shell on Xvfb or headless Wayland."""
 
 from contextlib import contextmanager
 import os
@@ -132,7 +132,78 @@ def wayland_probe(shell, command, version):
                 probe.kill()
 
 
-def verify(shell, *, clipboard=False, wayland=False):
+def close_overview(shell, version):
+    # Only address the unique bus connection of the launched private Shell.
+    if shell.poll() is not None or shell_version(shell.pid) != version:
+        raise SystemExit("Lost private Shell before archive launch.")
+    bus = ("gdbus", "call", "--session", "--dest")
+    daemon = (*bus, "org.freedesktop.DBus", "--object-path", "/org/freedesktop/DBus", "--method")
+    owner = re.fullmatch(r"\('(:[0-9]+\.[0-9]+)',\)", query(
+        *daemon, "org.freedesktop.DBus.GetNameOwner", "org.gnome.Shell",
+    ))
+    if not owner or query(*daemon, "org.freedesktop.DBus.GetConnectionUnixProcessID", owner[1]) != (
+        f"(uint32 {shell.pid},)"
+    ):
+        raise SystemExit("Unexpected private Shell owner.")
+    target = (*bus, owner[1], "--object-path", "/org/gnome/Shell", "--method")
+    key = ("org.gnome.Shell", "OverviewActive")
+    read = (*target, "org.freedesktop.DBus.Properties.Get", *key)
+    active = query(*read)
+    if active == "(<true>,)":
+        if shell.poll() is not None or query(
+            *target, "org.freedesktop.DBus.Properties.Set", *key, "<false>",
+        ) != "()":
+            raise SystemExit("Could not dismiss private GNOME Overview.")
+        deadline = time.monotonic() + 5
+        while active == "(<true>,)" and time.monotonic() < deadline:
+            time.sleep(0.1)
+            active = query(*read)
+    if active != "(<false>,)" or shell.poll() is not None or shell_version(shell.pid) != version:
+        raise SystemExit("Private GNOME Overview did not close on the expected Shell.")
+    print("Private GNOME Overview confirmed inactive.", flush=True)
+
+
+def archive_failure(output):
+    # Match complete native failure lines. Never forward arbitrary child text.
+    stages = (
+        "initial focus", "webview focus request", "script initialization", "required DOM",
+        "document focus", "IPC listeners", "unlock disabled", "initial lock", "unlock",
+        "unlock focus", "unlock results", "search", "filter", "reveal", "structured",
+        "create", "copy", "delete", "import", "receipt", "otp", "lock", "stale unlock",
+        "stale preview", "stale select", "stale lock", "stale access", "stale reopen",
+        "focus transition", "focus loss", "native focus loss", "unexpected blur",
+        "unexpected lock", "edit begin", "edit cancel", "edit draft", "edit focus",
+        "edit generator", "edit refresh", "edit reveal", "edit save", "idle reopen", "timeout",
+    )
+    lines = output.splitlines()
+    for stage in stages:
+        if f"DeepHatch native demo smoke: FAIL ({stage})".encode() in lines:
+            return stage
+    return "unrecognized result"
+
+
+def archive_probe(shell, version):
+    manifest = run_desktop_smoke.MANIFEST.parent / "sample-import" / "Cargo.toml"
+    binary = "deephatch-sample-import"
+    feature = "sample-import-smoke"
+    build = subprocess.run([
+        "cargo", "build", "--manifest-path", str(manifest), "--locked", "--offline",
+        "--features", feature, "--bin", binary, "--message-format=json-render-diagnostics",
+    ], check=True, stdout=subprocess.PIPE, encoding="utf-8", timeout=150)
+    executable = run_desktop_smoke.smoke_executable(
+        build.stdout, manifest, binary=binary, feature=feature,
+    )
+    close_overview(shell, version)
+    # Only the three fixed native lines are evidence. Never echo WebView output.
+    result = subprocess.run([executable], capture_output=True, timeout=30)
+    if result.returncode or result.stdout != (
+        b"DeepHatch native demo smoke: archive verified\nDeepHatch native demo smoke: login verified\nDeepHatch native demo smoke: PASS\n"
+    ):
+        raise SystemExit(f"Missing exact fictional archive and focus-loss evidence. "
+                         f"Stage: {archive_failure(result.stdout)}. Exit: {result.returncode}.")
+
+
+def verify(shell, *, clipboard=False, wayland=False, archive=False):
     backend = "headless Wayland" if wayland else "X11"
     deadline = time.monotonic() + 45
     while shell.poll() is None:
@@ -145,7 +216,9 @@ def verify(shell, *, clipboard=False, wayland=False):
     else:
         raise SystemExit("GNOME Shell exited before startup completed.")
     print(f"GNOME Shell ready on {backend}, version {version}", flush=True)
-    if clipboard:
+    if archive:
+        archive_probe(shell, version)
+    elif clipboard:
         command = [sys.executable, "-I", "-B", str(CLIPBOARD / "gtk_probe.py")]
         if wayland:
             wayland_probe(shell, command, version)
@@ -156,13 +229,16 @@ def verify(shell, *, clipboard=False, wayland=False):
     if shell.poll() is not None or shell_version(shell.pid, wayland=wayland) != version:
         raise SystemExit("GNOME Shell was lost during the probe.")
     probe = "Synthetic GTK clipboard" if clipboard else "Locked WebKitGTK preview"
+    if archive:
+        probe = "Fictional archive readback and focus loss"
     print(f"{probe} passed under GNOME Shell on {backend}.")
 
 
 def main(args=()):
     wayland = list(args) == ["--clipboard-wayland"]
     clipboard = wayland or list(args) == ["--clipboard"]
-    if args and not clipboard:
+    archive = list(args) == ["--archive"]
+    if args and not (clipboard or archive):
         raise SystemExit("Unknown GNOME probe.")
     command = ["gnome-shell"]
     if wayland:
@@ -172,9 +248,17 @@ def main(args=()):
             raise SystemExit("Requires an unused private Wayland display.")
         command.extend(["--headless", "--wayland", "--no-x11", "--virtual-monitor", "1280x800",
                         "--wayland-display", path.name])
-    elif clipboard:
-        guard = runpy.run_path(str(CLIPBOARD / "hosted.py"))
-        guard["check_virtual_x11"]()
+    elif clipboard or archive:
+        if clipboard:
+            guard = runpy.run_path(str(CLIPBOARD / "hosted.py"))
+            guard["check_virtual_x11"]()
+        elif not (os.environ.get("RUNNER_OS") == "Linux"
+                  and os.environ.get("DEEPHATCH_RUNNER_TYPE") == "github-hosted"
+                  and os.environ.get("GDK_BACKEND") == "x11"
+                  and re.fullmatch(r":[0-9]+", os.environ.get("DISPLAY", ""))
+                  and "/xvfb-run." in os.environ.get("XAUTHORITY", "")
+                  and os.environ.get("DBUS_SESSION_BUS_ADDRESS", "").startswith("unix:")):
+            raise SystemExit("Requires hosted Xvfb and private D-Bus.")
         home = os.environ.get("HOME")
         if not (home and os.environ.get("XDG_RUNTIME_DIR") == home + "/runtime"
                 and os.environ.get("XDG_CURRENT_DESKTOP") == "GNOME"
@@ -188,7 +272,7 @@ def main(args=()):
         raise SystemExit("Requires the isolated hosted X11 and D-Bus workflow.")
     with subprocess.Popen(command) as shell:
         try:
-            verify(shell, clipboard=clipboard, wayland=wayland)
+            verify(shell, clipboard=clipboard, wayland=wayland, archive=archive)
         finally:
             if shell.poll() is None:
                 shell.terminate()

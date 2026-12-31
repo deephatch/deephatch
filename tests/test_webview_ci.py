@@ -138,3 +138,16 @@ class HostedWebviewTests(unittest.TestCase):
             f"cargo +1.100.1 test --manifest-path {wrapper} --locked --offline --features sample-import",
             f"cargo +1.100.1 build --manifest-path {wrapper} --locked --offline --features sample-import",
         ])
+
+    def test_archive_smoke_uses_fresh_hosted_gnome_after_offline_wrapper_build(self):
+        before, step = WORKFLOW.split("      - name: Verify fictional archive readback under GNOME Shell\n")
+        self.assertIn("--locked --offline --features sample-import\n", before)
+        self.assertIn("if: runner.os == 'Linux'", step)
+        for item in ("timeout-minutes: 4", "RUSTUP_TOOLCHAIN: '1.100.1'",
+                     "CARGO_TARGET_DIR: ${{ github.workspace }}/src-tauri/target",
+                     "DEEPHATCH_RUNNER_TYPE: ${{ runner.environment }}",
+                     "GDK_BACKEND: x11", "XDG_SESSION_TYPE: x11", "GSETTINGS_BACKEND: memory",
+                     "unset XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME WAYLAND_DISPLAY SESSION_MANAGER",
+                     "/usr/bin/python3 -I -B tests/gnome_session.py xvfb-run -a dbus-run-session -- "
+                     "python -B tests/run_gnome_smoke.py --archive"):
+            self.assertIn(item, step)

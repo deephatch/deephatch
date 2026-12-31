@@ -242,7 +242,7 @@ impl Section {
 
 // Require a single canonical inert URL. Return only the editor's site label.
 // No trimming, URL rewriting, decoding or password normalization.
-fn login(
+pub(crate) fn login(
     title: String,
     url: String,
     username: String,

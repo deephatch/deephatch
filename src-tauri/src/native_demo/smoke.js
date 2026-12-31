@@ -6,6 +6,9 @@
   // smoke executable can use it to read the test password natively.
   const marker = "local-smoke-request";
   let unexpectedLock;
+  let archiveReadback = false;
+  let archiveCleared = false;
+  let archiveLogin = false;
   const report = (value) => {
     document.title = `DeepHatch native demo smoke: ${unexpectedLock ?? value}`;
   };
@@ -575,7 +578,7 @@
             source.value = key;
             source.dispatchEvent(new Event("change"));
           }
-          await waitFor(() => byId("import-rows").childElementCount === (key === "archive" ? 3 : 7));
+          await waitFor(() => byId("import-rows").childElementCount === (key === "archive" ? 5 : 7));
           assert(byId("note-body").hidden && !byId("note-body").textContent && !fields.childElementCount);
         };
         for (const [key, name] of [["one_password", "1Password"], ["bitwarden", "Bitwarden"]]) {
@@ -738,6 +741,42 @@
         assert(byId("note-body").hidden && !byId("note-body").textContent);
         byId("reveal").click();
         await waitFor(() => byId("note-body").textContent === "North route via the lighthouse.");
+        archiveReadback = true;
+        await openPreview("archive");
+        assert(archiveRows.textContent.includes("Password history cannot transfer") &&
+          !archiveRows.textContent.includes("guest.sample") && !archiveRows.textContent.includes("lodge-demo-only") &&
+          archiveRows.querySelectorAll('input[type="radio"]').length === 1);
+        archiveRows.querySelector('input[type="radio"][value="4"]').click();
+        assert(!confirm.disabled && !byId("import-limit").hidden);
+        confirm.click();
+        await waitFor(() => byId("detail-title").textContent === "Fictional lodge Login" && !reveal.disabled);
+        assert(!fields.childElementCount && !byId("login-mask").hidden && byId("otp-card").hidden &&
+          document.activeElement.dataset.item === byId("item-id").textContent);
+        reveal.click();
+        await waitFor(() => fields.childElementCount === 6);
+        const loginValues = [...fields.querySelectorAll("dd")].map(field => field.textContent);
+        assert(!fields.querySelector("a, input") && loginValues.length === 3 &&
+          loginValues[0] === "https://lodge.example.invalid" && loginValues[1] === "guest.sample" &&
+          loginValues[2] === "lodge-demo-only");
+        byId("review-import").click();
+        await waitFor(() => byId("receipt-dialog").open);
+        assert(!fields.childElementCount && byId("receipt-rows").childElementCount === 5 &&
+          !byId("receipt-dialog").textContent.includes("lodge-demo-only"));
+        byId("receipt-close").click();
+        const archiveId = byId("item-id").textContent;
+        assert(archiveId.startsWith("session-record-"));
+        await edit();
+        assert(byId("draft-website").value === "lodge" && byId("draft-username").value === "guest.sample" &&
+          secret.type === "password" && secret.value === "lodge-demo-only");
+        stage = "lock";
+        const beforeDraftLock = lockEvents;
+        expectedLocks = undefined;
+        key(document.activeElement, "Escape");
+        await waitFor(() => locked() && !byId("unlock").disabled && lockEvents > beforeDraftLock);
+        assert(!byId("composer").open && draftEmpty() && !fields.childElementCount);
+        await open();
+        assert(rows().every(row => row.dataset.item !== archiveId));
+        archiveLogin = true;
       }
       byId("new-note").click();
       assert(!fields.childElementCount);
@@ -776,9 +815,11 @@
         stage = "stale preview";
         assert((await core.invoke("demo_search", { session, query: "sample note" })).length === 0);
         assert((await core.invoke("demo_search", { session, query: "Fictional travel plan" })).length === 0);
+        assert((await core.invoke("demo_search", { session, query: "Fictional lodge Login" })).length === 0);
         for (const source of ["one_password", "bitwarden", "archive"]) {
           const preview = await core.invoke("demo_import_preview", { session, source });
-          assert(preview.rows.length === (source === "archive" ? 3 : 7) && preview.rows.every(row => row.imported === false));
+          assert(preview.rows.length === (source === "archive" ? 5 : 7) && preview.rows.every(row => row.imported === false));
+          if (source === "archive") archiveCleared = true;
         }
       }
     }
@@ -811,7 +852,7 @@
     expectedLocks = undefined;
     report("hide");
     await waitFor(() => focusLost && locked());
-    report("passed");
+    report(archiveReadback && archiveCleared && archiveLogin ? "archive login passed" : "passed");
   } catch {
     if (expectedLocks !== undefined) {
       if (!focused()) stage = "unexpected blur";

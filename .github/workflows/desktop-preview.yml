@@ -111,3 +111,20 @@ jobs:
           cargo +1.100.1 test --manifest-path src-tauri/Cargo.toml --locked --offline --features sample-import-host
           cargo +1.100.1 test --manifest-path src-tauri/sample-import/Cargo.toml --locked --offline --features sample-import
           cargo +1.100.1 build --manifest-path src-tauri/sample-import/Cargo.toml --locked --offline --features sample-import
+      - name: Verify fictional archive readback under GNOME Shell
+        if: runner.os == 'Linux'
+        timeout-minutes: 4
+        env:
+          RUSTUP_TOOLCHAIN: '1.100.1'
+          CARGO_TARGET_DIR: ${{ github.workspace }}/src-tauri/target
+          DEEPHATCH_RUNNER_TYPE: ${{ runner.environment }}
+          GDK_BACKEND: x11
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          LC_ALL: C.UTF-8
+          XDG_CURRENT_DESKTOP: GNOME
+          XDG_SESSION_TYPE: x11
+          GSETTINGS_BACKEND: memory
+        run: |
+          export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
+          unset XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME WAYLAND_DISPLAY SESSION_MANAGER
+          /usr/bin/python3 -I -B tests/gnome_session.py xvfb-run -a dbus-run-session -- python -B tests/run_gnome_smoke.py --archive
