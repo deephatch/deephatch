@@ -8,10 +8,11 @@ After the build, the runner checks Shell identity again and resolves its unique 
 
 ## Evidence
 
-The fixed renderer script marks completion only after both masked copies have been revealed and checked, then after lock, fresh unlock and reset archive history. The native harness checks the packaged window and requires loss of native focus and revocation before emitting archive evidence. The runner accepts only zero exit and the following exact stdout lines in sequence.
+The fixed renderer script marks completion only after both masked notes and the fictional Login have been revealed and checked, the Login draft has cleared on lock, and a fresh session shows no copies or consumed archive rows. The native harness checks the packaged window and requires loss of native focus and revocation before emitting archive evidence. The runner accepts only zero exit and the following exact stdout lines in sequence.
 
 ```text
 DeepHatch native demo smoke: archive verified
+DeepHatch native demo smoke: login verified
 DeepHatch native demo smoke: PASS
 ```
 

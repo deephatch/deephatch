@@ -251,13 +251,15 @@ pub(super) fn document_title_changed(window: WebviewWindow, title: String) {
                 finish(app, false, "focus transition");
             }
         }
-        "DeepHatch native demo smoke: passed" | "DeepHatch native demo smoke: archive passed" => {
+        "DeepHatch native demo smoke: passed"
+        | "DeepHatch native demo smoke: archive login passed" => {
             let passed = window.state::<SmokeState>().0.load(Ordering::Acquire) == FOCUS_LOST;
             if passed
                 && cfg!(feature = "sample-import-host")
-                && title == "DeepHatch native demo smoke: archive passed"
+                && title == "DeepHatch native demo smoke: archive login passed"
             {
                 println!("DeepHatch native demo smoke: archive verified");
+                println!("DeepHatch native demo smoke: login verified");
             }
             finish(app, passed, "native focus loss");
         }

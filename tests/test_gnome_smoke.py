@@ -307,7 +307,9 @@ class GnomeSmokeTests(unittest.TestCase):
 
         manifest = smoke.run_desktop_smoke.MANIFEST.parent / "sample-import" / "Cargo.toml"
         binary = "deephatch-sample-import"
-        marker = b"DeepHatch native demo smoke: archive verified\n"
+        notes = b"DeepHatch native demo smoke: archive verified\n"
+        login = b"DeepHatch native demo smoke: login verified\n"
+        marker = notes + login
         passed = b"DeepHatch native demo smoke: PASS\n"
         with tempfile.TemporaryDirectory() as root, patch.object(smoke.subprocess, "run") as run:
             path = smoke.Path(root).resolve() / binary
@@ -328,7 +330,7 @@ class GnomeSmokeTests(unittest.TestCase):
             self.assertTrue(build_call.kwargs["check"])
             self.assertEqual(probe_call.args[0], [path])
             self.assertEqual(probe_call.kwargs["timeout"], 30)
-            for code, stdout in [(0, b""), (0, passed), (0, marker), (0, marker + passed * 2),
+            for code, stdout in [(0, b""), (0, passed), (0, notes + passed), (0, login + passed), (0, marker), (0, marker + passed * 2),
                                  (1, marker + passed), (0, b"FAIL\n" + marker + passed)]:
                 run.side_effect = [build, Mock(returncode=code, stdout=stdout)]
                 with self.assertRaisesRegex(SystemExit, "evidence"):

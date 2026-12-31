@@ -1268,8 +1268,10 @@ test("opt-in sample preview imports only selected items, once per source and ord
             if (command === "demo_import_preview") {
               const preview = "c".repeat(32);
               expected = { session: "synthetic", source: fields.source, preview };
-              return { preview, rows: [1, 2, 3].map(ordinal => {
+              return { preview, rows: [1, 2, 3, 4, 5].map(ordinal => {
                 const imported = window.additions.includes("archive:" + ordinal);
+                if (ordinal > 3) return { ordinal, imported, collision: false, kind: "login",
+                  mapping: ordinal === 4 ? "login" : "review", omissions: ordinal === 4 ? [] : ["history"] };
                 return { ordinal, imported, collision: collision && ordinal !== 3 && !imported,
                   kind: "secure_note", mapping: ordinal === 3 ? "review" : "secure_note", omissions: ordinal === 3 ? ["inactive"] : [] };
               }) };
@@ -1277,12 +1279,12 @@ test("opt-in sample preview imports only selected items, once per source and ord
             if (command === "demo_import_note") {
               const [ordinal] = fields.ordinals;
               if (!expected || fields.preview !== expected.preview || fields.ordinals.length > 1 ||
-                  (ordinal && JSON.stringify(fields.keepBoth) !== JSON.stringify(collision ? [ordinal] : []))) throw new Error("wrong decision");
+                  (ordinal && JSON.stringify(fields.keepBoth) !== JSON.stringify(collision && ordinal < 3 ? [ordinal] : []))) throw new Error("wrong decision");
               expected = null;
               if (!ordinal) return [];
-              const id = "session-note-" + "c".repeat(31) + ordinal;
+              const id = (ordinal === 4 ? "session-record-" : "session-note-") + "c".repeat(31) + ordinal;
               window.additions.push("archive:" + ordinal);
-              rows.push({ title, id, kind: "secure_note" });
+              rows.push(ordinal === 4 ? { title: "Lodge fixture", id, kind: "sample_login" } : { title, id, kind: "secure_note" });
               return [id];
             }
           }
@@ -1726,7 +1728,7 @@ test("opt-in sample preview imports only selected items, once per source and ord
       assert.doesNotMatch(await dialog.textContent(), /Fictional travel plan|South route|North route/);
     };
     await openArchive();
-    const radios = dialog.getByRole("radio");
+    const radios = dialog.getByRole("radio", { name: /[12]\. Secure [Nn]ote/ });
     assert.equal(await radios.count(), 2);
     await radios.first().press("ArrowDown");
     assert.equal(await radios.last().isChecked(), true);
@@ -1751,9 +1753,27 @@ test("opt-in sample preview imports only selected items, once per source and ord
     assert.equal(await page.locator("#note-body").textContent(), "");
     await page.locator("#reveal").press("Enter");
     await page.getByText("North route", { exact: true }).waitFor();
+    await openArchive();
+    assert.match(await dialog.textContent(), /Review separately · history/);
+    assert.equal(await dialog.getByRole("radio").count(), 1);
+    await dialog.getByRole("radio", { name: "4. Login" }).press("Space");
+    assert.equal(await page.locator("#import-limit").isVisible(), true);
+    await confirm.press("Enter");
+    await page.locator("#detail-title").filter({ hasText: "Lodge fixture" }).waitFor();
+    assert.equal(await page.locator("#login-mask").isVisible(), true);
+    assert.equal(await page.locator("#item-fields").textContent(), "");
+    await page.locator("#reveal").press("Enter");
+    await page.getByText("Private alias", { exact: true }).waitFor();
+    assert.equal(await page.locator("#item-fields a").count(), 0);
+    await review.press("Enter");
+    await receipt.waitFor();
+    assert.equal(await receipt.getByRole("listitem").count(), 5);
+    assert.deepEqual(await receipt.locator(".receipt-outcome").allTextContents(),
+      ["Added earlier this session", "Added earlier this session", "Blocked", "Added now", "Blocked"]);
+    assert.doesNotMatch(await page.locator("body").textContent(), /Private alias|Private sample_login/);
     await page.keyboard.press("Escape");
     await open.waitFor();
-    assert.doesNotMatch(await page.locator("body").textContent(), /Fictional travel plan|South route|North route/);
+    assert.doesNotMatch(await page.locator("body").textContent(), /Fictional travel plan|South route|North route|Lodge fixture|Private alias/);
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

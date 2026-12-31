@@ -69,7 +69,7 @@ pub struct SessionNote {
     pub notes: String,
 }
 
-mod records;
+pub(crate) mod records;
 pub use records::SessionItem;
 
 #[derive(Default)]

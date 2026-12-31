@@ -106,6 +106,7 @@ impl ImportRow {
             (ImportSource::Archive, 1 | 2, "secure_note", "secure_note") => {
                 Some(Eligible::SecureNote)
             }
+            (ImportSource::Archive, 4, "login", "login") => Some(Eligible::Login),
             (ImportSource::Archive, ..) => None,
             (ImportSource::OnePassword, 1, "secure_note", "secure_note")
             | (ImportSource::Bitwarden, 2, "secure_note", "secure_note") => {
@@ -130,7 +131,7 @@ pub type ArchiveApproval = Box<dyn FnOnce(usize) -> Option<ImportItem> + Send>;
 
 #[derive(Clone, Copy)]
 pub struct ImportBackend {
-    pub archive: fn(&dyn Fn(&str) -> bool) -> Option<(bool, ArchiveApproval)>,
+    pub archive: fn(&dyn Fn(&str) -> bool) -> Option<(bool, bool, ArchiveApproval)>,
     pub guide: fn() -> ImportGuide,
     pub preview: fn(ImportSource, &dyn Fn(&str) -> bool) -> Option<Vec<ImportRow>>,
     pub item: fn(ImportSource, usize) -> Option<ImportItem>,
@@ -205,26 +206,26 @@ impl DemoOwner {
                     let vault = index?;
                     let matches = |title: &str| vault.has_matching_title(title);
                     if source == ImportSource::Archive {
-                        let (collision, approval) = (backend.archive)(&matches)?;
+                        let (note_match, login_match, approval) = (backend.archive)(&matches)?;
                         archive = Some(approval);
                         return Some(
-                            (1..=3)
-                                .map(|ordinal| ImportRow {
-                                    ordinal,
-                                    kind: "secure_note",
-                                    collision: ordinal != 3 && collision,
-                                    mapping: if ordinal == 3 {
-                                        "review"
-                                    } else {
-                                        "secure_note"
-                                    },
-                                    omissions: if ordinal == 3 {
-                                        vec!["inactive"]
-                                    } else {
-                                        vec![]
-                                    },
-                                })
-                                .collect(),
+                            [
+                                ("secure_note", note_match, None),
+                                ("secure_note", note_match, None),
+                                ("secure_note", false, Some("inactive")),
+                                ("login", login_match, None),
+                                ("login", false, Some("history")),
+                            ]
+                            .into_iter()
+                            .enumerate()
+                            .map(|(index, (kind, collision, blocked))| ImportRow {
+                                ordinal: index + 1,
+                                kind,
+                                collision,
+                                mapping: if blocked.is_some() { "review" } else { kind },
+                                omissions: blocked.into_iter().collect(),
+                            })
+                            .collect(),
                         );
                     }
                     (backend.preview)(source, &matches)
@@ -465,7 +466,16 @@ mod tests {
             archive: |matches| {
                 Some((
                     matches("Twin"),
+                    matches("Mountain"),
                     Box::new(|ordinal| {
+                        if ordinal == 4 {
+                            return Some(ImportItem::Login {
+                                title: "Mountain".into(),
+                                website: "lodge".into(),
+                                username: "guest.sample".into(),
+                                password: "fictional-only".into(),
+                            });
+                        }
                         Some(ImportItem::SecureNote {
                             title: "Twin".into(),
                             notes: format!("Fictional {ordinal}"),
@@ -594,6 +604,59 @@ mod tests {
         owner.lock();
         owner.unlock().unwrap();
         assert!(run(&mut owner, NOTE, stale).is_none());
+    }
+
+    #[test]
+    fn archive_login_requires_its_own_consent_preserves_neighbor_and_locks() {
+        let (mut owner, session) = opened();
+        let old = owner
+            .insert_note(&session, "mountain", "original content")
+            .unwrap();
+        let request = |owner: &mut DemoOwner| {
+            let report = run(
+                owner,
+                PREVIEW,
+                json!({"session":session,"source":"archive"}),
+            )
+            .unwrap();
+            let rows = &report["rows"];
+            assert!(rows[0]["collision"] == false && rows[3]["collision"] == true);
+            assert_eq!(rows[4]["omissions"], json!(["history"]));
+            for value in ["Mountain", "lodge", "guest.sample", "fictional-only"] {
+                assert!(!report.to_string().contains(value));
+            }
+            json!({"session":session,"source":"archive","preview":report["preview"],"ordinals":[4],"keepBoth":[4]})
+        };
+        for consent in [json!([]), json!([1]), json!([4, 4])] {
+            let mut args = request(&mut owner);
+            args["keepBoth"] = consent;
+            assert!(run(&mut owner, NOTE, args).is_none());
+        }
+        let args = request(&mut owner);
+        let ids = run(&mut owner, NOTE, args.clone()).unwrap();
+        assert!(run(&mut owner, NOTE, args).is_none());
+        let id = ids[0].as_str().unwrap();
+        let shown = owner.search(&session, "Mountain").unwrap();
+        assert_eq!(shown.as_array().unwrap().len(), 2);
+        assert!(!shown.to_string().contains("fictional-only"));
+        assert!(owner.reveal(&session, id).is_none());
+        owner.select(&session, id).unwrap();
+        let fields = &owner.reveal(&session, id).unwrap()["fields"];
+        assert!(
+            fields[0]["value"] == "https://lodge.example.invalid"
+                && fields[1]["value"] == "guest.sample"
+                && fields[2]["value"] == "fictional-only"
+        );
+        let original = old.as_str().unwrap();
+        owner.select(&session, original).unwrap();
+        assert!(owner.reveal(&session, original).unwrap()["note"] == "original content");
+        owner.lock();
+        assert!(owner.reveal(&session, id).is_none());
+        let fresh = owner.unlock().unwrap();
+        assert_eq!(
+            owner.search(fresh["session"].as_str().unwrap(), "Mountain"),
+            Some(json!([]))
+        );
     }
 
     #[test]

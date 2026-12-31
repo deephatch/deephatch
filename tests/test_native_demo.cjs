@@ -1386,6 +1386,8 @@ test("fictional archive refuses malformed plans, bulk selection and missing cons
   const plan = { preview: "d".repeat(32), rows: [
     { ...note, ordinal: 1 }, { ...note, ordinal: 2 },
     { ...note, ordinal: 3, mapping: "review", omissions: ["inactive"] },
+    { ...note, ordinal: 4, kind: "login", mapping: "login" },
+    { ...note, ordinal: 5, kind: "login", mapping: "review", omissions: ["history"] },
   ] };
   let preview = plan;
   const decisions = [];
@@ -1396,7 +1398,11 @@ test("fictional archive refuses malformed plans, bulk selection and missing cons
   await f.started;
   await f.client.unlock();
   await settled();
-  for (const invalid of [importPlan(), { ...plan, rows: [...plan.rows.slice(0, 2), { ...note, ordinal: 3 }] }]) {
+  for (const invalid of [importPlan(),
+    { ...plan, rows: plan.rows.map(row => row.ordinal === 3 ? { ...note, ordinal: 3 } : row) },
+    { ...plan, rows: plan.rows.map(row => row.ordinal === 5 ? { ...row, mapping: "login", omissions: [] } : row) },
+    { ...plan, rows: plan.rows.map(row => row.ordinal === 4 ? { ...row, omissions: ["history"] } : row) },
+  ]) {
     preview = invalid;
     await f.client.previewImport("archive");
     assert.equal(f.state().importPlan.phase, "error");
@@ -1404,6 +1410,8 @@ test("fictional archive refuses malformed plans, bulk selection and missing cons
   preview = plan;
   await f.client.previewImport("archive");
   await f.client.confirmImport([1, 2]);
+  await f.client.confirmImport([4, 1]);
+  await f.client.confirmImport([5]);
   await f.client.confirmImport([3]);
   assert.equal(decisions.length, 0);
   f.client.closeImport();

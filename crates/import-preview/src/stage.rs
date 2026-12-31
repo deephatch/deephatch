@@ -25,7 +25,7 @@ pub enum StageError {
 
 impl fmt::Display for StageError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Note staging refused: {self:?}")
+        write!(f, "Item staging refused: {self:?}")
     }
 }
 impl std::error::Error for StageError {}
@@ -218,7 +218,12 @@ impl FictionalPair {
     pub fn preview(matches: &dyn Fn(&str) -> bool) -> Option<Self> {
         let bytes = fictional_bytes()?;
         let report = crate::plan_1pux(bytes).ok()?;
-        if report.items.len() != 3
+        if report.items.len() != 5
+            || report.items[4].target != Some(CandidateTarget::Login)
+            || report.items[4]
+                .losses
+                .count(LossCode::PasswordHistoryDeferred)
+                != 1
             || report.omitted != 0
             || report.items[2].losses.count(LossCode::NonActiveItem) != 1
         {
@@ -262,3 +267,6 @@ fn fictional_bytes() -> Option<&'static [u8]> {
     })
     .as_deref()
 }
+
+mod login;
+pub use login::{FictionalArchive, PendingLogin, preview_login};

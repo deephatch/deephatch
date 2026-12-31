@@ -124,12 +124,15 @@ function validPreview(plan, source) {
   if (!plan || Object.keys(plan).length !== 2 || typeof plan.preview !== "string" ||
       !Array.isArray(plan.rows)) return false;
   if (source === "archive") {
-    if (plan.rows.length !== 3 || !plan.rows.every((row, index) =>
-      row && Object.keys(row).length === 6 && row.ordinal === index + 1 && row.kind === "secure_note" &&
-      typeof row.imported === "boolean" && typeof row.collision === "boolean" && Array.isArray(row.omissions) &&
-      (index === 2 ? !row.imported && !row.collision && row.mapping === "review" &&
-        row.omissions.length === 1 && row.omissions[0] === "inactive" :
-        row.mapping === "secure_note" && !row.omissions.length && !(row.imported && row.collision)))) return false;
+    if (plan.rows.length !== 5 || !plan.rows.every((row, index) => {
+      const kind = index < 3 ? "secure_note" : "login";
+      const blocked = index === 2 ? "inactive" : index === 4 ? "history" : null;
+      return row && Object.keys(row).length === 6 && row.ordinal === index + 1 && row.kind === kind &&
+        typeof row.imported === "boolean" && typeof row.collision === "boolean" && Array.isArray(row.omissions) &&
+        (blocked ? !row.imported && !row.collision && row.mapping === "review" &&
+          row.omissions.length === 1 && row.omissions[0] === blocked :
+          row.mapping === kind && !row.omissions.length && !(row.imported && row.collision));
+    })) return false;
     return plan.rows.some(selectable) ? /^[a-f0-9]{32}$/.test(plan.preview) : plan.preview === "";
   }
   if (plan.rows.length !== 7) return false;
@@ -1074,7 +1077,9 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
 
   function loginWarning(warning, source, blockedRow) {
     warning.className = "login-warning";
-    if (blockedRow) {
+    if (blockedRow && source === "archive") {
+      warning.textContent = "Password history cannot transfer. This Login stays in the original archive.";
+    } else if (blockedRow) {
       const blocked = blockedLogin[source];
       const heading = doc.createElement("strong");
       heading.textContent = blocked.warning;
@@ -1149,7 +1154,7 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
     const canSelect = !plan?.guide && plan?.phase === "ready";
     const archive = plan?.source === "archive";
     element("import-help").textContent = archive
-      ? "Rows 1 and 2 share a title. Choose one by row number. Locking removes added items."
+      ? "Choose one item. Notes 1 and 2 share a title. Login 4 uses a fictional site. Locking removes added items."
       : "Choose one or more eligible items to add to this session. No files are opened. Locking removes added items.";
     element("import-all").hidden = archive || !canSelect || !plan.rows.some(row => selectable(row) && !row.collision);
     element("import-all").textContent = plan?.rows?.some(row => row.collision) ? "Select non-matches" : "Select all eligible";
@@ -1230,7 +1235,7 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
     }
     const message = {
       loading: "Checking the sample…", adding: "Adding selection…",
-      imported: archive ? "Both eligible notes added in this session." : "All 4 eligible items added in this session. Choose another sample or close.",
+      imported: archive ? "All 3 eligible items added in this session." : "All 4 eligible items added in this session. Choose another sample or close.",
       error: "Couldn’t preview this sample. Choose another source or close.",
       unconfirmed: "Couldn’t confirm the import. Check the list before trying again.",
     }[plan.phase];

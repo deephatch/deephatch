@@ -194,10 +194,10 @@ def archive_probe(shell, version):
         build.stdout, manifest, binary=binary, feature=feature,
     )
     close_overview(shell, version)
-    # Only the two fixed native lines are evidence. Never echo WebView output.
+    # Only the three fixed native lines are evidence. Never echo WebView output.
     result = subprocess.run([executable], capture_output=True, timeout=30)
     if result.returncode or result.stdout != (
-        b"DeepHatch native demo smoke: archive verified\nDeepHatch native demo smoke: PASS\n"
+        b"DeepHatch native demo smoke: archive verified\nDeepHatch native demo smoke: login verified\nDeepHatch native demo smoke: PASS\n"
     ):
         raise SystemExit(f"Missing exact fictional archive and focus-loss evidence. "
                          f"Stage: {archive_failure(result.stdout)}. Exit: {result.returncode}.")

@@ -88,7 +88,11 @@ fn preview(source: ImportSource, matches: &dyn Fn(&str) -> bool) -> Option<Vec<I
 
 fn item(source: ImportSource, ordinal: usize) -> Option<ImportItem> {
     let source = fixture(source)?;
-    Some(match sample::session_item(source, ordinal).ok()? {
+    Some(convert(sample::session_item(source, ordinal).ok()?))
+}
+
+fn convert(item: SessionItem) -> ImportItem {
+    match item {
         SessionItem::SecureNote(note) => ImportItem::SecureNote {
             title: note.title,
             notes: note.notes,
@@ -128,22 +132,17 @@ fn item(source: ImportSource, ordinal: usize) -> Option<ImportItem> {
             last,
             alias,
         },
-    })
+    }
 }
 
 pub(super) fn adapter() -> ImportBackend {
     ImportBackend {
         archive: |matches| {
-            let pair = deephatch_import_preview::stage::FictionalPair::preview(matches)?;
+            let archive = deephatch_import_preview::stage::FictionalArchive::preview(matches)?;
             Some((
-                pair.collision,
-                Box::new(move |ordinal| {
-                    let note = pair.approve(ordinal)?;
-                    Some(ImportItem::SecureNote {
-                        title: note.title,
-                        notes: note.notes,
-                    })
-                }),
+                archive.note_collision,
+                archive.login_collision,
+                Box::new(move |ordinal| archive.approve(ordinal).map(convert)),
             ))
         },
         preview,
@@ -162,16 +161,37 @@ mod tests {
             (1, "North route via the lighthouse."),
             (2, "South route via the gardens."),
         ] {
-            let (collision, approval) =
+            let (collision, login_match, approval) =
                 (adapter().archive)(&|title| title == "Fictional travel plan").unwrap();
-            assert!(collision);
+            assert!(collision && !login_match);
             let Some(ImportItem::SecureNote { title, notes }) = approval(ordinal) else {
                 panic!("expected a note")
             };
             assert!(title == "Fictional travel plan" && notes == expected);
             assert!(item(ImportSource::Archive, ordinal).is_none());
         }
-        assert!((adapter().archive)(&|_| false).unwrap().1(3).is_none());
+        for blocked in [3, 5] {
+            assert!((adapter().archive)(&|_| false).unwrap().2(blocked).is_none());
+        }
+        let (note_match, login_match, approval) =
+            (adapter().archive)(&|title| title == "Fictional lodge Login").unwrap();
+        assert!(!note_match && login_match);
+        let Some(ImportItem::Login {
+            title,
+            website,
+            username,
+            password,
+        }) = approval(4)
+        else {
+            panic!("expected a Login")
+        };
+        assert!(
+            title == "Fictional lodge Login"
+                && website == "lodge"
+                && username == "guest.sample"
+                && password == "lodge-demo-only"
+        );
+        assert!(item(ImportSource::Archive, 4).is_none());
     }
 
     #[test]
