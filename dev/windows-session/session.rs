@@ -1,10 +1,14 @@
 #![cfg(windows)]
 //! No app, IPC, live backend, clipboard or system transition.
+use admission::{Guard, Source};
 use deephatch_core::{
     clipboard_expiry::{ConditionalClear, ConditionalClearResult},
     vault_service::{VaultLifecycleEvent, VaultLifecycleOutcome, VaultService},
 };
 use window::{Listener, Stimulus::*};
+
+#[path = "../../src-tauri/src/native_demo/local/win_admission.rs"]
+mod admission;
 
 #[path = "../../src-tauri/src/native_demo/local/win_messages.rs"]
 mod messages;
@@ -20,20 +24,27 @@ impl ConditionalClear<()> for NoClipboard {
     }
 }
 
-fn deliver(listener: &Listener, owner: &mut Owner) -> Option<usize> {
-    let mut count = 0;
-    if listener.drain(|event| {
+impl Source for Listener {
+    fn drain(&self, apply: impl FnMut(Event)) -> bool {
+        Listener::drain(self, apply)
+    }
+}
+
+fn guard(listener: &Listener) -> Guard<'_, Listener, Owner> {
+    Guard::new(Some(listener), Owner::new(), |owner, event| {
         assert!(matches!(
             owner.on_native_event(event, &mut NoClipboard),
             VaultLifecycleOutcome::Locked(_)
         ));
-        count += 1;
-    }) {
-        Some(count)
-    } else {
-        owner.lock(&mut NoClipboard);
-        None
-    }
+    })
+}
+
+fn unlock(owner: &mut Owner) -> deephatch_core::SessionPermit {
+    let attempt = owner.begin_unlock().unwrap();
+    assert!(owner.finish_unlock(attempt, Some(())));
+    let permit = owner.permit().unwrap();
+    assert!(owner.complete_sync(&permit, "synthetic"));
+    permit
 }
 
 #[test]
@@ -41,41 +52,53 @@ fn session_and_power_revoke_on_a_private_window() {
     // One thread owns the hidden window, queue and synthetic vault. No
     // application work takes place between message dispatch and drain.
     let listener = Listener::open();
-    let mut owner = Owner::new();
+    let mut gate = guard(&listener);
     for reason in [Lock, Suspend, Automatic, Automatic, Resume] {
-        let attempt = owner.begin_unlock().unwrap();
-        assert!(owner.finish_unlock(attempt, Some(())));
-        let permit = owner.permit().unwrap();
-        assert!(owner.complete_sync(&permit, "synthetic"));
+        let permit = gate.admit(unlock).unwrap();
         for ignored in [ForeignLock, Status, Unlock] {
             listener.send(ignored);
-            assert_eq!(deliver(&listener, &mut owner), Some(0));
+            assert_eq!(gate.pump(), Some(0));
             assert_eq!(
-                owner.with_session(&permit, |_, index| index.copied()),
+                gate.admit(|owner| owner.with_session(&permit, |_, index| index.copied()))
+                    .unwrap(),
                 Some(Some("synthetic"))
             );
         }
 
         listener.send(reason);
-        assert_eq!(deliver(&listener, &mut owner), Some(1));
+        assert_eq!(gate.pump(), Some(1));
         assert!(permit.cancellation().is_cancelled());
-        assert!(!owner.complete_sync(&permit, "late"));
+        assert_eq!(
+            gate.admit(|owner| owner.complete_sync(&permit, "late")),
+            Some(false)
+        );
         listener.send(Unlock);
-        assert_eq!(deliver(&listener, &mut owner), Some(0));
-        assert!(owner.permit().is_none());
+        assert_eq!(gate.pump(), Some(0));
+        assert_eq!(gate.admit(|owner| owner.permit().is_none()), Some(true));
     }
-    let pending = owner.begin_unlock().unwrap();
+    let pending = gate.admit(|owner| owner.begin_unlock().unwrap()).unwrap();
     listener.send(Automatic);
-    assert_eq!(deliver(&listener, &mut owner), Some(1));
-    assert!(!owner.finish_unlock(pending, Some(())));
+    assert_eq!(gate.pump(), Some(1));
+    assert_eq!(
+        gate.admit(|owner| owner.finish_unlock(pending, Some(()))),
+        Some(false)
+    );
+    let pending = gate.admit(|owner| owner.begin_unlock().unwrap()).unwrap();
+    let cancellation = pending.cancellation();
+    listener.send(Close);
+    assert!(
+        gate.admit(|owner| owner.finish_unlock(pending, Some(())))
+            .is_none()
+    );
+    assert!(cancellation.is_cancelled());
+    assert!(gate.admit(unlock).is_none());
     listener.close();
 
     // A second registration with the same class must succeed after cleanup.
     for overflow in [false, true] {
         let listener = Listener::open();
-        let attempt = owner.begin_unlock().unwrap();
-        assert!(owner.finish_unlock(attempt, Some(())));
-        let permit = owner.permit().unwrap();
+        let mut gate = guard(&listener);
+        let permit = gate.admit(unlock).unwrap();
         if overflow {
             for _ in 0..9 {
                 listener.send(Automatic);
@@ -83,9 +106,14 @@ fn session_and_power_revoke_on_a_private_window() {
         } else {
             listener.send(Close);
         }
-        assert_eq!(deliver(&listener, &mut owner), None);
+        assert!(
+            gate.admit(|owner| owner.complete_sync(&permit, "late"))
+                .is_none()
+        );
         assert!(permit.cancellation().is_cancelled());
-        assert_eq!(deliver(&listener, &mut owner), None);
+        listener.send(Unlock);
+        assert!(gate.admit(unlock).is_none());
+        assert_eq!(gate.pump(), None);
         listener.close();
     }
 }
