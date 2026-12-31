@@ -298,9 +298,10 @@ class GnomeSmokeTests(unittest.TestCase):
         shell.poll.return_value = None
         with self.assertRaisesRegex(SystemExit, "lost"):
             smoke.verify(shell, archive=True)
-        run.assert_called_once_with()
+        run.assert_called_once_with(shell, "46")
 
-    def test_archive_requires_exact_build_exit_and_native_evidence(self):
+    @patch.object(smoke, "close_overview")
+    def test_archive_requires_exact_build_exit_and_native_evidence(self, close):
         import json
         import tempfile
 
@@ -314,9 +315,11 @@ class GnomeSmokeTests(unittest.TestCase):
             artifact = {"reason": "compiler-artifact", "target": {"kind": ["bin"], "name": binary},
                         "manifest_path": str(manifest), "features": ["sample-import", "sample-import-smoke"],
                         "executable": str(path)}
+            shell = Mock(pid=10)
             build = Mock(stdout=json.dumps(artifact))
             run.side_effect = [build, Mock(returncode=0, stdout=marker + passed)]
-            smoke.archive_probe()
+            smoke.archive_probe(shell, "46")
+            close.assert_called_once_with(shell, "46")
             build_call, probe_call = run.call_args_list
             self.assertEqual(build_call.args[0], [
                 "cargo", "build", "--manifest-path", str(manifest), "--locked", "--offline",
@@ -329,10 +332,60 @@ class GnomeSmokeTests(unittest.TestCase):
                                  (1, marker + passed), (0, b"FAIL\n" + marker + passed)]:
                 run.side_effect = [build, Mock(returncode=code, stdout=stdout)]
                 with self.assertRaisesRegex(SystemExit, "evidence"):
-                    smoke.archive_probe()
+                    smoke.archive_probe(shell, "46")
+            run.side_effect = [build, Mock(returncode=1,
+                                          stdout=b"canary\nDeepHatch native demo smoke: FAIL (document focus)\n")]
+            with self.assertRaisesRegex(SystemExit, "document focus") as caught:
+                smoke.archive_probe(shell, "46")
+            self.assertNotIn("canary", str(caught.exception))
             run.side_effect = [build, smoke.subprocess.TimeoutExpired(binary, 30)]
             with self.assertRaises(smoke.subprocess.TimeoutExpired):
-                smoke.archive_probe()
+                smoke.archive_probe(shell, "46")
             run.side_effect = [Mock(stdout=json.dumps(dict(artifact, features=["sample-import"])))]
             with self.assertRaisesRegex(SystemExit, "Cargo did not report"):
-                smoke.archive_probe()
+                smoke.archive_probe(shell, "46")
+
+    @patch.object(smoke, "shell_version", return_value="46")
+    @patch.object(smoke, "query")
+    @patch("builtins.print")
+    def test_archive_overview_is_closed_only_on_verified_private_shell(self, output, query, version):
+        shell = Mock(pid=10)
+        shell.poll.return_value = None
+        query.side_effect = ["(':1.42',)", "(uint32 10,)", "(<true>,)", "()", "(<false>,)"]
+        smoke.close_overview(shell, "46")
+        calls = [call.args for call in query.call_args_list]
+        self.assertEqual(calls[3], ("gdbus", "call", "--session", "--dest", ":1.42",
+                                    "--object-path", "/org/gnome/Shell", "--method",
+                                    "org.freedesktop.DBus.Properties.Set", "org.gnome.Shell",
+                                    "OverviewActive", "<false>"))
+        self.assertEqual(calls[4], calls[2])
+        self.assertIn(":1.42", calls[4])
+        query.reset_mock()
+        query.side_effect = ["(':1.42',)", "(uint32 10,)", "(<false>,)"]
+        smoke.close_overview(shell, "46")
+        self.assertEqual(query.call_count, 3)
+        query.side_effect = ["(':1.42',)", "(uint32 10,)", "(<true>,)", "()"]
+        with patch.object(smoke.time, "monotonic", side_effect=[0, 6]):
+            with self.assertRaisesRegex(SystemExit, "did not close"):
+                smoke.close_overview(shell, "46")
+        for replies in [
+            ["(':1.42',)", "(uint32 11,)"],
+            ["(':1.42',)", "(uint32 10,)", ""],
+            ["(':1.42',)", "(uint32 10,)", "(<true>,)", ""],
+        ]:
+            query.side_effect = replies
+            with self.assertRaises(SystemExit):
+                smoke.close_overview(shell, "46")
+        version.return_value = None
+        query.reset_mock()
+        with self.assertRaises(SystemExit):
+            smoke.close_overview(shell, "46")
+        query.assert_not_called()
+
+    def test_failure_only_reports_known_stage_names(self):
+        for stage in ("document focus", "unexpected lock", "import", "native focus loss", "timeout"):
+            output = f"DeepHatch native demo smoke: FAIL ({stage})\n".encode()
+            self.assertEqual(smoke.archive_failure(output), stage)
+        for output in [b"DeepHatch native demo smoke: FAIL (sensitive canary)\n",
+                       b"DeepHatch native demo smoke: PASS\n", b"unknown\xff"]:
+            self.assertEqual(smoke.archive_failure(output), "unrecognized result")

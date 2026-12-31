@@ -132,7 +132,57 @@ def wayland_probe(shell, command, version):
                 probe.kill()
 
 
-def archive_probe():
+def close_overview(shell, version):
+    # Only address the unique bus connection of the launched private Shell.
+    if shell.poll() is not None or shell_version(shell.pid) != version:
+        raise SystemExit("Lost private Shell before archive launch.")
+    bus = ("gdbus", "call", "--session", "--dest")
+    daemon = (*bus, "org.freedesktop.DBus", "--object-path", "/org/freedesktop/DBus", "--method")
+    owner = re.fullmatch(r"\('(:[0-9]+\.[0-9]+)',\)", query(
+        *daemon, "org.freedesktop.DBus.GetNameOwner", "org.gnome.Shell",
+    ))
+    if not owner or query(*daemon, "org.freedesktop.DBus.GetConnectionUnixProcessID", owner[1]) != (
+        f"(uint32 {shell.pid},)"
+    ):
+        raise SystemExit("Unexpected private Shell owner.")
+    target = (*bus, owner[1], "--object-path", "/org/gnome/Shell", "--method")
+    key = ("org.gnome.Shell", "OverviewActive")
+    read = (*target, "org.freedesktop.DBus.Properties.Get", *key)
+    active = query(*read)
+    if active == "(<true>,)":
+        if shell.poll() is not None or query(
+            *target, "org.freedesktop.DBus.Properties.Set", *key, "<false>",
+        ) != "()":
+            raise SystemExit("Could not dismiss private GNOME Overview.")
+        deadline = time.monotonic() + 5
+        while active == "(<true>,)" and time.monotonic() < deadline:
+            time.sleep(0.1)
+            active = query(*read)
+    if active != "(<false>,)" or shell.poll() is not None or shell_version(shell.pid) != version:
+        raise SystemExit("Private GNOME Overview did not close on the expected Shell.")
+    print("Private GNOME Overview confirmed inactive.", flush=True)
+
+
+def archive_failure(output):
+    # Match complete native failure lines. Never forward arbitrary child text.
+    stages = (
+        "initial focus", "webview focus request", "script initialization", "required DOM",
+        "document focus", "IPC listeners", "unlock disabled", "initial lock", "unlock",
+        "unlock focus", "unlock results", "search", "filter", "reveal", "structured",
+        "create", "copy", "delete", "import", "receipt", "otp", "lock", "stale unlock",
+        "stale preview", "stale select", "stale lock", "stale access", "stale reopen",
+        "focus transition", "focus loss", "native focus loss", "unexpected blur",
+        "unexpected lock", "edit begin", "edit cancel", "edit draft", "edit focus",
+        "edit generator", "edit refresh", "edit reveal", "edit save", "idle reopen", "timeout",
+    )
+    lines = output.splitlines()
+    for stage in stages:
+        if f"DeepHatch native demo smoke: FAIL ({stage})".encode() in lines:
+            return stage
+    return "unrecognized result"
+
+
+def archive_probe(shell, version):
     manifest = run_desktop_smoke.MANIFEST.parent / "sample-import" / "Cargo.toml"
     binary = "deephatch-sample-import"
     feature = "sample-import-smoke"
@@ -143,12 +193,14 @@ def archive_probe():
     executable = run_desktop_smoke.smoke_executable(
         build.stdout, manifest, binary=binary, feature=feature,
     )
+    close_overview(shell, version)
     # Only the two fixed native lines are evidence. Never echo WebView output.
     result = subprocess.run([executable], capture_output=True, timeout=30)
     if result.returncode or result.stdout != (
         b"DeepHatch native demo smoke: archive verified\nDeepHatch native demo smoke: PASS\n"
     ):
-        raise SystemExit("Missing exact fictional archive and focus-loss evidence.")
+        raise SystemExit(f"Missing exact fictional archive and focus-loss evidence. "
+                         f"Stage: {archive_failure(result.stdout)}. Exit: {result.returncode}.")
 
 
 def verify(shell, *, clipboard=False, wayland=False, archive=False):
@@ -165,7 +217,7 @@ def verify(shell, *, clipboard=False, wayland=False, archive=False):
         raise SystemExit("GNOME Shell exited before startup completed.")
     print(f"GNOME Shell ready on {backend}, version {version}", flush=True)
     if archive:
-        archive_probe()
+        archive_probe(shell, version)
     elif clipboard:
         command = [sys.executable, "-I", "-B", str(CLIPBOARD / "gtk_probe.py")]
         if wayland:
