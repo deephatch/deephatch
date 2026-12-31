@@ -1,5 +1,9 @@
 #![cfg(unix)]
+#[path = "support/note_qualification.rs"]
+mod fixture;
+use deephatch_core::matched_pair::Server;
 use deephatch_core::{SessionGate, note_editor::*};
+use fixture::{PAIR, evidence, qualify};
 use std::{
     env, fs,
     os::unix::fs::{DirBuilderExt, PermissionsExt, symlink},
@@ -52,6 +56,7 @@ fn note<'a>(revision: &'a str, body: &'a str) -> Snapshot<'a> {
 }
 fn send(e: &mut Editor, s: Selection<'_>) -> Attempt {
     assert!(e.begin(s, note("base", "old")));
+    qualify(e, s);
     assert!(e.change(s, "changed"));
     e.dispatch(s, note("base", "old")).unwrap().attempt
 }
@@ -137,7 +142,9 @@ fn repeated_reopen_requires_current_case_and_never_replays_save() {
     let mut saves = 0;
     let mut save = |_: Dispatch<'_>| saves += 1;
     let mut e = Editor::initialize(&f.path()).unwrap();
-    assert!(e.begin(s, note("base", "old")) && e.change(s, "changed"));
+    assert!(e.begin(s, note("base", "old")));
+    qualify(&mut e, s);
+    assert!(e.change(s, "changed"));
     save(e.dispatch(s, note("base", "old")).unwrap());
     drop(e); // Interrupted before the fake save returned any acknowledgement.
 
@@ -240,7 +247,9 @@ fn removed_marker_before_dispatch_or_confirmation_blocks() {
     for sent in [false, true] {
         let f = Fixture::new();
         let mut e = Editor::initialize(&f.path()).unwrap();
-        assert!(e.begin(s, note("base", "old")) && e.change(s, "changed"));
+        assert!(e.begin(s, note("base", "old")));
+        qualify(&mut e, s);
+        assert!(e.change(s, "changed"));
         if sent {
             let a = e.dispatch(s, note("base", "old")).unwrap().attempt;
             let fresh = e.acknowledge(s, a, "next").unwrap();
@@ -335,6 +344,7 @@ fn cold_editor_and_store_after_lost_commit_reply() {
         let mut editor = Editor::reopen(&guard).unwrap();
         if env::args().any(|a| a == "__editor") {
             assert!(editor.begin(selection, note("base", "old")));
+            qualify(&mut editor, selection);
             assert!(editor.change(selection, "changed"));
             let save = editor.dispatch(selection, note("base", "old")).unwrap();
             let mut request = fs::File::create_new("request").unwrap();
@@ -401,7 +411,9 @@ fn failed_dispatch_preflight_leaves_the_journal_idle_across_reopen() {
     ] {
         let f = Fixture::new();
         let mut e = Editor::initialize(&f.path()).unwrap();
-        assert!(e.begin(s, note("base", "old")) && e.change(s, "changed"));
+        assert!(e.begin(s, note("base", "old")));
+        qualify(&mut e, s);
+        assert!(e.change(s, "changed"));
         assert!(e.dispatch(s, fresh).is_none());
         assert!(!e.unresolved());
         assert_eq!(fs::read(f.marker()).unwrap(), b"I");
@@ -411,4 +423,48 @@ fn failed_dispatch_preflight_leaves_the_journal_idle_across_reopen() {
         assert!(reopened.dispatch(s, note("base", "old")).is_none());
         assert!(reopened.begin(s, note("next", "other")));
     }
+}
+
+#[test]
+fn denied_dispatch_keeps_idle_marker_and_recovery_grants_no_permission() {
+    let _no_spawn = PROCESS_CREATION.read().unwrap();
+    let f = Fixture::new();
+    let g = unlocked();
+    let p = g.permit().unwrap();
+    let s = Selection {
+        session: &p,
+        id: "example",
+        generation: 1,
+    };
+    let base = note("base", "old");
+    let mut e = Editor::initialize(&f.path()).unwrap();
+    assert!(e.begin(s, base) && e.change(s, "unqualified"));
+    assert!(e.dispatch(s, base).is_none() && !e.unresolved());
+    assert_eq!(fs::read(f.marker()).unwrap(), b"I");
+    assert!(e.begin(s, base));
+    let old = evidence(e.request_qualification(s, PAIR).unwrap());
+    drop(e);
+    let mut e = Editor::reopen(&f.path()).unwrap();
+    assert!(e.begin(s, base));
+    assert!(e.request_qualification(s, PAIR).is_some());
+    assert!(!e.qualify_synthetic(s, old));
+    assert!(!e.change(s, "retry") && e.dispatch(s, base).is_none());
+    let mut stock = PAIR;
+    stock.server = Server::UpstreamVaultwarden;
+    assert!(e.begin(s, base));
+    let mut observation = evidence(e.request_qualification(s, stock).unwrap());
+    observation.observed = stock;
+    assert!(!e.qualify_synthetic(s, observation));
+    assert!(!e.change(s, "stock") && e.dispatch(s, base).is_none());
+    assert_eq!(fs::read(f.marker()).unwrap(), b"I");
+    let _lost = send(&mut e, s);
+    drop(e);
+    let mut e = Editor::reopen(&f.path()).unwrap();
+    assert!(e.request_qualification(s, PAIR).is_none());
+    assert_eq!(fs::read(f.marker()).unwrap(), b"P");
+    let case = e.pending_case().unwrap();
+    assert!(e.resolve(&p, &case, Resolution::ConfirmedNoCommit));
+    assert!(e.begin(s, base) && e.change(s, "retry"));
+    assert!(e.dispatch(s, base).is_none() && !e.unresolved());
+    assert_eq!(fs::read(f.marker()).unwrap(), b"I");
 }
