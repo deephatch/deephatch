@@ -166,13 +166,29 @@ impl Editor {
         d.changed.is_some()
     }
 
-    /// The caller must consume the borrowed request synchronously, once.
-    pub fn dispatch(&mut self, s: Selection<'_>) -> Option<Dispatch<'_>> {
+    /// The trusted driver must re-read the selected note before dispatch and
+    /// consume the borrowed request synchronously, once. Comparing this
+    /// observation cannot protect against a later concurrent server write.
+    pub fn dispatch(&mut self, s: Selection<'_>, fresh: Snapshot<'_>) -> Option<Dispatch<'_>> {
         let d = self.current(s)?;
         if !matches!(d.phase, Phase::Editing) {
             return None;
         }
         d.changed.as_ref()?;
+        if !fresh.matches(s) {
+            self.revoke();
+            return None;
+        }
+        if fresh.revision != d.revision {
+            // Nothing was sent. Retain the draft only for explicit reconciliation.
+            d.phase = Phase::Conflict;
+            return None;
+        }
+        if fresh.body != d.original {
+            // Two bodies for one revision make the baseline unreliable.
+            self.revoke();
+            return None;
+        }
         d.phase = Phase::Sent;
         let marker = Arc::new(());
         self.pending = Some(marker.clone());
