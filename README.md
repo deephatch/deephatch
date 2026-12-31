@@ -466,6 +466,12 @@ The [offline synthetic vault browser](dev/vault-browser/README.md) bundles this 
 cargo test --manifest-path crates/import-preview/Cargo.toml --locked --offline
 ```
 
+### Rehearse native Secure Note staging
+
+Run `cargo test --manifest-path crates/import-preview/Cargo.toml --locked --offline --test stage` from the repository root. The tests build fictional archives in memory, select one personal Secure Note by account, vault and item IDs, approve the exact bytes and check both title and body without printing them. They also exercise cancellation, duplicate titles, stale input and unsupported records.
+
+The [native rehearsal API](openspec/changes/stage-fictional-note/design.md) is for synthetic tests only. No selection or plaintext staging is available in the inventory command or file picker. No records are saved. Desktop integration is separate.
+
 ### Rehearse a local inventory
 
 Build once and try the built-in sample first. Expect seven items, six needing review and zero migrated.
