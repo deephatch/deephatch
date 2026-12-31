@@ -16,7 +16,7 @@ The first planned production target is an explicitly matched DeepHatch client an
 
 Run `cargo test --locked --offline --test matched_pair` to exercise the synthetic policy without an account or server.
 
-Run `cargo test --locked --offline --test note_editor` to check the [offline Secure Note draft model](openspec/changes/guard-note-drafts/design.md). It retains a conflicting draft for review while unlocked and blocks another save after an uncertain outcome, even across lock. The default editor keeps state in memory and never contacts a server.
+Run `cargo test --locked --offline --test note_editor` to check the [offline Secure Note draft model](openspec/changes/guard-note-drafts/design.md). It retains a conflicting draft for review while unlocked and blocks another save after an uncertain outcome, even across lock. The default editor keeps state in memory and never contacts a server. Before dispatch, the trusted caller must supply a [fresh selection snapshot](openspec/changes/check-note-dispatch/design.md). The editor checks note identity, personal Secure Note status, exact revision and original body before marking a request pending. This local check cannot prevent another writer from changing the server between observation and save.
 
 On Unix, run `cargo test --locked --offline --test note_journal` to exercise the optional [restart guard](openspec/changes/guard-note-restart/design.md) in fresh processes. The synthetic driver saves only one byte in a private test directory. An interrupted save blocks further dispatch until independent resolution. Missing or invalid state stops the driver.
 
