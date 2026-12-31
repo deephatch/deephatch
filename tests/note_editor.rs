@@ -1,4 +1,8 @@
+#[path = "support/note_qualification.rs"]
+mod fixture;
+use deephatch_core::matched_pair::{Evidence, Server};
 use deephatch_core::{SessionGate, SessionPermit, note_editor::*};
+use fixture::{PAIR, evidence, qualify};
 
 fn unlock(g: &mut SessionGate<()>) -> SessionPermit {
     let a = g.begin_unlock().unwrap();
@@ -24,6 +28,7 @@ fn note<'a>(revision: &'a str, body: &'a str) -> Snapshot<'a> {
 fn started(s: Selection<'_>) -> Editor {
     let mut e = Editor::default();
     assert!(e.begin(s, note("01", "old")));
+    qualify(&mut e, s);
     assert!(e.change(s, "new"));
     e
 }
@@ -93,6 +98,7 @@ fn conflict_preserves_draft_until_fresh_reconciliation_and_explicit_change() {
     assert!(e.dispatch(s, note("01", "old")).is_none());
     assert!(e.reconcile(s, note("02", "theirs")));
     assert!(e.dispatch(s, note("02", "theirs")).is_none());
+    qualify(&mut e, s);
     assert!(e.change(s, "combined"));
     assert!(
         e.dispatch(s, note("02", "theirs"))
@@ -172,7 +178,9 @@ fn wrong_context_revokes_and_late_result_cannot_complete_new_work() {
     e.revoke();
     let case = e.pending_case().unwrap();
     assert!(e.resolve(&p, &case, Resolution::CommitReconciled));
-    assert!(e.begin(s, note("02", "new")) && e.change(s, "third"));
+    assert!(e.begin(s, note("02", "new")));
+    qualify(&mut e, s);
+    assert!(e.change(s, "third"));
     let later = e.dispatch(s, note("02", "new")).unwrap().attempt;
     assert!(!e.verify(s, check, note("02", "new")));
     e.unknown(later);
@@ -246,6 +254,7 @@ fn changed_revision_before_send_needs_review_and_an_explicit_new_change() {
         assert!(!e.reconcile(s, note("01", "old")));
         assert!(e.reconcile(s, fresh));
         assert!(e.dispatch(s, fresh).is_none());
+        qualify(&mut e, s);
         assert!(e.change(s, "reviewed"));
         let request = e.dispatch(s, fresh).unwrap();
         assert!(request.expected_revision == "02" && request.body == "reviewed");
@@ -278,4 +287,130 @@ fn unusable_observation_or_inconsistent_body_revokes_dispatchable_draft() {
         assert!(e.dispatch(s, base).is_none());
         assert!(!e.reconcile(s, note("02", "new")));
     }
+}
+
+#[test]
+fn ordinary_draft_cannot_dispatch_or_reuse_a_denied_change() {
+    let mut gate = SessionGate::new();
+    let permit = unlock(&mut gate);
+    let s = selection(&permit);
+    let mut e = Editor::default();
+    assert!(e.begin(s, note("01", "old")) && e.change(s, "new"));
+    assert!(e.dispatch(s, note("01", "old")).is_none());
+    assert!(!e.unresolved() && e.draft(s).is_none());
+    assert!(e.dispatch(s, note("01", "old")).is_none());
+}
+
+#[test]
+fn unsupported_incomplete_or_mismatched_observation_retires_draft() {
+    let mut g = SessionGate::new();
+    let p = unlock(&mut g);
+    let s = selection(&p);
+    let mut e = Editor::default();
+    let base = note("01", "old");
+    for server in [
+        Server::UpstreamVaultwarden,
+        Server::Unknown,
+        Server::Bitwarden,
+    ] {
+        assert!(e.begin(s, base));
+        let mut approved = PAIR;
+        approved.server = server;
+        let mut observed = evidence(e.request_qualification(s, approved).unwrap());
+        observed.observed = approved;
+        assert!(!e.qualify_synthetic(s, observed));
+        assert!(!e.change(s, "new") && e.dispatch(s, base).is_none() && !e.unresolved());
+    }
+    let mutations: [fn(&mut Evidence); 6] = [
+        |v| v.checks.exact_revision = false,
+        |v| v.checks.all_writers = false,
+        |v| v.checks.key_rotation = false,
+        |v| v.checks.related_changes = false,
+        |v| v.observed.server_build = [3; 32],
+        |v| v.generation = 0,
+    ];
+    for mutate in mutations {
+        assert!(e.begin(s, base));
+        let mut observed = evidence(e.request_qualification(s, PAIR).unwrap());
+        mutate(&mut observed);
+        assert!(!e.qualify_synthetic(s, observed));
+        assert!(e.request_qualification(s, PAIR).is_none());
+        assert!(!e.change(s, "new") && e.dispatch(s, base).is_none() && !e.unresolved());
+    }
+}
+
+#[test]
+fn prior_observation_cannot_be_replayed_after_revoke_or_across_editors_and_unlocks() {
+    let mut g = SessionGate::new();
+    let p = unlock(&mut g);
+    let s = selection(&p);
+    let mut e = Editor::default();
+    let base = note("01", "old");
+    assert!(e.begin(s, base));
+    let old = evidence(e.request_qualification(s, PAIR).unwrap());
+    assert!(e.qualify_synthetic(s, old));
+    e.revoke();
+    assert!(e.begin(s, base));
+    assert_ne!(e.request_qualification(s, PAIR), Some(old.generation));
+    assert!(!e.qualify_synthetic(s, old));
+    g.lock();
+    let q = unlock(&mut g);
+    let current = selection(&q);
+    let mut other = Editor::default();
+    assert!(other.begin(current, base));
+    let fresh = evidence(other.request_qualification(current, PAIR).unwrap());
+    assert!(!other.qualify_synthetic(current, old));
+    assert!(!other.qualify_synthetic(current, fresh));
+    assert!(!other.change(current, "retry") && other.dispatch(current, base).is_none());
+    assert!(!other.unresolved());
+}
+
+#[test]
+fn stale_context_and_late_or_replaced_policy_cannot_authorize_an_edit() {
+    let mut g = SessionGate::new();
+    let p = unlock(&mut g);
+    let s = selection(&p);
+    let mut h = SessionGate::new();
+    let q = unlock(&mut h);
+    let mut e = Editor::default();
+    let base = note("01", "old");
+    for mismatch in [
+        Selection { id: "b", ..s },
+        Selection { generation: 2, ..s },
+        selection(&q),
+    ] {
+        assert!(e.begin(s, base));
+        let observation = evidence(e.request_qualification(s, PAIR).unwrap());
+        assert!(!e.qualify_synthetic(mismatch, observation));
+        assert!(!e.qualify_synthetic(s, observation));
+        assert!(!e.change(s, "new"));
+    }
+    assert!(e.begin(s, base));
+    let observation = evidence(e.request_qualification(s, PAIR).unwrap());
+    assert!(!e.change(s, "too soon"));
+    assert!(!e.qualify_synthetic(s, observation));
+    assert!(e.begin(s, base) && e.change(s, "unqualified"));
+    assert!(e.request_qualification(s, PAIR).is_none());
+    assert!(e.dispatch(s, base).is_none());
+    let mut e = started(s);
+    let mut stock = PAIR;
+    stock.server = Server::UpstreamVaultwarden;
+    assert!(e.request_qualification(s, stock).is_none());
+    assert!(e.dispatch(s, base).is_none() && !e.unresolved());
+}
+
+#[test]
+fn conflict_review_preserves_text_but_never_carries_qualification() {
+    let mut g = SessionGate::new();
+    let p = unlock(&mut g);
+    let s = selection(&p);
+    let mut e = started(s);
+    let fresh = note("02", "theirs");
+    assert!(e.dispatch(s, fresh).is_none());
+    assert!(e.request_qualification(s, PAIR).is_none());
+    assert_eq!(e.draft(s), Some("new"));
+    assert!(e.reconcile(s, fresh));
+    assert!(e.change(s, "reviewed"));
+    assert!(e.dispatch(s, fresh).is_none() && !e.unresolved());
+    assert!(e.draft(s).is_none());
 }

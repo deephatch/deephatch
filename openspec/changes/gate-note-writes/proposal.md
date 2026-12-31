@@ -16,4 +16,4 @@ Issue #30 needs a decision at the point of dispatch. Two authorized writers can 
 
 ## Impact
 
-Only the Python acceptance model changes. The desktop client remains read-only for server records. No account access, service requests or production dispatch paths are added.
+The Python acceptance model and offline Rust editor enforce the decision. The desktop client remains read-only for server records. No account access, service requests or production dispatch paths are added.

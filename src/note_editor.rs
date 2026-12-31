@@ -6,8 +6,12 @@
 #[cfg(unix)]
 mod journal;
 
-use crate::{SessionPermit, vault_browse::is_valid_item_id};
-use std::sync::Arc;
+use crate::{
+    SessionPermit,
+    matched_pair::{self, Assessment, Evidence, Operation, Pair},
+    vault_browse::is_valid_item_id,
+};
+use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Copy)]
 pub struct Selection<'a> {
@@ -68,6 +72,21 @@ pub struct Dispatch<'a> {
     pub attempt: Attempt,
 }
 
+// Distinct from Selection::generation. A fresh observation is required even
+// for the same selection after reconciliation, revocation or editor replacement.
+fn next_observation() -> Option<u64> {
+    static LAST: Mutex<u64> = Mutex::new(0);
+    let mut last = LAST.lock().ok()?;
+    *last = last.checked_add(1)?;
+    Some(*last)
+}
+
+enum Qualification {
+    Absent,
+    Awaiting { approved: Pair, generation: u64 },
+    SyntheticPersonalEdit,
+}
+
 enum Phase {
     Editing,
     Sent,
@@ -83,6 +102,7 @@ struct Draft {
     original: String,
     changed: Option<String>,
     phase: Phase,
+    qualification: Qualification,
 }
 
 /// One active note at most. Only the opaque pending marker survives revocation.
@@ -146,6 +166,7 @@ impl Editor {
             original: base.body.into(),
             changed: None,
             phase: Phase::Editing,
+            qualification: Qualification::Absent,
         });
         true
     }
@@ -154,12 +175,64 @@ impl Editor {
         self.current(s)?.changed.as_deref()
     }
 
+    /// Freeze independently approved synthetic policy before changing a draft.
+    /// The returned observation generation is process-local. The trusted driver
+    /// must obtain fresh evidence for it, never relabel or persist evidence,
+    /// and revoke on any endpoint, account, build, policy or selection change.
+    pub fn request_qualification(&mut self, s: Selection<'_>, approved: Pair) -> Option<u64> {
+        let d = self.current(s)?;
+        if !matches!(d.phase, Phase::Editing) {
+            return None;
+        }
+        if d.changed.is_some() || !matches!(d.qualification, Qualification::Absent) {
+            self.revoke();
+            return None;
+        }
+        let generation = next_observation()?;
+        d.qualification = Qualification::Awaiting {
+            approved,
+            generation,
+        };
+        Some(generation)
+    }
+
+    /// Complete exactly one observation. A synthetic match cannot authorize
+    /// a real write. Stale or rejected evidence retires the editing draft.
+    pub fn qualify_synthetic(&mut self, s: Selection<'_>, observation: Evidence) -> bool {
+        let Some(d) = self.current(s) else {
+            return false;
+        };
+        if !matches!(d.phase, Phase::Editing) {
+            return false;
+        }
+        if let Qualification::Awaiting {
+            approved,
+            generation,
+        } = d.qualification
+            && matched_pair::assess(
+                Some(approved),
+                generation,
+                Some(observation),
+                Operation::PersonalSecureNoteBody,
+            ) == Assessment::SyntheticV1Match
+        {
+            d.qualification = Qualification::SyntheticPersonalEdit;
+            return true;
+        }
+        self.revoke();
+        false
+    }
+
     /// Invalid input clears any previous dispatchable change.
     pub fn change(&mut self, s: Selection<'_>, body: &str) -> bool {
         let Some(d) = self.current(s) else {
             return false;
         };
         if !matches!(d.phase, Phase::Editing) {
+            return false;
+        }
+        if matches!(d.qualification, Qualification::Awaiting { .. }) {
+            self.revoke();
             return false;
         }
         d.changed = (valid_text(body) && d.original != body).then(|| body.into());
@@ -175,7 +248,7 @@ impl Editor {
             return None;
         }
         d.changed.as_ref()?;
-        if !fresh.matches(s) {
+        if !matches!(d.qualification, Qualification::SyntheticPersonalEdit) || !fresh.matches(s) {
             self.revoke();
             return None;
         }
@@ -222,7 +295,7 @@ impl Editor {
     }
 
     /// User accepted a fresh baseline after comparing the retained draft.
-    /// Never carry the old change into the next dispatch automatically.
+    /// Never carry the old qualification or change into the next dispatch automatically.
     pub fn reconcile(&mut self, s: Selection<'_>, fresh: Snapshot<'_>) -> bool {
         let Some(d) = self.current(s) else {
             return false;
