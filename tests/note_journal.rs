@@ -53,7 +53,7 @@ fn note<'a>(revision: &'a str, body: &'a str) -> Snapshot<'a> {
 fn send(e: &mut Editor, s: Selection<'_>) -> Attempt {
     assert!(e.begin(s, note("base", "old")));
     assert!(e.change(s, "changed"));
-    e.dispatch(s).unwrap().attempt
+    e.dispatch(s, note("base", "old")).unwrap().attempt
 }
 
 #[test]
@@ -119,7 +119,7 @@ fn restart_boundary() {
     assert!(e.unresolved() && e.draft(s).is_none());
     let case = e.pending_case().unwrap();
     assert!(e.resolve(&p, &case, Resolution::CommitReconciled));
-    assert!(e.dispatch(s).is_none());
+    assert!(e.dispatch(s, note("base", "old")).is_none());
     assert!(fs::read(f.marker()).unwrap() == b"I");
 }
 
@@ -138,7 +138,7 @@ fn repeated_reopen_requires_current_case_and_never_replays_save() {
     let mut save = |_: Dispatch<'_>| saves += 1;
     let mut e = Editor::initialize(&f.path()).unwrap();
     assert!(e.begin(s, note("base", "old")) && e.change(s, "changed"));
-    save(e.dispatch(s).unwrap());
+    save(e.dispatch(s, note("base", "old")).unwrap());
     drop(e); // Interrupted before the fake save returned any acknowledgement.
 
     let previous = Editor::reopen(&f.path()).unwrap().pending_case().unwrap();
@@ -146,7 +146,7 @@ fn repeated_reopen_requires_current_case_and_never_replays_save() {
     assert!(!e.resolve(&p, &previous, Resolution::ConfirmedNoCommit));
     assert!(fs::read(f.marker()).unwrap() == b"P");
     assert!(!e.begin(s, note("base", "old")));
-    if let Some(request) = e.dispatch(s) {
+    if let Some(request) = e.dispatch(s, note("base", "old")) {
         save(request);
     }
     let current = e.pending_case().unwrap();
@@ -156,7 +156,7 @@ fn repeated_reopen_requires_current_case_and_never_replays_save() {
     let mut e = Editor::reopen(&f.path()).unwrap();
     assert!(!e.unresolved() && e.pending_case().is_none());
     assert!(e.draft(s).is_none() && e.begin(s, note("base", "old")));
-    if let Some(request) = e.dispatch(s) {
+    if let Some(request) = e.dispatch(s, note("base", "old")) {
         save(request);
     }
     assert_eq!(saves, 1);
@@ -242,15 +242,15 @@ fn removed_marker_before_dispatch_or_confirmation_blocks() {
         let mut e = Editor::initialize(&f.path()).unwrap();
         assert!(e.begin(s, note("base", "old")) && e.change(s, "changed"));
         if sent {
-            let a = e.dispatch(s).unwrap().attempt;
+            let a = e.dispatch(s, note("base", "old")).unwrap().attempt;
             let fresh = e.acknowledge(s, a, "next").unwrap();
             fs::remove_file(f.marker()).unwrap();
             assert!(!e.verify(s, fresh, note("next", "changed")));
         } else {
             fs::remove_file(f.marker()).unwrap();
-            assert!(e.dispatch(s).is_none());
+            assert!(e.dispatch(s, note("base", "old")).is_none());
         }
-        assert!(e.unresolved() && e.dispatch(s).is_none());
+        assert!(e.unresolved() && e.dispatch(s, note("base", "old")).is_none());
         assert!(Editor::reopen(&f.path()).is_err());
     }
 }
@@ -336,7 +336,7 @@ fn cold_editor_and_store_after_lost_commit_reply() {
         if env::args().any(|a| a == "__editor") {
             assert!(editor.begin(selection, note("base", "old")));
             assert!(editor.change(selection, "changed"));
-            let save = editor.dispatch(selection).unwrap();
+            let save = editor.dispatch(selection, note("base", "old")).unwrap();
             let mut request = fs::File::create_new("request").unwrap();
             write!(
                 request,
@@ -355,7 +355,7 @@ fn cold_editor_and_store_after_lost_commit_reply() {
         for snapshot in [note("base", "old"), note("next", "changed")] {
             assert!(!editor.begin(selection, snapshot));
             assert!(!editor.change(selection, "retry"));
-            assert!(editor.dispatch(selection).is_none());
+            assert!(editor.dispatch(selection, note("base", "old")).is_none());
         }
         process::exit(BLOCKED);
     }
@@ -378,5 +378,37 @@ fn cold_editor_and_store_after_lost_commit_reply() {
             fs::read_to_string(f.0.join("attempts")).unwrap(),
             "example:base:changed\nexample:base:competing\n"
         );
+    }
+}
+
+#[test]
+fn failed_dispatch_preflight_leaves_the_journal_idle_across_reopen() {
+    let _no_spawn = PROCESS_CREATION.read().unwrap();
+    let gate = unlocked();
+    let permit = gate.permit().unwrap();
+    let s = Selection {
+        session: &permit,
+        id: "example",
+        generation: 1,
+    };
+    for fresh in [
+        note("next", "old"),
+        note("base", "other"),
+        Snapshot {
+            personal_secure_note: false,
+            ..note("next", "old")
+        },
+    ] {
+        let f = Fixture::new();
+        let mut e = Editor::initialize(&f.path()).unwrap();
+        assert!(e.begin(s, note("base", "old")) && e.change(s, "changed"));
+        assert!(e.dispatch(s, fresh).is_none());
+        assert!(!e.unresolved());
+        assert_eq!(fs::read(f.marker()).unwrap(), b"I");
+        drop(e);
+        let mut reopened = Editor::reopen(&f.path()).unwrap();
+        assert!(!reopened.unresolved() && reopened.draft(s).is_none());
+        assert!(reopened.dispatch(s, note("base", "old")).is_none());
+        assert!(reopened.begin(s, note("next", "other")));
     }
 }
