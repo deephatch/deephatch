@@ -168,3 +168,6 @@ fn incompatible_note_never_reaches_reencryption() {
 
 #[path = "note_copy_tests.rs"]
 mod copy_tests;
+
+#[path = "note_editor_tests.rs"]
+mod editor_tests;
