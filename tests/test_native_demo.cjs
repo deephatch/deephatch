@@ -1346,3 +1346,38 @@ test("Quick Access respects settings, drafts and lock, and All items resets both
   assert.equal(settings, false);
   assert.equal(f.state().phase, "locked");
 });
+
+test("fictional archive refuses malformed plans, bulk selection and missing consent; close cancels only its nonce", async () => {
+  const note = { kind: "secure_note", mapping: "secure_note", imported: false, collision: false, omissions: [] };
+  const plan = { preview: "d".repeat(32), rows: [
+    { ...note, ordinal: 1 }, { ...note, ordinal: 2 },
+    { ...note, ordinal: 3, mapping: "review", omissions: ["inactive"] },
+  ] };
+  let preview = plan;
+  const decisions = [];
+  const f = await fixture({
+    demo_import_preview: () => preview,
+    demo_import_note: fields => { decisions.push({ ...fields }); return []; },
+  }, true);
+  await f.started;
+  await f.client.unlock();
+  await settled();
+  for (const invalid of [importPlan(), { ...plan, rows: [...plan.rows.slice(0, 2), { ...note, ordinal: 3 }] }]) {
+    preview = invalid;
+    await f.client.previewImport("archive");
+    assert.equal(f.state().importPlan.phase, "error");
+  }
+  preview = plan;
+  await f.client.previewImport("archive");
+  await f.client.confirmImport([1, 2]);
+  await f.client.confirmImport([3]);
+  assert.equal(decisions.length, 0);
+  f.client.closeImport();
+  assert.deepEqual(decisions, [{ source: "archive", preview: plan.preview, session: "synthetic-session", ordinals: [], keepBoth: [] }]);
+  plan.rows[0].collision = true;
+  await f.client.previewImport("archive");
+  await f.client.confirmImport([1]);
+  assert.equal(decisions.length, 1);
+  await f.client.lock();
+  assert.equal(f.state().importPlan, undefined);
+});

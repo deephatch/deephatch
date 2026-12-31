@@ -220,12 +220,14 @@ This separate debug build includes two built-in examples. It opens no personal e
 cargo run --locked --manifest-path src-tauri/sample-import/Cargo.toml --features sample-import
 ```
 
-1. Unlock the sample vault and choose **Import sample**. Switch between 1Password 1PUX and Bitwarden JSON. Adding any item invalidates a pending preview. Each preview shows seven numbered rows with item types, proposed actions and omissions. Titles and field values stay hidden.
+1. Unlock the sample vault and choose **Import sample**. For the two seven-row examples, switch between 1Password 1PUX and Bitwarden JSON. Adding any item invalidates a pending preview. Each preview shows seven numbered rows with item types, proposed actions and omissions. Titles and field values stay hidden.
 2. Open **Migration guide** from either preview. Choose any of the 22 [1Password categories](https://support.1password.com/item-categories/), Custom category or Unknown category. Check what the sample can display or create and what needs separate handling. Choose **Reveal example** to see fictional fields for the selected category. **Hide example** or a category change masks them again. Unknown category stays unclassified and has no example. These examples are read-only illustrations. They add nothing to the vault, transfer no data and cannot authenticate or open files. Tab to the details and scroll through all six migration checks. **Back to preview** keeps the selected source and adds nothing.
 3. Check one or more eligible rows, or choose **Select all eligible**. Use **Clear selection** to start over. Check the count and choose **Add selected**. Each source offers a Secure Note, a card, an identity and a Login. Row 7 is a complete fictional Login. The earlier Login still needs review and stays out of the vault along with the other two omitted rows. The first selected copy in preview order opens with its details hidden. Search for it by title and use the reveal button to inspect its details.
 4. For a possible title match, check **Keep both** on that row, then select it individually. **Select non-matches** skips these rows. **Add selected** creates separate copies and leaves all originals intact.
 5. Choose **Review import** to see **Last import**. It counts all seven rows for the source you just used. **Added now** covers the latest selection. **Added earlier this session** includes copies you later removed. **Not selected** means a row was available but skipped. **Blocked** explains what could not transfer. Choose **Close** to return to the vault with details hidden. Escape locks the vault.
 6. Reopen **Import sample** to add remaining rows. You can add each numbered row once per source per unlock. Lock or leave the window to discard the copies and restore the six original items on the next unlock.
+
+For the separate [fictional archive rehearsal](openspec/changes/stage-archive-session/design.md), choose **1PUX · Fictional archive** in **Sample source**. This builds a small ZIP in memory. Rows 1 and 2 have the same title. Row 3 is archived and blocked. Use the arrow keys to select row 2, then choose **Add selected**. The copy opens masked. Reveal it to check the south route. Reopen this source, check **Keep both** and select row 1 to try the north route. Search for `Fictional travel plan` to inspect both copies. **Close** cancels a pending selection. Locking clears both copies. There is no file picker or persistent import in this flow.
 
 The [last import summary](openspec/changes/review-import-receipt/design.md) shows types and omission warnings without titles, IDs or field values. It stays in memory only. A new confirmation, changes to your items or locking clears it. If the result is unclear, reopen the same source preview and check which rows were added before selecting anything else.
 
@@ -480,7 +482,7 @@ cargo test --manifest-path crates/import-preview/Cargo.toml --locked --offline
 
 Run `cargo test --manifest-path crates/import-preview/Cargo.toml --locked --offline --test stage` from the repository root. The tests build fictional archives in memory, select one personal Secure Note by account, vault and item IDs, approve the exact bytes and check both title and body without printing them. They also exercise cancellation, duplicate titles, stale input and unsupported records.
 
-The [native rehearsal API](openspec/changes/stage-fictional-note/design.md) is for synthetic tests only. No selection or plaintext staging is available in the inventory command or file picker. No records are saved. Desktop integration is separate.
+The [native rehearsal API](openspec/changes/stage-fictional-note/design.md) is for synthetic tests only. No selection or plaintext staging is available in the inventory command or file picker. The opt-in desktop sample uses only its own built-in archive and saves no records.
 
 ### Rehearse a local inventory
 

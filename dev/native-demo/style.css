@@ -456,7 +456,7 @@ dialog::backdrop { background: #04162fb0; }
 #settings-dialog p { font-size: .87rem; color: var(--muted); }
 #settings-dialog select { width: 100%; }
 .dialog-lock { background: transparent; }
-input[type="checkbox"] { min-height: 0; flex-shrink: 0; }
+input[type="checkbox"], #import-rows input[type="radio"] { min-height: 0; flex-shrink: 0; }
 .dialog-content {
   overflow: auto; min-width: 0; padding: clamp(14px, 3vw, 22px); scroll-padding-block: 14px;
 }

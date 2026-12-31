@@ -36,15 +36,16 @@ fn guide() -> ImportGuide {
     }
 }
 
-fn fixture(source: ImportSource) -> Source {
+fn fixture(source: ImportSource) -> Option<Source> {
     match source {
-        ImportSource::OnePassword => Source::OnePassword,
-        ImportSource::Bitwarden => Source::Bitwarden,
+        ImportSource::OnePassword => Some(Source::OnePassword),
+        ImportSource::Bitwarden => Some(Source::Bitwarden),
+        ImportSource::Archive => None,
     }
 }
 
 fn preview(source: ImportSource, matches: &dyn Fn(&str) -> bool) -> Option<Vec<ImportRow>> {
-    let rows = sample::preview_with_matches(fixture(source), matches).ok()?;
+    let rows = sample::preview_with_matches(fixture(source)?, matches).ok()?;
     Some(
         rows.into_iter()
             .map(|(row, collision)| ImportRow {
@@ -86,7 +87,8 @@ fn preview(source: ImportSource, matches: &dyn Fn(&str) -> bool) -> Option<Vec<I
 }
 
 fn item(source: ImportSource, ordinal: usize) -> Option<ImportItem> {
-    Some(match sample::session_item(fixture(source), ordinal).ok()? {
+    let source = fixture(source)?;
+    Some(match sample::session_item(source, ordinal).ok()? {
         SessionItem::SecureNote(note) => ImportItem::SecureNote {
             title: note.title,
             notes: note.notes,
@@ -131,6 +133,19 @@ fn item(source: ImportSource, ordinal: usize) -> Option<ImportItem> {
 
 pub(super) fn adapter() -> ImportBackend {
     ImportBackend {
+        archive: |matches| {
+            let pair = deephatch_import_preview::stage::FictionalPair::preview(matches)?;
+            Some((
+                pair.collision,
+                Box::new(move |ordinal| {
+                    let note = pair.approve(ordinal)?;
+                    Some(ImportItem::SecureNote {
+                        title: note.title,
+                        notes: note.notes,
+                    })
+                }),
+            ))
+        },
         preview,
         item,
         guide,
@@ -140,6 +155,24 @@ pub(super) fn adapter() -> ImportBackend {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn checked_zip_decisions_are_distinct_and_have_no_stateless_fallback() {
+        for (ordinal, expected) in [
+            (1, "North route via the lighthouse."),
+            (2, "South route via the gardens."),
+        ] {
+            let (collision, approval) =
+                (adapter().archive)(&|title| title == "Fictional travel plan").unwrap();
+            assert!(collision);
+            let Some(ImportItem::SecureNote { title, notes }) = approval(ordinal) else {
+                panic!("expected a note")
+            };
+            assert!(title == "Fictional travel plan" && notes == expected);
+            assert!(item(ImportSource::Archive, ordinal).is_none());
+        }
+        assert!((adapter().archive)(&|_| false).unwrap().1(3).is_none());
+    }
 
     #[test]
     fn guide_keeps_every_category_and_review_action() {
@@ -240,6 +273,7 @@ mod tests {
             let eligible = match source {
                 ImportSource::OnePassword => 1,
                 ImportSource::Bitwarden => 2,
+                ImportSource::Archive => unreachable!(),
             };
             for blocked in [0, 3 - eligible, 3, 4, 8, usize::MAX] {
                 assert!(item(source, blocked).is_none());

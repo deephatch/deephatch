@@ -228,3 +228,25 @@ fn preserves_whitespace_and_refuses_selected_field_changes() {
         Err(StageError::Changed)
     ));
 }
+
+#[test]
+fn built_in_zip_only_approves_the_selected_active_twin() {
+    use deephatch_import_preview::stage::FictionalPair;
+    for (ordinal, body) in [
+        (1, "North route via the lighthouse."),
+        (2, "South route via the gardens."),
+    ] {
+        let pair = FictionalPair::preview(&|title| title == "Fictional travel plan").unwrap();
+        assert!(pair.collision);
+        let note = pair.approve(ordinal).unwrap();
+        assert!(note.title == "Fictional travel plan" && note.notes == body);
+    }
+    for ordinal in [0, 3, usize::MAX] {
+        assert!(
+            FictionalPair::preview(&|_| false)
+                .unwrap()
+                .approve(ordinal)
+                .is_none()
+        );
+    }
+}

@@ -206,3 +206,59 @@ pub fn preview_note<'a>(bytes: &'a [u8], id: SourceId<'_>) -> Result<PendingNote
         note: SessionNote { title, notes },
     })
 }
+
+/// Built-in ZIP only. Retain a checked decision for each eligible row until
+/// exactly one is explicitly selected. No caller-supplied bytes or identifiers.
+pub struct FictionalPair {
+    pub collision: bool,
+    decisions: [PendingNote<'static>; 2],
+}
+
+impl FictionalPair {
+    pub fn preview(matches: &dyn Fn(&str) -> bool) -> Option<Self> {
+        let bytes = fictional_bytes()?;
+        let report = crate::plan_1pux(bytes).ok()?;
+        if report.items.len() != 3
+            || report.omitted != 0
+            || report.items[2].losses.count(LossCode::NonActiveItem) != 1
+        {
+            return None;
+        }
+        let decision = |item| {
+            preview_note(
+                bytes,
+                SourceId {
+                    account: "AAAAAAAAAAAAAAAAAAAAAAAAAA",
+                    vault: "bbbbbbbbbbbbbbbbbbbbbbbbbb",
+                    item,
+                },
+            )
+            .ok()
+        };
+        let first = decision("cccccccccccccccccccccccccc")?;
+        let second = decision("dddddddddddddddddddddddddd")?;
+        if first.ordinal() != 1 || second.ordinal() != 2 || first.note.title != second.note.title {
+            return None;
+        }
+        Some(Self {
+            collision: matches(&first.note.title),
+            decisions: [first, second],
+        })
+    }
+
+    pub fn approve(self, ordinal: usize) -> Option<SessionNote> {
+        self.decisions
+            .into_iter()
+            .find(|note| note.ordinal() == ordinal)?
+            .approve(fictional_bytes()?)
+            .ok()
+    }
+}
+
+fn fictional_bytes() -> Option<&'static [u8]> {
+    static ZIP: std::sync::OnceLock<Option<Vec<u8>>> = std::sync::OnceLock::new();
+    ZIP.get_or_init(|| {
+        crate::sample::archive_bytes(include_bytes!("sample/archived-notes.json")).ok()
+    })
+    .as_deref()
+}

@@ -1,0 +1,5 @@
+{"accounts":[{"attrs":{"uuid":"AAAAAAAAAAAAAAAAAAAAAAAAAA"},"vaults":[{"attrs":{"uuid":"bbbbbbbbbbbbbbbbbbbbbbbbbb","type":"P"},"items":[
+{"uuid":"cccccccccccccccccccccccccc","categoryUuid":"003","state":"active","overview":{"title":"Fictional travel plan"},"details":{"notesPlain":"North route via the lighthouse."}},
+{"uuid":"dddddddddddddddddddddddddd","categoryUuid":"003","state":"active","overview":{"title":"Fictional travel plan"},"details":{"notesPlain":"South route via the gardens."}},
+{"uuid":"eeeeeeeeeeeeeeeeeeeeeeeeee","categoryUuid":"003","state":"archived","overview":{"title":"Old plan"},"details":{"notesPlain":"Retired route."}}
+]}]}]}
