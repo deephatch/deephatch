@@ -1,6 +1,8 @@
 //! Native host for the locked DeepHatch preview.
 
 pub mod command_boundary;
+#[cfg(all(windows, feature = "win-observer-host"))]
+pub use native_demo::run_windows_sample;
 
 #[cfg(feature = "native-demo")]
 mod native_demo;

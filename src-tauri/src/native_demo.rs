@@ -28,6 +28,9 @@ use tauri::{
 #[cfg(not(any(feature = "native-local-host", feature = "native-search-smoke")))]
 use deephatch_core::vault_browse::BrowseDetail;
 
+#[cfg(all(windows, feature = "win-observer-host"))]
+mod windows;
+
 mod reveal;
 use reveal::kind_name;
 
@@ -183,6 +186,8 @@ struct DemoOwner {
 
 #[derive(Default)]
 struct DemoState {
+    #[cfg(all(windows, feature = "win-observer-host"))]
+    windows: windows::Gate,
     #[cfg(any(
         all(target_os = "linux", feature = "gnome-session"),
         all(test, feature = "native-local-host")
@@ -206,6 +211,7 @@ impl DemoState {
     // Apply classified events under the same lock as synchronous replies.
     // The caller schedules renderer clearing only after this method returns.
     #[cfg(any(
+        all(windows, feature = "win-observer-host"),
         all(test, feature = "native-local-host"),
         all(target_os = "linux", feature = "gnome-session"),
         all(
@@ -234,6 +240,10 @@ impl DemoState {
     }
 
     fn session_allowed(&self) -> bool {
+        #[cfg(all(windows, feature = "win-observer-host"))]
+        if !self.windows.allowed() {
+            return false;
+        }
         #[cfg(any(
             all(target_os = "linux", feature = "gnome-session"),
             all(test, feature = "native-local-host")
@@ -597,7 +607,14 @@ fn handle_invoke(invoke: Invoke) -> bool {
     // Reject a request received while blocked even if desktop unlock runs
     // before the main-thread callback. Recheck under the owner mutex too.
     #[cfg(all(target_os = "linux", feature = "gnome-session"))]
-    if !matches!(command, Command::Lock) && !gnome::allows(&state) {
+    let admitted = gnome::allows(&state);
+    #[cfg(all(windows, feature = "win-observer-host"))]
+    let admitted = state.session_allowed();
+    #[cfg(any(
+        all(target_os = "linux", feature = "gnome-session"),
+        all(windows, feature = "win-observer-host")
+    ))]
+    if !matches!(command, Command::Lock) && !admitted {
         invoke.resolver.reject(DENIED);
         return true;
     }
@@ -646,6 +663,14 @@ fn handle_invoke(invoke: Invoke) -> bool {
                     Command::Lock => smoke::signal(caller.app_handle(), smoke::COMMAND),
                     _ => {}
                 }
+                #[cfg(all(windows, feature = "win-observer-host"))]
+                if !matches!(command, Command::Lock) && !state.session_allowed() {
+                    owner.lock();
+                    state.advance();
+                    drop(owner);
+                    invoke.resolver.reject(DENIED);
+                    return;
+                }
                 invoke.resolver.resolve(result);
                 drop(owner);
                 if matches!(command, Command::Lock) {
@@ -677,6 +702,17 @@ fn revoke(app: &tauri::AppHandle, document_ended: bool) {
         }
     }
     let _ = app.emit_to(MAIN_WINDOW_LABEL, LOCK_EVENT, ());
+}
+
+#[cfg(all(windows, feature = "win-observer-host"))]
+pub fn run_windows_sample(observer: windows::Observer) -> tauri::Result<()> {
+    launch(
+        DemoState {
+            windows: windows::Gate::new(observer),
+            ..DemoState::default()
+        },
+        tauri::generate_context!("native-demo/tauri.conf.json"),
+    )
 }
 
 pub fn run() -> tauri::Result<()> {
@@ -779,6 +815,8 @@ fn launch(state: DemoState, context: tauri::Context<tauri::Wry>) -> tauri::Resul
             #[cfg(feature = "native-demo-smoke")]
             let window = window.on_document_title_changed(smoke::document_title_changed);
             let _window = window.build()?;
+            #[cfg(all(windows, feature = "win-observer-host"))]
+            windows::start(app.handle())?;
             #[cfg(feature = "native-local-host")]
             if app.state::<DemoState>().backend.is_some() {
                 local::start_guard(app.handle())?;
@@ -800,6 +838,8 @@ fn launch(state: DemoState, context: tauri::Context<tauri::Wry>) -> tauri::Resul
                 }
                 WindowEvent::CloseRequested { .. } => revoke(app, true),
                 WindowEvent::Destroyed => {
+                    #[cfg(all(windows, feature = "win-observer-host"))]
+                    windows::shutdown(app);
                     #[cfg(all(target_os = "linux", feature = "gnome-local-session"))]
                     gnome::shutdown(app);
                     revoke(app, true);
@@ -808,6 +848,8 @@ fn launch(state: DemoState, context: tauri::Context<tauri::Wry>) -> tauri::Resul
             },
             #[cfg(all(target_os = "linux", feature = "gnome-local-session"))]
             RunEvent::Exit => gnome::shutdown(app),
+            #[cfg(all(windows, feature = "win-observer-host"))]
+            RunEvent::Exit => windows::shutdown(app),
             RunEvent::Resumed => {
                 #[cfg(feature = "native-demo-smoke")]
                 smoke::signal(app, smoke::RESUME);
@@ -929,6 +971,8 @@ mod tests {
     #[test]
     fn queued_unlock_cannot_cross_a_native_revocation() {
         let state = DemoState::default();
+        #[cfg(all(windows, feature = "win-observer-host"))]
+        state.windows.admit_for_test();
         let scheduled = state.generation();
         {
             let mut owner = state.owner_for(scheduled, Command::Unlock).unwrap();

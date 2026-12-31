@@ -1,6 +1,7 @@
 """Keep hosted runtime evidence separate from compilation and JS probe tests."""
 
 import re
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -49,7 +50,7 @@ class HostedWebviewTests(unittest.TestCase):
         # An unquoted Rust test filter ending in :: prevents any job from starting.
         self.assertNotRegex(WORKFLOW, r"(?m)^[ \t]*run:[ \t]+.*:[ \t]*$")
 
-    def test_win32_listener_is_an_isolated_windows_test_only(self):
+    def test_win32_proof_is_an_isolated_windows_test(self):
         _, tail = WORKFLOW.split("      - name: Check isolated Windows session notifications\n")
         self.assertEqual(tail.split("      - name: ", 1)[0].strip(), (
             "if: runner.os == 'Windows'\n"
@@ -61,6 +62,33 @@ class HostedWebviewTests(unittest.TestCase):
             manifest = (Path(__file__).resolve().parents[1] / filename).read_text()
             self.assertNotIn("windows-session", manifest)
             self.assertIn('unsafe_code = "forbid"', manifest)
+
+    def test_windows_sample_is_opt_in_and_reuses_pinned_sources(self):
+        root = Path(__file__).resolve().parents[1]
+        sample = root / "dev/windows-session"
+        desktop = root / "src-tauri"
+        manifest = tomllib.loads((sample / "Cargo.toml").read_text())
+        self.assertNotIn("default", manifest["features"])
+        self.assertEqual(manifest["bin"][0]["required-features"], ["sample"])
+        self.assertEqual(manifest["target"]["cfg(windows)"]["dependencies"], {
+            "deephatch-desktop": {"path": "../../src-tauri", "optional": True,
+                                   "features": ["win-observer-host"]},
+        })
+        host = tomllib.loads((desktop / "Cargo.toml").read_text())
+        self.assertEqual(host["features"]["win-observer-host"], ["native-demo"])
+        self.assertNotIn("win-observer-host", host["features"]["default"])
+
+        def sources(folder):
+            return {(p["name"], p["version"], p["source"], p["checksum"])
+                    for p in tomllib.loads((folder / "Cargo.lock").read_text())["package"]
+                    if "source" in p}
+        self.assertFalse(sources(sample) - sources(desktop))
+        self.assertIn("if: runner.os == 'Windows'\n"
+                      "        run: cargo +1.100.1 build --manifest-path dev/windows-session/Cargo.toml "
+                      "--target-dir src-tauri/target --locked --features sample --bin windows-sample\n", WORKFLOW)
+        self.assertIn("if: runner.os == 'Windows'\n"
+                      "        run: 'cargo +1.100.1 test --manifest-path src-tauri/Cargo.toml "
+                      "--locked --lib --features win-observer-host'\n", WORKFLOW)
 
     def test_gnome_observer_is_tested_without_a_bus(self):
         _, tail = WORKFLOW.split("      - name: Test GNOME event decoding and revocation without connecting to logind\n")
