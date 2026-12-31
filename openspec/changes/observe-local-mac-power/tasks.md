@@ -4,6 +4,8 @@
 - [x] 1.2 Apply each received event under the owner mutex and schedule renderer cleanup after releasing it.
 - [x] 1.3 Test received signals during sign-in, repeated wake, stale commands and display sleep.
 - [x] 1.4 Subscribe to logout and power-off requests and test active and pending revocation.
+- [x] 1.5 Deny admission during setup, sleep and queued renderer lock submissions. Test repeated events, teardown and explicit unlock.
+- [x] 1.6 Close admission on observer or submission failure and test synthetic renderer clearing independently.
 
 ## 2. Manual evidence
 

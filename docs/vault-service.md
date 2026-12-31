@@ -48,6 +48,8 @@ Run this matrix once the native adapter and an unlocked desktop fixture are avai
 
 ### Optional Mac power evidence for #28
 
+The [Mac local and Quick Access clients](../openspec/changes/observe-local-mac-power/design.md) require a workspace wake after system sleep and a fresh explicit unlock. If a wake is missing, restart the client. If the workspace receiver disconnects or the app cannot submit a lock notification, it revokes access and requests exit. Close it manually if it remains visible. A successful submission cannot confirm that the renderer cleared its view. Continue to lock explicitly before stepping away.
+
 The isolated developer probe uses the vendored workspace monitor and the core vault service. Run only its synthetic tests during ordinary development. They deliver channel events in memory without subscribing to AppKit.
 
 ```sh

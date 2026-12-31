@@ -90,7 +90,9 @@ impl SampleSchema {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RecordKind {
     Structured(SampleSchema),
-    /// Offline demonstration only. Unrelated to unsupported server Login items.
+    /// Read-only, projected by the synthetic sync client.
+    SyncedLogin,
+    /// Offline demonstration only.
     SampleLogin,
     /// Standalone password in the offline sample only.
     SamplePassword,
@@ -103,9 +105,11 @@ impl RecordKind {
             (Self::Structured(schema), key) => {
                 schema.labels().iter().copied().find(|label| *label == key)
             }
-            (Self::SampleLogin, "website") => Some("Website"),
-            (Self::SampleLogin, "username") => Some("Username"),
-            (Self::SampleLogin | Self::SamplePassword, "password") => Some("Password"),
+            (Self::SyncedLogin | Self::SampleLogin, "website") => Some("Website"),
+            (Self::SyncedLogin | Self::SampleLogin, "username") => Some("Username"),
+            (Self::SyncedLogin | Self::SampleLogin | Self::SamplePassword, "password") => {
+                Some("Password")
+            }
             (Self::Card, "cardholderName") => Some("Cardholder"),
             (Self::Card, "brand") => Some("Brand"),
             (Self::Card, "number") => Some("Number"),
@@ -197,6 +201,17 @@ impl BrowseCollection {
 
         for item in &items {
             if let BrowseItem::Record { kind, fields, .. } = item {
+                if *kind == RecordKind::SyncedLogin
+                    && (!fields
+                        .iter()
+                        .map(|(k, _)| k.as_str())
+                        .eq(["website", "username", "password"])
+                        || fields
+                            .iter()
+                            .any(|(_, v)| v.contains(['\u{2028}', '\u{2029}'])))
+                {
+                    return Err(BrowseInputError::InvalidFields);
+                }
                 if let RecordKind::Structured(schema) = kind {
                     let ordered = fields.iter().map(|(key, _)| key.as_str());
                     if !ordered.eq(schema.labels().iter().copied())
@@ -285,7 +300,16 @@ impl BrowseCollection {
             return None;
         }
         let current = self.items.get(selection.position)?;
-        if current.id() != id || matches!(current, BrowseItem::Unsupported { .. }) {
+        if current.id() != id
+            || matches!(
+                current,
+                BrowseItem::Unsupported { .. }
+                    | BrowseItem::Record {
+                        kind: RecordKind::SyncedLogin,
+                        ..
+                    }
+            )
+        {
             return None;
         }
         let mut items = self.items.clone();

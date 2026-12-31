@@ -36,12 +36,14 @@ const emptyState = () => ({
   detail: "idle", reveal: "hidden", note: "", fields: [], notice: "",
 });
 
-function validRows(rows, offline) {
+const localLogins = Object.freeze({ synced_login: "Synced Login", login: "Login (unavailable)" });
+function validRows(rows, offline, local) {
   return Array.isArray(rows) && rows.length <= 32 && rows.every(row =>
     row && typeof row.id === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(row.id) &&
     typeof row.title === "string" && row.title.length <= 4096 && typeof row.kind === "string" &&
-    Object.hasOwn(kinds, row.kind) && (Object.hasOwn(commonKinds, row.kind) ||
-      (offline && (builtInLogin(row) || editable(row)) && Object.keys(row).length === 3))
+    (Object.hasOwn(localLogins, row.kind) ? local && !offline && Object.keys(row).length === 3 :
+      Object.hasOwn(kinds, row.kind) && (Object.hasOwn(commonKinds, row.kind) ||
+        (offline && (builtInLogin(row) || editable(row)) && Object.keys(row).length === 3)))
   ) && new Set(rows.map(row => row.id)).size === rows.length;
 }
 
@@ -120,7 +122,17 @@ function importReceipt(plan, selected) {
 
 function validPreview(plan, source) {
   if (!plan || Object.keys(plan).length !== 2 || typeof plan.preview !== "string" ||
-      !Array.isArray(plan.rows) || plan.rows.length !== 7) return false;
+      !Array.isArray(plan.rows)) return false;
+  if (source === "archive") {
+    if (plan.rows.length !== 3 || !plan.rows.every((row, index) =>
+      row && Object.keys(row).length === 6 && row.ordinal === index + 1 && row.kind === "secure_note" &&
+      typeof row.imported === "boolean" && typeof row.collision === "boolean" && Array.isArray(row.omissions) &&
+      (index === 2 ? !row.imported && !row.collision && row.mapping === "review" &&
+        row.omissions.length === 1 && row.omissions[0] === "inactive" :
+        row.mapping === "secure_note" && !row.omissions.length && !(row.imported && row.collision)))) return false;
+    return plan.rows.some(selectable) ? /^[a-f0-9]{32}$/.test(plan.preview) : plan.preview === "";
+  }
+  if (plan.rows.length !== 7) return false;
   // Only these fixed source ordinals are eligible. A review row cannot be
   // promoted by a mismatched or malformed preview.
   const noteOrdinal = source === "one_password" ? 1 : 2;
@@ -464,9 +476,18 @@ export function createDemoSession(bridge, view, now = Date.now) {
     }
   }
 
+  async function cancelArchive(source, preview) {
+    if (source !== "archive" || !preview || !session) return;
+    // The empty selection retires only this matching native decision.
+    const fields = { session, source, preview, ordinals: [], keepBoth: [] };
+    try { await bridge.invoke("demo_import_note", fields); }
+    catch { /* The owner may have already revoked or superseded the preview. */ }
+    finally { fields.preview = fields.session = ""; }
+  }
+
   async function previewImport(source) {
     if (!view.allowImport || !pulse() || state.phase !== "open" || state.composer ||
-        state.importPlan?.guide || ["adding", "receipt"].includes(state.importPlan?.phase) || !["one_password", "bitwarden"].includes(source)) return;
+        state.importPlan?.guide || ["adding", "receipt"].includes(state.importPlan?.phase) || !["one_password", "bitwarden", "archive"].includes(source)) return;
     clearSelection();
     previewToken = undefined;
     const plan = { source, phase: "loading" };
@@ -474,8 +495,12 @@ export function createDemoSession(bridge, view, now = Date.now) {
     render();
     const current = () => state.importPlan === plan;
     try {
+      const scope = session;
       const result = await navigate("demo_import_preview", { session, source }, current);
-      if (!current() || !pulse()) return;
+      if (!current() || !pulse()) {
+        if (scope === session) cancelArchive(source, result?.preview);
+        return;
+      }
       if (!validPreview(result, source)) throw new Error("Invalid sample preview");
       previewToken = result.preview;
       plan.rows = result.rows;
@@ -531,6 +556,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
   function closeImport() {
     if (!state.importPlan || state.importPlan.phase === "adding") return;
     const reviewing = state.importPlan.phase === "receipt";
+    cancelArchive(state.importPlan.source, previewToken);
     previewToken = undefined;
     state.importPlan = null;
     render();
@@ -542,6 +568,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
     if (!pulse() || !previewToken || plan?.guide || plan?.phase !== "ready") return;
     if (!Array.isArray(ordinals) || !ordinals.length || ordinals.length > 4 ||
         new Set(ordinals).size !== ordinals.length) return;
+    if (plan.source === "archive" && ordinals.length !== 1) return;
     const selected = Array.from(ordinals, ordinal => plan.rows.find(row => row.ordinal === ordinal));
     if (!selected.every(selectable)) return;
     const matches = selected.filter(row => row.collision);
@@ -786,7 +813,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
     try {
       const rows = await navigate("demo_search", { session, query }, isCurrent);
       if (!isCurrent() || !pulse()) return;
-      if (!validRows(rows, view.allowNotes)) throw new Error("invalid native result");
+      if (!validRows(rows, view.allowNotes, Boolean(view.takePassword))) throw new Error("invalid native result");
       state.rows = filter ? rows.filter(row => row.kind === filter) : rows;
       state.search = "ready";
     } catch {
@@ -861,6 +888,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
   }
 
   async function toggleReveal() {
+    if (state.selected?.kind === "login") return;
     if (!pulse() || state.composer || state.importPlan || state.phase !== "open" || state.detail !== "ready" || !state.selected) return;
     clearOtp();
     const request = ++revealVersion;
@@ -888,6 +916,12 @@ export function createDemoSession(bridge, view, now = Date.now) {
           (kind === "sample_password" && (detail.fields.length !== 1 || detail.fields[0]?.label !== "Password" ||
             Object.keys(detail.fields[0]).length !== 2 || !validField(detail.fields[0]) ||
             !validShortText(detail.fields[0].value))) ||
+          (kind === "synced_login" && (Object.keys(detail).length !== 5 || detail.fields.length !== 3 ||
+            !["Website", "Username", "Password"].every((label, index) => {
+              const field = detail.fields[index];
+              return field?.label === label && Object.keys(field).length === 2 && validField(field) &&
+                field.value.trim() && !/[\u2028\u2029]/u.test(field.value);
+            }))) ||
           (kind === "sample_login" && (detail.fields.length !== 3 ||
             !["Website", "Username", "Password"].every((label, index) => detail.fields[index]?.label === label))) ||
           (kind === "secure_note"
@@ -920,6 +954,7 @@ export function createDemoSession(bridge, view, now = Date.now) {
 }
 
 function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, otpEnabled) {
+  const labels = local ? { ...commonKinds, ...localLogins } : kinds;
   const element = id => doc.getElementById(id);
   const gate = element("gate");
   const workspace = element("workspace");
@@ -1056,7 +1091,7 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
     const rows = element("receipt-rows");
     const counts = element("receipt-counts");
     banner.hidden = !receipt;
-    const source = receipt?.source === "one_password" ? "1Password" : "Bitwarden";
+    const source = receipt?.source === "archive" ? "Fictional archive" : receipt?.source === "one_password" ? "1Password" : "Bitwarden";
     const added = receipt?.rows.filter(row => row.outcome === "added").length;
     const message = receipt ? added + " added from " + source : "";
     if (summary.textContent !== message) {
@@ -1112,7 +1147,11 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
     element("import-limit").hidden = true;
     element("import-confirm").removeAttribute("aria-describedby");
     const canSelect = !plan?.guide && plan?.phase === "ready";
-    element("import-all").hidden = !canSelect || !plan.rows.some(row => selectable(row) && !row.collision);
+    const archive = plan?.source === "archive";
+    element("import-help").textContent = archive
+      ? "Rows 1 and 2 share a title. Choose one by row number. Locking removes added items."
+      : "Choose one or more eligible items to add to this session. No files are opened. Locking removes added items.";
+    element("import-all").hidden = archive || !canSelect || !plan.rows.some(row => selectable(row) && !row.collision);
     element("import-all").textContent = plan?.rows?.some(row => row.collision) ? "Select non-matches" : "Select all eligible";
     element("import-count").textContent = canSelect ? "0 selected" : "";
     const status = element("import-status");
@@ -1133,7 +1172,7 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
           available++;
           const label = doc.createElement("label");
           const choice = doc.createElement("input");
-          choice.type = "checkbox";
+          choice.type = archive ? "radio" : "checkbox";
           choice.name = "sample-item";
           choice.value = String(row.ordinal);
           choice.disabled = !canSelect || row.collision;
@@ -1191,7 +1230,7 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
     }
     const message = {
       loading: "Checking the sample…", adding: "Adding selection…",
-      imported: "All 4 eligible items added in this session. Choose another sample or close.",
+      imported: archive ? "Both eligible notes added in this session." : "All 4 eligible items added in this session. Choose another sample or close.",
       error: "Couldn’t preview this sample. Choose another source or close.",
       unconfirmed: "Couldn’t confirm the import. Check the list before trying again.",
     }[plan.phase];
@@ -1341,7 +1380,7 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
       button.type = "button";
       button.className = "item";
       button.dataset.item = row.id;
-      if (duplicate) button.setAttribute("aria-label", [row.title, kinds[row.kind], row.id].join(" "));
+      if (duplicate) button.setAttribute("aria-label", [row.title, labels[row.kind], row.id].join(" "));
       button.tabIndex = index === 0 ? 0 : -1;
       button.setAttribute("aria-pressed", "false");
       icon.className = "item-icon " + (isStructured(row.kind) ? "structured" : row.kind);
@@ -1350,7 +1389,7 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
       title.className = "item-title";
       title.textContent = row.title;
       meta.className = duplicate ? "item-meta identifier" : "item-meta";
-      meta.textContent = duplicate ? row.id : kinds[row.kind];
+      meta.textContent = duplicate ? row.id : labels[row.kind];
       caption.append(title, meta);
       button.append(icon, caption);
       li.append(button);
@@ -1569,7 +1608,7 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
       element("detail-ready").hidden = !ready;
       element("detail-placeholder").hidden = ready;
       element("detail").setAttribute("aria-labelledby", ready ? "detail-title" : "placeholder-title");
-      element("item-kind").textContent = ready ? kinds[state.selected.kind] : "";
+      element("item-kind").textContent = ready ? labels[state.selected.kind] : "";
       element("detail-title").textContent = ready ? state.selected.title : "";
       element("item-id").textContent = ready ? state.selected.id : "";
       element("placeholder-title").textContent =
@@ -1578,14 +1617,16 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
       element("detail-status").textContent = state.detail === "error" ? "Couldn’t select that item. Try again." : "";
 
       renderOtp(state);
-      const login = ready && state.selected.kind === "sample_login";
+      const unavailable = ready && state.selected.kind === "login";
+      const login = ready && ["sample_login", "synced_login"].includes(state.selected.kind);
       const standalone = ready && state.selected.kind === "sample_password";
       const subject = login ? "login and password" : standalone ? "password" : note ? "note" :
-        ready ? kinds[state.selected.kind].toLowerCase() + " details" : "";
+        ready ? labels[state.selected.kind].toLowerCase() + " details" : "";
       const revealed = ready && state.reveal === "visible";
       element("note-card").hidden = !ready;
-      element("note-label").textContent = note ? "Secure note" : ready ? kinds[state.selected.kind] + " details" : "";
+      element("note-label").textContent = note ? "Secure note" : ready ? labels[state.selected.kind] + " details" : "";
       const button = element("reveal");
+      button.hidden = unavailable;
       if (!local && ready) {
         const duplicate = state.rows.some(row => row.title === state.selected.title && row.id !== state.selected.id);
         button.setAttribute("aria-describedby", duplicate ? "detail-title item-id" : "detail-title");
@@ -1613,7 +1654,8 @@ function createView(doc, local, shortcut, idleSeconds, allowNotes, allowImport, 
       }
       const localRecord = local && ready && ["card", "identity"].includes(state.selected.kind);
       element("note-status").textContent = ready ? {
-        hidden: login ? "Website, username and password are hidden." :
+        hidden: unavailable ? "This Login is unavailable in the read-only client." :
+          login ? "Website, username and password are hidden." :
           standalone ? "Password is hidden." : note ? "Note contents are hidden." : "Details are hidden.",
         visible: note || state.fields.length ? "" : localRecord
           ? "No supported " + state.selected.kind + " fields were returned. Open DeepHatch Native Demo for filled examples."

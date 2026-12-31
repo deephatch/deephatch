@@ -415,10 +415,16 @@ test("local login clears input on blur, failure, pending lock and successful unl
             }
             return { session: "synthetic" };
           }
+          if (command === "demo_search" && fields.query === "login") {
+            return ["synced_login","login"].map(kind => ({ id: kind, title: "Duplicate", kind }));
+          }
           if (command === "demo_search") return ["card", "identity"]
             .filter(kind => kind === fields.query)
             .map(kind => ({ id: kind, title: "Local " + kind, kind }));
           if (command === "demo_reveal") {
+            if (fields.id === "synced_login") return { id: fields.id, title: "Duplicate", kind: fields.id,
+              note: "", fields: [{ label: "Website", value: "<a href='https://example.invalid/'>Site</a>" },
+                { label: "Username", value: "first-user" }, { label: "Password", value: "first-secret" }] };
             if (window.failReveal) throw new Error("private failure");
             const kind = fields.id;
             return { id: kind, title: "Local " + kind, kind, fields: [], note: "" };
@@ -501,8 +507,28 @@ test("local login clears input on blur, failure, pending lock and successful unl
       await reveal.press("Space");
       assert.equal(await detail.textContent(), message);
     }
+    await page.locator("#search").fill("login");
+    await page.locator('[data-item="login"]').waitFor();
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    const revealLogin = page.getByRole("button", { name: "Reveal login and password" });
+    await revealLogin.waitFor();
+    assert.doesNotMatch(await page.locator("body").textContent(), /first-secret|first-user/);
+    await revealLogin.press("Enter");
+    const values = page.locator("#item-fields");
+    assert.match(await values.textContent(), /first-secret/);
+    assert.match(await values.textContent(), /<a href=/);
+    assert.equal(await values.locator("a").count(), 0);
+    await page.keyboard.press("Space");
+    assert.equal(await values.textContent(), "");
+    await page.locator('[data-item="login"]').press("Enter");
+    await page.getByText("This Login is unavailable in the read-only client.").waitFor();
+    assert.equal(await page.locator("#reveal").isVisible(), false);
+    await page.locator('[data-item="synced_login"]').press("Enter");
+    await revealLogin.press("Space");
     await page.keyboard.press("Escape");
     await password.waitFor();
+    assert.equal(await values.textContent(), "");
     assert.equal(await password.inputValue(), "");
     assert.equal(await detail.textContent(), "");
     assert.doesNotMatch(await page.locator("body").textContent(), /filled examples|private failure/);
@@ -1236,6 +1262,30 @@ test("opt-in sample preview imports only selected items, once per source and ord
           if (command === "demo_unlock") return { session: "synthetic" };
           if (command === "demo_lock") { rows = []; window.additions = []; return; }
           if (command === "demo_search") return rows.filter(row => row.title.includes(fields.query));
+          if (fields.source === "archive") {
+            const title = "Fictional travel plan";
+            const collision = rows.some(row => row.title === title);
+            if (command === "demo_import_preview") {
+              const preview = "c".repeat(32);
+              expected = { session: "synthetic", source: fields.source, preview };
+              return { preview, rows: [1, 2, 3].map(ordinal => {
+                const imported = window.additions.includes("archive:" + ordinal);
+                return { ordinal, imported, collision: collision && ordinal !== 3 && !imported,
+                  kind: "secure_note", mapping: ordinal === 3 ? "review" : "secure_note", omissions: ordinal === 3 ? ["inactive"] : [] };
+              }) };
+            }
+            if (command === "demo_import_note") {
+              const [ordinal] = fields.ordinals;
+              if (!expected || fields.preview !== expected.preview || fields.ordinals.length > 1 ||
+                  (ordinal && JSON.stringify(fields.keepBoth) !== JSON.stringify(collision ? [ordinal] : []))) throw new Error("wrong decision");
+              expected = null;
+              if (!ordinal) return [];
+              const id = "session-note-" + "c".repeat(31) + ordinal;
+              window.additions.push("archive:" + ordinal);
+              rows.push({ title, id, kind: "secure_note" });
+              return [id];
+            }
+          }
           const one = fields.source === "one_password";
           if (command === "demo_import_guide") {
             if (Object.keys(fields).length !== 1 || fields.session !== "synthetic") throw new Error("bad scope");
@@ -1270,6 +1320,7 @@ test("opt-in sample preview imports only selected items, once per source and ord
           }
           if (command === "demo_reveal") {
             const row = rows.find(row => row.id === fields.id);
+            if (row.title === "Fictional travel plan") return { ...row, note: row.id.endsWith("2") ? "South route" : "North route", fields: [] };
             if (row.kind === "secure_note") return { ...row, note: "Original fictional note", fields: [] };
             if (row.kind === "sample_login") return { ...row, note: "", fields: [
               { label: "Website", value: "https://mock.example.invalid" },
@@ -1662,6 +1713,47 @@ test("opt-in sample preview imports only selected items, once per source and ord
     assert.equal(await page.locator("#receipt-counts").textContent(), "");
     assert.equal(await page.locator("#receipt-summary").textContent(), "");
     assert.equal(await review.isVisible(), false);
+    await page.setViewportSize({ width: 320, height: 530 });
+    await open.press("Enter");
+    const openArchive = async () => {
+      await preview.press("Enter");
+      await source.pressSequentially("1pux");
+      assert.equal(await source.inputValue(), "archive");
+      await dialog.getByText(/Review separately · inactive item/).waitFor();
+      assert.equal(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth), true);
+      assert.equal(await confirm.isDisabled(), true);
+      assert.equal(await page.locator("#import-all").isVisible(), false);
+      assert.doesNotMatch(await dialog.textContent(), /Fictional travel plan|South route|North route/);
+    };
+    await openArchive();
+    const radios = dialog.getByRole("radio");
+    assert.equal(await radios.count(), 2);
+    await radios.first().press("ArrowDown");
+    assert.equal(await radios.last().isChecked(), true);
+    await page.locator("#import-close").press("Enter");
+    assert.deepEqual(await page.evaluate(() => window.additions), []);
+    await openArchive();
+    await radios.first().press("ArrowDown");
+    await confirm.press("Enter");
+    await page.locator("#detail-title").filter({ hasText: "Fictional travel plan" }).waitFor();
+    const south = await page.locator("#item-id").textContent();
+    assert.equal(await page.locator("#note-body").textContent(), "");
+    await page.locator("#reveal").press("Enter");
+    await page.getByText("South route", { exact: true }).waitFor();
+    await openArchive();
+    assert.equal(await radios.count(), 1);
+    assert.equal(await radios.first().isDisabled(), true);
+    await dialog.getByRole("checkbox", { name: /Keep both/ }).press("Space");
+    await radios.first().press("Space");
+    await confirm.press("Enter");
+    await page.locator("#detail-title").filter({ hasText: "Fictional travel plan" }).waitFor();
+    assert.notEqual(await page.locator("#item-id").textContent(), south);
+    assert.equal(await page.locator("#note-body").textContent(), "");
+    await page.locator("#reveal").press("Enter");
+    await page.getByText("North route", { exact: true }).waitFor();
+    await page.keyboard.press("Escape");
+    await open.waitFor();
+    assert.doesNotMatch(await page.locator("body").textContent(), /Fictional travel plan|South route|North route/);
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

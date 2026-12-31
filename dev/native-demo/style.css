@@ -341,8 +341,8 @@ body {
 .item-icon.structured::after { width: 8px; height: 4px; border-block: 1px solid currentColor; }
 .item-icon.sample_password::before { width: 14px; height: 10px; border: 2px solid currentColor; border-radius: 3px; transform: translateY(3px); }
 .item-icon.sample_password::after { width: 8px; height: 6px; border: 2px solid currentColor; border-bottom: 0; border-radius: 6px 6px 0 0; transform: translateY(-7px); }
-.item-icon.sample_login::before { width: 7px; height: 7px; border: 2px solid currentColor; border-radius: 50%; transform: translate(-3px, -3px); }
-.item-icon.sample_login::after { width: 9px; height: 4px; border-top: 2px solid currentColor; border-right: 2px solid currentColor; transform: translate(3px, 4px) rotate(45deg); }
+.item-icon:is(.sample_login, .synced_login, .login)::before { width: 7px; height: 7px; border: 2px solid currentColor; border-radius: 50%; transform: translate(-3px, -3px); }
+.item-icon:is(.sample_login, .synced_login, .login)::after { width: 9px; height: 4px; border-top: 2px solid currentColor; border-right: 2px solid currentColor; transform: translate(3px, 4px) rotate(45deg); }
 .item-icon::before, .item-icon::after { content: ""; position: absolute; }
 .item-icon.secure_note::before { width: 10px; height: 13px; border: 1px solid currentColor; border-radius: 2px; }
 .item-icon.secure_note::after { width: 5px; height: 3px; border-block: 1px solid currentColor; }
@@ -456,7 +456,7 @@ dialog::backdrop { background: #04162fb0; }
 #settings-dialog p { font-size: .87rem; color: var(--muted); }
 #settings-dialog select { width: 100%; }
 .dialog-lock { background: transparent; }
-input[type="checkbox"] { min-height: 0; flex-shrink: 0; }
+input[type="checkbox"], #import-rows input[type="radio"] { min-height: 0; flex-shrink: 0; }
 .dialog-content {
   overflow: auto; min-width: 0; padding: clamp(14px, 3vw, 22px); scroll-padding-block: 14px;
 }

@@ -1,11 +1,13 @@
 //! Offline inventory and field-level loss preview for synthetic 1PUX.
 //! Reports contain only counts, ordinals and fixed codes. The separate sample
-//! action returns one synthetic Secure Note from a built-in example.
+//! action uses built-in examples. Native staging requires explicit approval
+//! for a selected fictional Secure Note.
 
 pub mod coverage;
 mod loss;
 pub mod sample;
 mod schema;
+pub mod stage;
 
 pub use loss::{
     CandidateCounts, CandidateTarget, FieldCandidate, LossCode, LossCounts, LossItem, LossReport,
@@ -167,6 +169,10 @@ pub fn review_1pux(bytes: &[u8]) -> Result<ReviewReport, PreviewError> {
 /// a report. ZIP length and CRC checks do not establish provenance, matching
 /// contents at a destination, or safe transfer.
 pub fn plan_1pux(bytes: &[u8]) -> Result<LossReport, PreviewError> {
+    checked_plan(bytes).map(|(report, _)| report)
+}
+
+fn checked_plan(bytes: &[u8]) -> Result<(LossReport, Vec<u8>), PreviewError> {
     let mut source = read_1pux(bytes)?;
     let preview = schema::inventory(&source.data, source.files, false)?.preview;
     let mut names = Vec::with_capacity(source.files);
@@ -190,7 +196,8 @@ pub fn plan_1pux(bytes: &[u8]) -> Result<LossReport, PreviewError> {
             return Err(PreviewError::InvalidEntryBody);
         }
     }
-    loss::plan(&source.data, preview, names.iter().map(String::as_str))
+    let report = loss::plan(&source.data, preview, names.iter().map(String::as_str))?;
+    Ok((report, source.data))
 }
 
 fn inventory_1pux(bytes: &[u8], include_review: bool) -> Result<ReviewReport, PreviewError> {

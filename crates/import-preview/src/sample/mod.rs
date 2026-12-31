@@ -338,6 +338,10 @@ pub fn inventory() -> Result<crate::LossReport, PreviewError> {
 }
 
 fn archive_plan(bytes: &[u8]) -> Result<crate::LossReport, PreviewError> {
+    plan_1pux(&archive_bytes(bytes)?)
+}
+
+pub(super) fn archive_bytes(bytes: &[u8]) -> Result<Vec<u8>, PreviewError> {
     // Build the tiny v3 archive in memory so the same ZIP and loss gates apply.
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
     for (name, contents) in [
@@ -352,7 +356,7 @@ fn archive_plan(bytes: &[u8]) -> Result<crate::LossReport, PreviewError> {
         zip.write_all(contents).map_err(|_| INVALID)?;
     }
     let archive = zip.finish().map_err(|_| INVALID)?.into_inner();
-    plan_1pux(&archive)
+    Ok(archive)
 }
 
 fn onepassword(bytes: &[u8]) -> Result<Plan, PreviewError> {

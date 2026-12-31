@@ -6,6 +6,7 @@ use super::*;
 pub enum ImportSource {
     OnePassword,
     Bitwarden,
+    Archive,
 }
 
 #[derive(Clone, Copy)]
@@ -102,6 +103,10 @@ impl ImportRow {
             return None;
         }
         match (source, self.ordinal, self.kind, self.mapping) {
+            (ImportSource::Archive, 1 | 2, "secure_note", "secure_note") => {
+                Some(Eligible::SecureNote)
+            }
+            (ImportSource::Archive, ..) => None,
             (ImportSource::OnePassword, 1, "secure_note", "secure_note")
             | (ImportSource::Bitwarden, 2, "secure_note", "secure_note") => {
                 Some(Eligible::SecureNote)
@@ -121,8 +126,11 @@ struct Status {
     imported: bool,
 }
 
+pub type ArchiveApproval = Box<dyn FnOnce(usize) -> Option<ImportItem> + Send>;
+
 #[derive(Clone, Copy)]
 pub struct ImportBackend {
+    pub archive: fn(&dyn Fn(&str) -> bool) -> Option<(bool, ArchiveApproval)>,
     pub guide: fn() -> ImportGuide,
     pub preview: fn(ImportSource, &dyn Fn(&str) -> bool) -> Option<Vec<ImportRow>>,
     pub item: fn(ImportSource, usize) -> Option<ImportItem>,
@@ -142,6 +150,7 @@ pub fn run_sample_import(backend: ImportBackend) -> tauri::Result<()> {
 }
 
 pub(super) struct Pending {
+    archive: Option<ArchiveApproval>,
     source: ImportSource,
     nonce: String,
     available: BTreeMap<usize, (Eligible, bool)>,
@@ -191,11 +200,36 @@ impl DemoOwner {
                 let active = self.session.as_mut().filter(|s| s.token == session)?;
                 self.vault.with_session(&active.permit, |_, _| ())?;
                 active.imports.pending = None;
+                let mut archive = None;
                 let rows = self.vault.with_session(&active.permit, |_, index| {
                     let vault = index?;
-                    (backend.preview)(source, &|title| vault.has_matching_title(title))
+                    let matches = |title: &str| vault.has_matching_title(title);
+                    if source == ImportSource::Archive {
+                        let (collision, approval) = (backend.archive)(&matches)?;
+                        archive = Some(approval);
+                        return Some(
+                            (1..=3)
+                                .map(|ordinal| ImportRow {
+                                    ordinal,
+                                    kind: "secure_note",
+                                    collision: ordinal != 3 && collision,
+                                    mapping: if ordinal == 3 {
+                                        "review"
+                                    } else {
+                                        "secure_note"
+                                    },
+                                    omissions: if ordinal == 3 {
+                                        vec!["inactive"]
+                                    } else {
+                                        vec![]
+                                    },
+                                })
+                                .collect(),
+                        );
+                    }
+                    (backend.preview)(source, &matches)
                 })??;
-                if rows.len() != 7 {
+                if source != ImportSource::Archive && rows.len() != 7 {
                     return None;
                 }
                 let mut available = BTreeMap::new();
@@ -218,6 +252,7 @@ impl DemoOwner {
                     getrandom::fill(&mut nonce).ok()?;
                     preview = format!("{:032x}", u128::from_be_bytes(nonce));
                     active.imports.pending = Some(Pending {
+                        archive,
                         source,
                         nonce: preview.clone(),
                         available,
@@ -241,6 +276,11 @@ impl DemoOwner {
                 // One matching confirmation consumes the nonce even on failure.
                 let mut pending = active.imports.pending.take()?;
                 let ordinals = body.get("ordinals")?.as_array()?;
+                if source == ImportSource::Archive && ordinals.len() != 1 {
+                    // Closing this preview consumes its exact outstanding nonce.
+                    return (ordinals.is_empty() && body.get("keepBoth")?.as_array()?.is_empty())
+                        .then(|| json!([]));
+                }
                 if !(1..=4).contains(&ordinals.len()) {
                     return None;
                 }
@@ -269,7 +309,11 @@ impl DemoOwner {
                 let mut records = Vec::with_capacity(selection.len());
                 let mut ids = Vec::with_capacity(selection.len());
                 for &(ordinal, (expected, collision)) in &selection {
-                    let item = (backend.item)(source, ordinal)?;
+                    let item = if source == ImportSource::Archive {
+                        (pending.archive.take()?)(ordinal)?
+                    } else {
+                        (backend.item)(source, ordinal)?
+                    };
                     let title = match &item {
                         ImportItem::SecureNote { title, .. }
                         | ImportItem::Login { title, .. }
@@ -418,6 +462,17 @@ mod tests {
 
     fn mixed() -> ImportBackend {
         ImportBackend {
+            archive: |matches| {
+                Some((
+                    matches("Twin"),
+                    Box::new(|ordinal| {
+                        Some(ImportItem::SecureNote {
+                            title: "Twin".into(),
+                            notes: format!("Fictional {ordinal}"),
+                        })
+                    }),
+                ))
+            },
             preview: |source, matches| {
                 let mut template = [
                     ("secure_note", "secure_note", vec![]),
@@ -490,6 +545,55 @@ mod tests {
                 checks: vec![],
             },
         }
+    }
+
+    #[test]
+    fn archive_decisions_are_scoped_single_use_and_never_overwrite_twins() {
+        let (mut owner, session) = opened();
+        let source = "archive";
+        let first = preview(&mut owner, &session, source);
+        let second = preview(&mut owner, &session, source);
+        assert!(run(&mut owner, NOTE, first).is_none());
+        let mut wrong = second.clone();
+        wrong["source"] = json!("one_password");
+        assert!(run(&mut owner, NOTE, wrong).is_none());
+        let mut cancel = second.clone();
+        cancel["ordinals"] = json!([]);
+        assert_eq!(run(&mut owner, NOTE, cancel), Some(json!([])));
+        assert!(run(&mut owner, NOTE, second).is_none());
+        for invalid in [json!([1, 2]), json!([3]), json!([5])] {
+            let mut request = preview(&mut owner, &session, source);
+            request["ordinals"] = invalid;
+            assert!(run(&mut owner, NOTE, request).is_none());
+        }
+        let mut request = preview(&mut owner, &session, source);
+        request["ordinals"] = json!([2]);
+        let second = run(&mut owner, NOTE, request.clone()).unwrap();
+        assert!(run(&mut owner, NOTE, request).is_none());
+        let request = preview(&mut owner, &session, source);
+        assert!(run(&mut owner, NOTE, request).is_none());
+        let mut request = preview(&mut owner, &session, source);
+        request["keepBoth"] = json!([1]);
+        let first = run(&mut owner, NOTE, request).unwrap();
+        assert_ne!(first, second);
+        let visible = owner.search(&session, "Twin").unwrap();
+        assert_eq!(visible.as_array().unwrap().len(), 2);
+        assert!(!visible.to_string().contains("Fictional"));
+        for (response, body) in [(first, "Fictional 1"), (second, "Fictional 2")] {
+            let id = response[0].as_str().unwrap();
+            owner.select(&session, id).unwrap();
+            assert!(owner.reveal(&session, id).unwrap()["note"] == body);
+        }
+        owner.lock();
+        let fresh = owner.unlock().unwrap()["session"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_eq!(owner.search(&fresh, "Twin"), Some(json!([])));
+        let stale = preview(&mut owner, &fresh, source);
+        owner.lock();
+        owner.unlock().unwrap();
+        assert!(run(&mut owner, NOTE, stale).is_none());
     }
 
     #[test]

@@ -14,6 +14,16 @@ The receiver applies the native lifecycle transition under the same owner mutex 
 
 The receiver releases the owner before scheduling renderer notification. No AppKit call or synchronous wait for a UI-thread callback runs under the receiver's guard. A sleeping process, delayed workspace notification or a busy owner can defer revocation. Visible clearing also depends on the main loop and WebView processing the lock event.
 
+## Admission and recovery
+
+Admission starts closed. The main thread marks the observer ready only after spawning the receiver, subscribing and retaining the monitor. Readiness cannot clear a sleep or terminal block observed during setup. Each locking event blocks new commands before waiting for the owner. Locks remain available. The IPC boundary checks admission before scheduling, and the native owner checks it again for synchronous commands, local sign-in reservation and publication.
+
+System sleep requires a subsequent workspace wake. Repeated sleep notifications set the same sleep flag. Each revocation independently requires successful submission of its renderer lock event. A wake clears only the sleep flag. After the last successful submission, fresh authentication is possible. Display sleep does not require a wake. A cancelled logout can allow a new authentication after submission. Nothing restores an old session.
+
+Unexpected receiver disconnect, an unwinding receiver panic or a reported scheduling or emission error closes admission permanently, revokes native authority and requests demo exit. Window destruction and app exit close the gate without requesting another exit. A callback left in the queue cannot reopen it. Restart the demo if observation fails or a wake never arrives.
+
+Successful emission confirms submission only. The adapter cannot prove that the WebView handled the event, recover a silent subscription failure or detect a stalled main loop. Renderer tests inject the existing lock event separately and check pending password bytes and visible detail. No new event, permission or physical power action is required.
+
 ## Evidence boundaries
 
 Unit tests feed typed workspace events to the native owner without posting OS notifications. Run `cargo test --locked --offline --manifest-path src-tauri/Cargo.toml --lib --features native-local-host` on macOS and repeat with `native-local-host,mac-quick-access` and `mac-quick-access`. No credential or service is needed.

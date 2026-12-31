@@ -258,6 +258,40 @@ test("hiding during reveal removes its content even if the response later arrive
 });
 
 
+test("repeated native locks clear local input, in-flight bytes and revealed details", async () => {
+  const late = deferred();
+  let password = new Uint8Array([1, 2]);
+  let cleared = 0;
+  let first = true;
+  const f = await fixture({
+    demo_unlock: () => {
+      if (!first) return { session: "fresh" };
+      first = false;
+      return late.promise;
+    },
+  }, false, { takePassword: () => password, clearPassword: () => cleared++ });
+  await f.started;
+  const pending = f.client.unlock();
+  f.revoke();
+  f.revoke();
+  assert.equal(cleared, 2);
+  assert.deepEqual([...password], [0, 0]);
+  late.resolve({ session: "stale" });
+  await pending;
+  assert.equal(f.state().phase, "locked");
+  password = new Uint8Array([3]);
+  await f.client.unlock();
+  await settled();
+  await f.client.select(notes[0].id);
+  await f.client.toggleReveal();
+  assert.equal(f.state().note, "Synthetic north detail");
+  f.revoke();
+  assert.equal(f.state().phase, "locked");
+  assert.equal(f.state().note, "");
+  assert.deepEqual(f.state().rows, []);
+  assert.equal(f.state().selected, null);
+});
+
 test("native timeout drops a pending unlock and ignores its late result", async () => {
   const gate = deferred();
   const f = await fixture({ demo_unlock: () => gate.promise });
@@ -1345,4 +1379,94 @@ test("Quick Access respects settings, drafts and lock, and All items resets both
   f.revoke("timeout");
   assert.equal(settings, false);
   assert.equal(f.state().phase, "locked");
+});
+
+test("fictional archive refuses malformed plans, bulk selection and missing consent; close cancels only its nonce", async () => {
+  const note = { kind: "secure_note", mapping: "secure_note", imported: false, collision: false, omissions: [] };
+  const plan = { preview: "d".repeat(32), rows: [
+    { ...note, ordinal: 1 }, { ...note, ordinal: 2 },
+    { ...note, ordinal: 3, mapping: "review", omissions: ["inactive"] },
+  ] };
+  let preview = plan;
+  const decisions = [];
+  const f = await fixture({
+    demo_import_preview: () => preview,
+    demo_import_note: fields => { decisions.push({ ...fields }); return []; },
+  }, true);
+  await f.started;
+  await f.client.unlock();
+  await settled();
+  for (const invalid of [importPlan(), { ...plan, rows: [...plan.rows.slice(0, 2), { ...note, ordinal: 3 }] }]) {
+    preview = invalid;
+    await f.client.previewImport("archive");
+    assert.equal(f.state().importPlan.phase, "error");
+  }
+  preview = plan;
+  await f.client.previewImport("archive");
+  await f.client.confirmImport([1, 2]);
+  await f.client.confirmImport([3]);
+  assert.equal(decisions.length, 0);
+  f.client.closeImport();
+  assert.deepEqual(decisions, [{ source: "archive", preview: plan.preview, session: "synthetic-session", ordinals: [], keepBoth: [] }]);
+  plan.rows[0].collision = true;
+  await f.client.previewImport("archive");
+  await f.client.confirmImport([1]);
+  assert.equal(decisions.length, 1);
+  await f.client.lock();
+  assert.equal(f.state().importPlan, undefined);
+});
+
+test("synced Logins require local mode, a current selection and an exact explicit reveal", async () => {
+  const one = { id: "one", kind: "synced_login", title: "Duplicate" };
+  const two = { ...one, id: "two" };
+  const unsupported = { ...one, id: "three", kind: "login" };
+  const fields = ["Website", "Username", "Password"].map(label => ({ label, value: "mock-" + label }));
+  const detail = { ...one, note: "", fields };
+  let result = detail;
+  let rows = [one, two, unsupported];
+  const api = { demo_search: () => rows, demo_reveal: () => result };
+  const sample = await fixture(api, false, { allowNotes: true });
+  await sample.started;
+  await sample.client.unlock();
+  await settled();
+  assert.equal(sample.state().search, "error");
+  const f = await fixture(api, false, { takePassword: () => new Uint8Array([1]) });
+  await f.started;
+  await f.client.unlock();
+  await settled();
+  await f.client.select("three");
+  await f.client.toggleReveal();
+  await f.client.select("one");
+  await f.client.beginEdit();
+  await f.client.toggleOtp();
+  assert.deepEqual(f.state().fields, []);
+  assert.ok(f.commands.every(({ command }) => ["demo_unlock", "demo_select", "demo_search"].includes(command)));
+  await f.client.toggleReveal();
+  assert.deepEqual(f.state().fields, fields);
+  await f.client.toggleReveal();
+  assert.deepEqual(f.state().fields, []);
+  for (result of [{ ...detail, id: "two" }, { ...detail, kind: "sample_login" }, { ...detail, fields: fields.slice(1) },
+    { ...detail, fields: [...fields].reverse() }, { ...detail, extra: true },
+    ...["", " ", "a\nb", "a\u2028b", "é".repeat(257)].map(value =>
+      ({ ...detail, fields: [fields[0], fields[1], { label: "Password", value }] }))]) {
+    await f.client.toggleReveal();
+    assert.equal(f.state().reveal, "error");
+    assert.deepEqual(f.state().fields, []);
+  }
+  for (const action of ["select", "lock"]) {
+    const late = deferred();
+    result = late.promise;
+    await f.client.select("one");
+    const pending = f.client.toggleReveal();
+    if (action === "select") await f.client.select("two");
+    else f.revoke();
+    late.resolve(detail);
+    await pending;
+    assert.deepEqual(f.state().fields, []);
+  }
+  rows = [{ ...one, username: "forbidden" }];
+  await f.client.unlock();
+  await settled();
+  assert.equal(f.state().search, "error");
+  assert.deepEqual(f.state().rows, []);
 });

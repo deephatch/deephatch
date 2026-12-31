@@ -575,7 +575,7 @@
             source.value = key;
             source.dispatchEvent(new Event("change"));
           }
-          await waitFor(() => byId("import-rows").childElementCount === 7);
+          await waitFor(() => byId("import-rows").childElementCount === (key === "archive" ? 3 : 7));
           assert(byId("note-body").hidden && !byId("note-body").textContent && !fields.childElementCount);
         };
         for (const [key, name] of [["one_password", "1Password"], ["bitwarden", "Bitwarden"]]) {
@@ -718,6 +718,26 @@
           assert(confirm.disabled && all.hidden && !count.textContent && !choices().length && byId("import-status").textContent.includes("All 4"));
           byId("import-close").click();
         }
+        stage = "import";
+        await openPreview("archive");
+        const archiveRows = byId("import-rows");
+        assert(confirm.disabled && archiveRows.textContent.includes("inactive item") &&
+          !archiveRows.textContent.includes("Fictional travel plan"));
+        archiveRows.querySelector('input[type="radio"][value="2"]').click();
+        confirm.click();
+        await waitFor(() => byId("detail-title").textContent === "Fictional travel plan" && !byId("reveal").disabled);
+        assert(byId("note-body").hidden && !byId("note-body").textContent);
+        byId("reveal").click();
+        await waitFor(() => byId("note-body").textContent === "South route via the gardens.");
+        await openPreview("archive");
+        assert(archiveRows.querySelector('input[type="radio"]').disabled);
+        archiveRows.querySelector('input[name="keep-both"]').click();
+        archiveRows.querySelector('input[type="radio"]').click();
+        confirm.click();
+        await waitFor(() => byId("detail-title").textContent === "Fictional travel plan" && !byId("reveal").disabled);
+        assert(byId("note-body").hidden && !byId("note-body").textContent);
+        byId("reveal").click();
+        await waitFor(() => byId("note-body").textContent === "North route via the lighthouse.");
       }
       byId("new-note").click();
       assert(!fields.childElementCount);
@@ -755,9 +775,10 @@
       if (importing) {
         stage = "stale preview";
         assert((await core.invoke("demo_search", { session, query: "sample note" })).length === 0);
-        for (const source of ["one_password", "bitwarden"]) {
+        assert((await core.invoke("demo_search", { session, query: "Fictional travel plan" })).length === 0);
+        for (const source of ["one_password", "bitwarden", "archive"]) {
           const preview = await core.invoke("demo_import_preview", { session, source });
-          assert(preview.rows.length === 7 && preview.rows.every(row => row.imported === false));
+          assert(preview.rows.length === (source === "archive" ? 3 : 7) && preview.rows.every(row => row.imported === false));
         }
       }
     }

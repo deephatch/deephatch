@@ -25,7 +25,11 @@ fn unlock(password: &str) -> Option<BrowseCollection> {
         let text = std::str::from_utf8(&secret).ok()?;
         text.strip_suffix('\n').unwrap_or(text)
     };
-    deephatch_synthetic_client::unlock_multi(&ca, password).ok()
+    #[cfg(feature = "synthetic-logins")]
+    use deephatch_synthetic_client::unlock_login_fixture as open;
+    #[cfg(not(feature = "synthetic-logins"))]
+    use deephatch_synthetic_client::unlock_multi as open;
+    open(&ca, password).ok()
 }
 
 fn main() {

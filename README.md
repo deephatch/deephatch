@@ -220,12 +220,14 @@ This separate debug build includes two built-in examples. It opens no personal e
 cargo run --locked --manifest-path src-tauri/sample-import/Cargo.toml --features sample-import
 ```
 
-1. Unlock the sample vault and choose **Import sample**. Switch between 1Password 1PUX and Bitwarden JSON. Adding any item invalidates a pending preview. Each preview shows seven numbered rows with item types, proposed actions and omissions. Titles and field values stay hidden.
+1. Unlock the sample vault and choose **Import sample**. For the two seven-row examples, switch between 1Password 1PUX and Bitwarden JSON. Adding any item invalidates a pending preview. Each preview shows seven numbered rows with item types, proposed actions and omissions. Titles and field values stay hidden.
 2. Open **Migration guide** from either preview. Choose any of the 22 [1Password categories](https://support.1password.com/item-categories/), Custom category or Unknown category. Check what the sample can display or create and what needs separate handling. Choose **Reveal example** to see fictional fields for the selected category. **Hide example** or a category change masks them again. Unknown category stays unclassified and has no example. These examples are read-only illustrations. They add nothing to the vault, transfer no data and cannot authenticate or open files. Tab to the details and scroll through all six migration checks. **Back to preview** keeps the selected source and adds nothing.
 3. Check one or more eligible rows, or choose **Select all eligible**. Use **Clear selection** to start over. Check the count and choose **Add selected**. Each source offers a Secure Note, a card, an identity and a Login. Row 7 is a complete fictional Login. The earlier Login still needs review and stays out of the vault along with the other two omitted rows. The first selected copy in preview order opens with its details hidden. Search for it by title and use the reveal button to inspect its details.
 4. For a possible title match, check **Keep both** on that row, then select it individually. **Select non-matches** skips these rows. **Add selected** creates separate copies and leaves all originals intact.
 5. Choose **Review import** to see **Last import**. It counts all seven rows for the source you just used. **Added now** covers the latest selection. **Added earlier this session** includes copies you later removed. **Not selected** means a row was available but skipped. **Blocked** explains what could not transfer. Choose **Close** to return to the vault with details hidden. Escape locks the vault.
 6. Reopen **Import sample** to add remaining rows. You can add each numbered row once per source per unlock. Lock or leave the window to discard the copies and restore the six original items on the next unlock.
+
+For the separate [fictional archive rehearsal](openspec/changes/stage-archive-session/design.md), choose **1PUX · Fictional archive** in **Sample source**. This builds a small ZIP in memory. Rows 1 and 2 have the same title. Row 3 is archived and blocked. Use the arrow keys to select row 2, then choose **Add selected**. The copy opens masked. Reveal it to check the south route. Reopen this source, check **Keep both** and select row 1 to try the north route. Search for `Fictional travel plan` to inspect both copies. **Close** cancels a pending selection. Locking clears both copies. There is no file picker or persistent import in this flow.
 
 The [last import summary](openspec/changes/review-import-receipt/design.md) shows types and omission warnings without titles, IDs or field values. It stays in memory only. A new confirmation, changes to your items or locking clears it. If the result is unclear, reopen the same source preview and check which rows were added before selecting anything else.
 
@@ -266,7 +268,9 @@ cargo run --locked --manifest-path src-tauri/sample-otp/Cargo.toml --features sa
 
 ## Try the local Vaultwarden client on macOS
 
-Use **DeepHatch Local Vault** only with the five-item synthetic fixture from [#22](https://github.com/deephatch/deephatch/issues/22). This separate debug build links the pinned Bitwarden SDK under the [development exception](KNOWN_ISSUES.md). It has no server picker and no write commands. Never enter a personal password. To explore without configuring a server, [use the sample vault](#run-the-native-sample-vault-on-macos).
+The [read-only synced Login proof](openspec/changes/read-synced-login/design.md) uses a separate opt-in build and an extended synthetic dataset. It does not add Logins to the default fixture.
+
+Use the standard **DeepHatch Local Vault** build only with the five-item synthetic fixture from [#22](https://github.com/deephatch/deephatch/issues/22). This separate debug build links the pinned Bitwarden SDK under the [development exception](KNOWN_ISSUES.md). It has no server picker and no write commands. Never enter a personal password. To explore without configuring a server, [use the sample vault](#run-the-native-sample-vault-on-macos).
 
 For a clean development environment, follow the [multi-item setup and ownership checks](openspec/changes/plan-live-synthetic-vault-seeding/design.md). The setup command creates disposable state and requires a bounded registration window. The new tooling intentionally refuses to reset an older unmarked pilot.
 
@@ -395,6 +399,16 @@ The probe encrypts and decrypts a fictional HOTP marker in `Login.totp` before a
 
 The marker contains an unusable secret placeholder. This test provides no counter authority and exercises no code generation, counter advancement, service sync or import. HOTP remains unsupported.
 
+### Check an editor save with the SDK
+
+With the pinned development dependencies cached, run the [offline editor check](openspec/changes/check-note-editor-sdk/design.md).
+
+```sh
+cargo test --offline --locked -j 1 --manifest-path crates/sdk-development-probe/Cargo.toml --features sdk-development-probe --test offline_sdk_probe note_tests::editor_tests
+```
+
+The native Rust editor edits one of two fictional Secure Notes with the same title. The probe replaces only the encrypted body and compares a separate item read with the full two-note inventory after acknowledgement. A missing or inconsistent read leaves the save unresolved. The evidence and storage are synthetic. This check grants no write permission and exercises no network, application UI or server.
+
 ### Verify an encrypted Secure Note copy after restart
 
 With the same pinned SDK dependencies cached, run this offline test.
@@ -465,6 +479,12 @@ The [offline synthetic vault browser](dev/vault-browser/README.md) bundles this 
 ```sh
 cargo test --manifest-path crates/import-preview/Cargo.toml --locked --offline
 ```
+
+### Rehearse native Secure Note staging
+
+Run `cargo test --manifest-path crates/import-preview/Cargo.toml --locked --offline --test stage` from the repository root. The tests build fictional archives in memory, select one personal Secure Note by account, vault and item IDs, approve the exact bytes and check both title and body without printing them. They also exercise cancellation, duplicate titles, stale input and unsupported records.
+
+The [native rehearsal API](openspec/changes/stage-fictional-note/design.md) is for synthetic tests only. No selection or plaintext staging is available in the inventory command or file picker. The opt-in desktop sample uses only its own built-in archive and saves no records.
 
 ### Rehearse a local inventory
 
