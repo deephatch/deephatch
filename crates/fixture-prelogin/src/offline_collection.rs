@@ -1,6 +1,7 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
+use serde_json::Value;
 use zeroize::Zeroizing;
 
 use super::{
@@ -78,7 +79,10 @@ pub fn decode_offline_fixture_collection(
         .map(|Object(cipher)| {
             cipher.validate_personal()?;
             let fields = cipher.fields;
-            if fields.folder_id.is_some() || fields.archived_date.is_some() {
+            if ["folderId", "archivedDate"]
+                .iter()
+                .any(|key| fields.extra.get(*key).is_some_and(|v| !v.is_null()))
+            {
                 return Err(Error::UnsupportedState);
             }
             let kind = match cipher.kind {
@@ -103,6 +107,11 @@ pub fn decode_offline_fixture_collection(
             if !bounded_type_two_framing(&fields.name, MAX_ENCRYPTED_TITLE_BYTES) {
                 return Err(Error::InvalidEncryptedTitle);
             }
+            let login = if kind == Kind::Login && fields.notes.is_none() {
+                login_fields(&fields.extra)
+            } else {
+                None
+            };
             let encrypted_note = match (kind, fields.secure_note) {
                 (Kind::SecureNote, Some(Object(SecureNote { kind: 0 }))) => {
                     let note = fields.notes.ok_or(Error::InvalidEncryptedNote)?;
@@ -145,6 +154,13 @@ pub fn decode_offline_fixture_collection(
                     include("postalCode", data.postal_code)?;
                     include("country", data.country)?;
                 }
+                (Kind::Login, None, None) => {
+                    if let Some([website, username, password]) = login {
+                        include("website", Some(website.into()))?;
+                        include("username", Some(username.into()))?;
+                        include("password", Some(password.into()))?;
+                    }
+                }
                 (_, None, None) => {}
                 _ => return Err(Error::UnsupportedState),
             }
@@ -165,8 +181,8 @@ pub fn decode_offline_fixture_collection(
 struct CollectionFields {
     id: String,
     name: String,
-    folder_id: Option<String>,
-    archived_date: Option<String>,
+    #[serde(flatten)]
+    extra: BTreeMap<String, Value>,
     notes: Option<String>,
     card: Option<Object<Card>>,
     identity: Option<Object<Identity>>,
@@ -197,4 +213,76 @@ struct Identity {
     state: Option<String>,
     postal_code: Option<String>,
     country: Option<String>,
+}
+
+// Restricted subset of Vaultwarden 1.38 legacy user sync. Unsupported
+// extensions or incomplete permissions never make a partial Login revealable.
+// The shared decoder rejects duplicate keys before this projection.
+fn login_fields(extra: &BTreeMap<String, Value>) -> Option<[&str; 3]> {
+    for key in ["viewPassword", "edit"] {
+        if !extra.get(key)?.as_bool()? {
+            return None;
+        }
+    }
+    for key in ["folderId", "archivedDate"] {
+        if !extra.get(key)?.is_null() {
+            return None;
+        }
+    }
+    let permissions = extra.get("permissions")?.as_object()?;
+    if permissions.len() != 2
+        || !permissions.get("delete")?.as_bool()?
+        || !permissions.get("restore")?.as_bool()?
+    {
+        return None;
+    }
+    for (key, value) in extra {
+        let supported = match key.as_str() {
+            "login" | "viewPassword" | "edit" | "permissions" | "folderId" | "archivedDate" => true,
+            "creationDate" | "revisionDate" => value.is_string(),
+            "favorite" | "organizationUseTotp" => value.is_boolean(),
+            "fields" | "passwordHistory" => empty_list(value),
+            "sshKey" | "bankAccount" | "driversLicense" | "passport" => value.is_null(),
+            _ => false,
+        };
+        if !supported {
+            return None;
+        }
+    }
+    let login = extra.get("login")?.as_object()?;
+    for (key, value) in login {
+        let supported = match key.as_str() {
+            "username" | "password" | "uri" | "uris" => true,
+            "totp" | "passwordRevisionDate" | "autofillOnPageLoad" => value.is_null(),
+            "fido2Credentials" => empty_list(value),
+            _ => false,
+        };
+        if !supported {
+            return None;
+        }
+    }
+    let [site] = login.get("uris")?.as_array()?.as_slice() else {
+        return None;
+    };
+    let site = site.as_object()?;
+    if site.iter().any(|(key, v)| {
+        key != "uri" && !(matches!(key.as_str(), "match" | "uriChecksum") && v.is_null())
+    }) {
+        return None;
+    }
+    // The legacy serializer mirrors uris[0].uri. Never choose between two
+    // conflicting ciphertexts or fall back to the old single URI.
+    let website = site.get("uri")?.as_str()?;
+    if login.get("uri")?.as_str()? != website {
+        return None;
+    }
+    Some([
+        website,
+        login.get("username")?.as_str()?,
+        login.get("password")?.as_str()?,
+    ])
+}
+
+fn empty_list(value: &Value) -> bool {
+    value.is_null() || value.as_array().is_some_and(Vec::is_empty)
 }

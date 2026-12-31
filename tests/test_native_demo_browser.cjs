@@ -415,10 +415,16 @@ test("local login clears input on blur, failure, pending lock and successful unl
             }
             return { session: "synthetic" };
           }
+          if (command === "demo_search" && fields.query === "login") {
+            return ["synced_login","login"].map(kind => ({ id: kind, title: "Duplicate", kind }));
+          }
           if (command === "demo_search") return ["card", "identity"]
             .filter(kind => kind === fields.query)
             .map(kind => ({ id: kind, title: "Local " + kind, kind }));
           if (command === "demo_reveal") {
+            if (fields.id === "synced_login") return { id: fields.id, title: "Duplicate", kind: fields.id,
+              note: "", fields: [{ label: "Website", value: "<a href='https://example.invalid/'>Site</a>" },
+                { label: "Username", value: "first-user" }, { label: "Password", value: "first-secret" }] };
             if (window.failReveal) throw new Error("private failure");
             const kind = fields.id;
             return { id: kind, title: "Local " + kind, kind, fields: [], note: "" };
@@ -501,8 +507,28 @@ test("local login clears input on blur, failure, pending lock and successful unl
       await reveal.press("Space");
       assert.equal(await detail.textContent(), message);
     }
+    await page.locator("#search").fill("login");
+    await page.locator('[data-item="login"]').waitFor();
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    const revealLogin = page.getByRole("button", { name: "Reveal login and password" });
+    await revealLogin.waitFor();
+    assert.doesNotMatch(await page.locator("body").textContent(), /first-secret|first-user/);
+    await revealLogin.press("Enter");
+    const values = page.locator("#item-fields");
+    assert.match(await values.textContent(), /first-secret/);
+    assert.match(await values.textContent(), /<a href=/);
+    assert.equal(await values.locator("a").count(), 0);
+    await page.keyboard.press("Space");
+    assert.equal(await values.textContent(), "");
+    await page.locator('[data-item="login"]').press("Enter");
+    await page.getByText("This Login is unavailable in the read-only client.").waitFor();
+    assert.equal(await page.locator("#reveal").isVisible(), false);
+    await page.locator('[data-item="synced_login"]').press("Enter");
+    await revealLogin.press("Space");
     await page.keyboard.press("Escape");
     await password.waitFor();
+    assert.equal(await values.textContent(), "");
     assert.equal(await password.inputValue(), "");
     assert.equal(await detail.textContent(), "");
     assert.doesNotMatch(await page.locator("body").textContent(), /filled examples|private failure/);
