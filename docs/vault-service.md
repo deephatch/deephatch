@@ -27,6 +27,10 @@ Call `VaultService::on_native_event` on the same owner that accepts authenticati
 
 Run `cargo test --locked --offline --test vault_service` for deterministic tests with synthetic state, cancellation signals, delayed completions, and a fake clipboard. The desktop preview has no event adapters, vault timer, or live cleanup path. Real notification delivery, renderer cleanup, and platform clipboard cleanup remain open on macOS, Windows, and GNOME under [#28](https://github.com/deephatch/deephatch/issues/28).
 
+For a private **fictional Windows sample** only, run `npm run build` from the repository root, then `cargo run --manifest-path dev/windows-session/Cargo.toml --locked --features sample --bin windows-sample` in an unlocked interactive Windows 10 or 11 session. Use fictional entries only. Lock, suspend and resume invalidate the sample. A new explicit unlock is required. If observation fails, restart in an unlocked session. The normal desktop and live builds do not use this executable.
+
+The [Windows observer design](../openspec/changes/observe-windows-sample/design.md) describes its separate package and limits. Hosted tests exercise a hidden window with controlled messages and build this exact target. They do not demonstrate a physical lock, suspend, display change or rendered clearing.
+
 ## Desktop evidence for the release gate
 
 Run this matrix once the native adapter and an unlocked desktop fixture are available. Use a disposable logged-in profile or VM and synthetic vault and clipboard values. Confirm the guest can enter a supported system sleep state before counting a VM run. Record each case separately for every supported platform.

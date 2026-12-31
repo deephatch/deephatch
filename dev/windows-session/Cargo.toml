@@ -9,13 +9,23 @@ autotests = false
 
 [features]
 native-proof = []
+sample = ["dep:deephatch-desktop"]
+
+[[bin]]
+name = "windows-sample"
+path = "sample.rs"
+required-features = ["sample"]
+test = false
 
 [[test]]
 name = "session"
 path = "session.rs"
 required-features = ["native-proof"]
 
-[dev-dependencies]
+[target.'cfg(windows)'.dependencies]
+deephatch-desktop = { path = "../../src-tauri", features = ["win-observer-host"], optional = true }
+
+[dependencies]
 deephatch-core = { path = "../.." }
 windows-sys = { version = "=0.61.2", features = [
     "Win32_Foundation",

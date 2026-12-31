@@ -12,6 +12,7 @@ mod admission;
 
 #[path = "../../src-tauri/src/native_demo/local/win_messages.rs"]
 mod messages;
+mod observer;
 #[allow(unsafe_code)]
 mod window;
 
@@ -116,4 +117,70 @@ fn session_and_power_revoke_on_a_private_window() {
         assert_eq!(gate.pump(), None);
         listener.close();
     }
+
+    // Exercise the same hidden listener and barrier as the opt-in host.
+    // No requirement that a hosted service session be interactive.
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    let ready = Arc::new(AtomicBool::new(false));
+    let listener = Listener::register(ready.clone());
+    let mut power = observer::Power::default();
+    let mut received = vec![];
+    let mut apply = |event| {
+        received.push(event);
+        true
+    };
+    assert!(power.tick(&listener, &ready, || Some(false), &mut apply));
+    assert!(!ready.load(Ordering::Acquire));
+    assert!(power.tick(
+        &listener,
+        &ready,
+        || {
+            listener.send(Lock);
+            Some(true)
+        },
+        &mut apply
+    ));
+    assert!(!ready.load(Ordering::Acquire));
+    for (signal, expected) in [
+        (Status, false),
+        (Unlock, true),
+        (Suspend, false),
+        (Status, false),
+        (Resume, false),
+        (Status, true),
+    ] {
+        listener.send(signal);
+        assert!(power.tick(&listener, &ready, || Some(true), &mut apply));
+        assert_eq!(ready.load(Ordering::Acquire), expected);
+    }
+    assert!(power.tick(&listener, &ready, || Some(false), &mut apply));
+    assert!(!ready.load(Ordering::Acquire));
+    assert!(matches!(
+        received.as_slice(),
+        [
+            Event::SessionLock,
+            Event::Suspend,
+            Event::Resume,
+            Event::SessionLock
+        ]
+    ));
+    assert!(!power.tick(&listener, &ready, || None, &mut |_| true));
+    listener.close();
+    let listener = Listener::register(ready.clone());
+    assert!(power.tick(&listener, &ready, || Some(true), &mut |_| true));
+    assert!(ready.load(Ordering::Acquire));
+    listener.send(Disconnect);
+    assert!(!power.tick(&listener, &ready, || Some(true), &mut |_| true));
+    assert!(!ready.load(Ordering::Acquire));
+    listener.send(Unlock);
+    assert!(!power.tick(&listener, &ready, || Some(true), &mut |_| true));
+    listener.close();
+    let (tx, rx) = std::sync::mpsc::channel();
+    drop(tx);
+    observer::run(ready.clone(), rx, &mut |_| true);
+    assert!(!ready.load(Ordering::Acquire));
+    Listener::open().close();
 }

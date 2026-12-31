@@ -57,6 +57,12 @@ jobs:
         if: runner.os == 'Windows'
         timeout-minutes: 3
         run: cargo +1.100.1 test --manifest-path dev/windows-session/Cargo.toml --locked --features native-proof --test session
+      - name: Build the isolated fictional Windows sample
+        if: runner.os == 'Windows'
+        run: cargo +1.100.1 build --manifest-path dev/windows-session/Cargo.toml --target-dir src-tauri/target --locked --features sample --bin windows-sample
+      - name: Test the Windows sample admission gate
+        if: runner.os == 'Windows'
+        run: 'cargo +1.100.1 test --manifest-path src-tauri/Cargo.toml --locked --lib --features win-observer-host'
       - name: Test GNOME event decoding and revocation without connecting to logind
         if: runner.os == 'Linux'
         run: 'cargo +1.100.1 test --manifest-path src-tauri/Cargo.toml --locked --lib --features gnome-session native_demo::gnome::'
