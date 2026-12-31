@@ -1691,7 +1691,8 @@ test("opt-in sample preview imports only selected items, once per source and ord
     await open.press("Enter");
     const openArchive = async () => {
       await preview.press("Enter");
-      await source.press("End");
+      await source.pressSequentially("1pux");
+      assert.equal(await source.inputValue(), "archive");
       await dialog.getByText(/Review separately · inactive item/).waitFor();
       assert.equal(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth), true);
       assert.equal(await confirm.isDisabled(), true);
