@@ -6,6 +6,8 @@
   // smoke executable can use it to read the test password natively.
   const marker = "local-smoke-request";
   let unexpectedLock;
+  let archiveReadback = false;
+  let archiveCleared = false;
   const report = (value) => {
     document.title = `DeepHatch native demo smoke: ${unexpectedLock ?? value}`;
   };
@@ -738,6 +740,7 @@
         assert(byId("note-body").hidden && !byId("note-body").textContent);
         byId("reveal").click();
         await waitFor(() => byId("note-body").textContent === "North route via the lighthouse.");
+        archiveReadback = true;
       }
       byId("new-note").click();
       assert(!fields.childElementCount);
@@ -779,6 +782,7 @@
         for (const source of ["one_password", "bitwarden", "archive"]) {
           const preview = await core.invoke("demo_import_preview", { session, source });
           assert(preview.rows.length === (source === "archive" ? 3 : 7) && preview.rows.every(row => row.imported === false));
+          if (source === "archive") archiveCleared = true;
         }
       }
     }
@@ -811,7 +815,7 @@
     expectedLocks = undefined;
     report("hide");
     await waitFor(() => focusLost && locked());
-    report("passed");
+    report(archiveReadback && archiveCleared ? "archive passed" : "passed");
   } catch {
     if (expectedLocks !== undefined) {
       if (!focused()) stage = "unexpected blur";

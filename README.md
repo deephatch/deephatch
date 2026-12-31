@@ -210,7 +210,7 @@ python3 -B dev/check_native_home.py 'target/DeepHatch Native Demo.app/Contents/M
 
 Exit 1 means the file contains this user’s literal home path. Review build path remapping and recheck a fresh build. Exit 2 means the check could not run. Exit 0 covers only that byte sequence in the supplied file. Other paths, encodings, compressed data and other bundle files remain unchecked.
 
-The existing Ubuntu Desktop build job runs the native sample tests, the import host tests and the separate import wrapper tests and build. It fetches the locked Linux dependencies before running Cargo offline. The renderer controller tests run across the desktop matrix with synthetic IPC. The [sample CI checks](openspec/changes/offline-sample-ci/design.md) leave focus-dependent sample window tests to a logged-in desktop.
+The existing Ubuntu Desktop build job runs the native sample tests, the import host tests and the separate import wrapper tests and build. It fetches the locked Linux dependencies before running Cargo offline. The renderer controller tests run across the desktop matrix with synthetic IPC. After the [sample CI checks](openspec/changes/offline-sample-ci/design.md), the Ubuntu job runs a separate [fictional archive smoke](openspec/changes/verify-hosted-archive/design.md) in a private GNOME Shell on Xvfb. It requires native readback of both same-title notes, lock cleanup and focus loss. Real desktop sessions still need separate checks.
 
 ## Preview a synthetic import in the sample vault
 

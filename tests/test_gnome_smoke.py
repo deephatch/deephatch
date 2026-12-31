@@ -96,7 +96,7 @@ class GnomeSmokeTests(unittest.TestCase):
             with patch.object(smoke, "verify") as verify:
                 smoke.main(["--clipboard"])
                 start.assert_called_once_with(["gnome-shell"])
-                verify.assert_called_once_with(start.return_value.__enter__.return_value, clipboard=True, wayland=False)
+                verify.assert_called_once_with(start.return_value.__enter__.return_value, clipboard=True, wayland=False, archive=False)
 
     @patch.object(smoke, "query")
     def test_wayland_requires_same_socket_and_bus_owner(self, query):
@@ -207,7 +207,7 @@ class GnomeSmokeTests(unittest.TestCase):
             smoke.main(["--clipboard-wayland"])
             start.assert_called_once_with(["gnome-shell", "--headless", "--wayland", "--no-x11",
                                            "--virtual-monitor", "1280x800", "--wayland-display", path.name])
-            verify.assert_called_once_with(start.return_value.__enter__.return_value, clipboard=True, wayland=True)
+            verify.assert_called_once_with(start.return_value.__enter__.return_value, clipboard=True, wayland=True, archive=False)
 
     @patch.object(smoke.time, "sleep")
     def test_keyboard_uses_verified_unique_peer_and_stops_on_failure(self, sleep):
@@ -268,3 +268,71 @@ class GnomeSmokeTests(unittest.TestCase):
             self.assertEqual(args[:2], (":1.4", "/session"))
             self.assertEqual(args[3], "NotifyKeyboardKeycode")
         self.assertEqual(calls[-1][3], "Stop")
+
+    def test_archive_requires_private_hosted_session_before_shell_start(self):
+        env = {
+            "GITHUB_ACTIONS": "true", "RUNNER_OS": "Linux", "DEEPHATCH_RUNNER_TYPE": "github-hosted",
+            "DISPLAY": ":97", "XAUTHORITY": "/tmp/xvfb-run.test/Xauthority", "GDK_BACKEND": "x11",
+            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/test/bus", "XDG_SESSION_TYPE": "x11",
+            "XDG_CURRENT_DESKTOP": "GNOME", "GSETTINGS_BACKEND": "memory",
+            "HOME": "/tmp/test", "XDG_RUNTIME_DIR": "/tmp/test/runtime",
+        }
+        with patch.dict(os.environ, env, clear=True), patch.object(smoke.subprocess, "Popen") as start:
+            for key, value in env.items():
+                with self.subTest(key=key):
+                    del os.environ[key]
+                    with self.assertRaises(SystemExit):
+                        smoke.main(["--archive"])
+                    os.environ[key] = value
+            start.assert_not_called()
+            with patch.object(smoke, "verify") as verify:
+                smoke.main(["--archive"])
+                verify.assert_called_once_with(start.return_value.__enter__.return_value,
+                                               clipboard=False, wayland=False, archive=True)
+
+    @patch.object(smoke, "archive_probe")
+    @patch.object(smoke, "shell_version", side_effect=["46", "47"])
+    @patch("builtins.print")
+    def test_archive_rejects_shell_change(self, output, version, run):
+        shell = Mock(pid=10)
+        shell.poll.return_value = None
+        with self.assertRaisesRegex(SystemExit, "lost"):
+            smoke.verify(shell, archive=True)
+        run.assert_called_once_with()
+
+    def test_archive_requires_exact_build_exit_and_native_evidence(self):
+        import json
+        import tempfile
+
+        manifest = smoke.run_desktop_smoke.MANIFEST.parent / "sample-import" / "Cargo.toml"
+        binary = "deephatch-sample-import"
+        marker = b"DeepHatch native demo smoke: archive verified\n"
+        passed = b"DeepHatch native demo smoke: PASS\n"
+        with tempfile.TemporaryDirectory() as root, patch.object(smoke.subprocess, "run") as run:
+            path = smoke.Path(root).resolve() / binary
+            path.touch()
+            artifact = {"reason": "compiler-artifact", "target": {"kind": ["bin"], "name": binary},
+                        "manifest_path": str(manifest), "features": ["sample-import", "sample-import-smoke"],
+                        "executable": str(path)}
+            build = Mock(stdout=json.dumps(artifact))
+            run.side_effect = [build, Mock(returncode=0, stdout=marker + passed)]
+            smoke.archive_probe()
+            build_call, probe_call = run.call_args_list
+            self.assertEqual(build_call.args[0], [
+                "cargo", "build", "--manifest-path", str(manifest), "--locked", "--offline",
+                "--features", "sample-import-smoke", "--bin", binary, "--message-format=json-render-diagnostics",
+            ])
+            self.assertTrue(build_call.kwargs["check"])
+            self.assertEqual(probe_call.args[0], [path])
+            self.assertEqual(probe_call.kwargs["timeout"], 30)
+            for code, stdout in [(0, b""), (0, passed), (0, marker), (0, marker + passed * 2),
+                                 (1, marker + passed), (0, b"FAIL\n" + marker + passed)]:
+                run.side_effect = [build, Mock(returncode=code, stdout=stdout)]
+                with self.assertRaisesRegex(SystemExit, "evidence"):
+                    smoke.archive_probe()
+            run.side_effect = [build, smoke.subprocess.TimeoutExpired(binary, 30)]
+            with self.assertRaises(smoke.subprocess.TimeoutExpired):
+                smoke.archive_probe()
+            run.side_effect = [Mock(stdout=json.dumps(dict(artifact, features=["sample-import"])))]
+            with self.assertRaisesRegex(SystemExit, "Cargo did not report"):
+                smoke.archive_probe()

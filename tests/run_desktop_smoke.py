@@ -13,7 +13,7 @@ MANIFEST = Path(__file__).resolve().parents[1] / "src-tauri" / "Cargo.toml"
 BINARY = "deephatch-desktop"
 
 
-def smoke_executable(output, manifest):
+def smoke_executable(output, manifest, *, binary=BINARY, feature="shell-smoke"):
     candidates = []
     for line in output.splitlines():
         if not line.strip():
@@ -30,17 +30,17 @@ def smoke_executable(output, manifest):
         filename = message.get("executable")
         if (
             isinstance(target, dict)
-            and target.get("name") == BINARY
+            and target.get("name") == binary
             and target.get("kind") == ["bin"]
             and isinstance(features, list)
-            and "shell-smoke" in features
+            and feature in features
             and isinstance(source, str)
             and Path(source).resolve() == manifest
             and isinstance(filename, str)
         ):
             candidates.append(Path(filename))
     if len(candidates) != 1 or not candidates[0].is_absolute() or not candidates[0].is_file():
-        raise SystemExit("Cargo did not report one usable DeepHatch shell-smoke executable.")
+        raise SystemExit(f"Cargo did not report one usable DeepHatch {feature} executable.")
     return candidates[0]
 
 
