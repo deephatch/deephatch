@@ -33,3 +33,23 @@ On receipt of system sleep or any wake the native owner SHALL revoke the current
 
 - **WHEN** only display sleep is reported
 - **THEN** that notification preserves the generation and pending authentication
+
+### Requirement: Block access while Mac observation or lock submission is unavailable
+
+The Mac local host and Quick Access sample SHALL deny new non-lock commands before observer setup, while asleep and while native lock submissions are pending. They SHALL reject stale commands and authentication results.
+
+#### Scenario: Repeated notifications while locked
+
+- **WHEN** sleep and wake events arrive repeatedly before their renderer callbacks run
+- **THEN** only a workspace wake and submission of every pending lock allow a new explicit unlock
+- **AND** the old session remains revoked
+
+#### Scenario: Observer or delivery failure
+
+- **WHEN** the receiver disconnects unexpectedly, unwinds or cannot schedule or emit a renderer lock
+- **THEN** the native owner revokes access, denies future unlocks for this process and requests demo exit
+
+#### Scenario: Shutdown with queued work
+
+- **WHEN** the window is destroyed before a queued renderer lock runs
+- **THEN** the callback cannot reopen admission or request another exit

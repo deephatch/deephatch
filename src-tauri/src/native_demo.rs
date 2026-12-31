@@ -186,6 +186,11 @@ struct DemoOwner {
 
 #[derive(Default)]
 struct DemoState {
+    #[cfg(all(
+        target_os = "macos",
+        any(feature = "mac-quick-access", feature = "native-local-host")
+    ))]
+    power: mac::Gate,
     #[cfg(all(windows, feature = "win-observer-host"))]
     windows: windows::Gate,
     #[cfg(any(
@@ -200,6 +205,19 @@ struct DemoState {
 }
 
 impl DemoState {
+    #[cfg(test)]
+    fn ready_for_test() -> Self {
+        let state = DemoState::default();
+        #[cfg(all(windows, feature = "win-observer-host"))]
+        state.windows.admit_for_test();
+        #[cfg(all(
+            target_os = "macos",
+            any(feature = "mac-quick-access", feature = "native-local-host")
+        ))]
+        state.power.started();
+        state
+    }
+
     fn generation(&self) -> u64 {
         self.generation.load(Ordering::Acquire)
     }
@@ -240,6 +258,13 @@ impl DemoState {
     }
 
     fn session_allowed(&self) -> bool {
+        #[cfg(all(
+            target_os = "macos",
+            any(feature = "mac-quick-access", feature = "native-local-host")
+        ))]
+        if !self.power.allowed() {
+            return false;
+        }
         #[cfg(all(windows, feature = "win-observer-host"))]
         if !self.windows.allowed() {
             return false;
@@ -608,12 +633,8 @@ fn handle_invoke(invoke: Invoke) -> bool {
     // before the main-thread callback. Recheck under the owner mutex too.
     #[cfg(all(target_os = "linux", feature = "gnome-session"))]
     let admitted = gnome::allows(&state);
-    #[cfg(all(windows, feature = "win-observer-host"))]
+    #[cfg(not(all(target_os = "linux", feature = "gnome-session")))]
     let admitted = state.session_allowed();
-    #[cfg(any(
-        all(target_os = "linux", feature = "gnome-session"),
-        all(windows, feature = "win-observer-host")
-    ))]
     if !matches!(command, Command::Lock) && !admitted {
         invoke.resolver.reject(DENIED);
         return true;
@@ -663,7 +684,13 @@ fn handle_invoke(invoke: Invoke) -> bool {
                     Command::Lock => smoke::signal(caller.app_handle(), smoke::COMMAND),
                     _ => {}
                 }
-                #[cfg(all(windows, feature = "win-observer-host"))]
+                #[cfg(any(
+                    all(windows, feature = "win-observer-host"),
+                    all(
+                        target_os = "macos",
+                        any(feature = "mac-quick-access", feature = "native-local-host")
+                    )
+                ))]
                 if !matches!(command, Command::Lock) && !state.session_allowed() {
                     owner.lock();
                     state.advance();
@@ -838,6 +865,11 @@ fn launch(state: DemoState, context: tauri::Context<tauri::Wry>) -> tauri::Resul
                 }
                 WindowEvent::CloseRequested { .. } => revoke(app, true),
                 WindowEvent::Destroyed => {
+                    #[cfg(all(
+                        target_os = "macos",
+                        any(feature = "mac-quick-access", feature = "native-local-host")
+                    ))]
+                    mac::shutdown(app);
                     #[cfg(all(windows, feature = "win-observer-host"))]
                     windows::shutdown(app);
                     #[cfg(all(target_os = "linux", feature = "gnome-local-session"))]
@@ -846,6 +878,11 @@ fn launch(state: DemoState, context: tauri::Context<tauri::Wry>) -> tauri::Resul
                 }
                 _ => {}
             },
+            #[cfg(all(
+                target_os = "macos",
+                any(feature = "mac-quick-access", feature = "native-local-host")
+            ))]
+            RunEvent::Exit => mac::shutdown(app),
             #[cfg(all(target_os = "linux", feature = "gnome-local-session"))]
             RunEvent::Exit => gnome::shutdown(app),
             #[cfg(all(windows, feature = "win-observer-host"))]
@@ -970,9 +1007,7 @@ mod tests {
 
     #[test]
     fn queued_unlock_cannot_cross_a_native_revocation() {
-        let state = DemoState::default();
-        #[cfg(all(windows, feature = "win-observer-host"))]
-        state.windows.admit_for_test();
+        let state = DemoState::ready_for_test();
         let scheduled = state.generation();
         {
             let mut owner = state.owner_for(scheduled, Command::Unlock).unwrap();
