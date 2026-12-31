@@ -395,6 +395,16 @@ The probe encrypts and decrypts a fictional HOTP marker in `Login.totp` before a
 
 The marker contains an unusable secret placeholder. This test provides no counter authority and exercises no code generation, counter advancement, service sync or import. HOTP remains unsupported.
 
+### Check an editor save with the SDK
+
+With the pinned development dependencies cached, run the [offline editor check](openspec/changes/check-note-editor-sdk/design.md).
+
+```sh
+cargo test --offline --locked -j 1 --manifest-path crates/sdk-development-probe/Cargo.toml --features sdk-development-probe --test offline_sdk_probe note_tests::editor_tests
+```
+
+The native Rust editor edits one of two fictional Secure Notes with the same title. The probe replaces only the encrypted body and compares a separate item read with the full two-note inventory after acknowledgement. A missing or inconsistent read leaves the save unresolved. The evidence and storage are synthetic. This check grants no write permission and exercises no network, application UI or server.
+
 ### Verify an encrypted Secure Note copy after restart
 
 With the same pinned SDK dependencies cached, run this offline test.
