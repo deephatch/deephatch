@@ -1,10 +1,9 @@
 //! Private system bus observer. Never consult the desktop session bus, a
 //! caller-supplied session ID or a replacement owner of the logind name.
-use std::{
-    collections::HashMap,
-    sync::atomic::{AtomicU8, Ordering},
-};
-
+use super::super::gnome_gate::Event;
+#[cfg(test)]
+use super::Gate;
+#[cfg(test)]
 use deephatch_core::vault_service::VaultLifecycleEvent;
 use gio::{
     DBusCallFlags, DBusConnection, DBusConnectionFlags, DBusSignalFlags, SignalSubscription,
@@ -13,6 +12,7 @@ use gio::{
         variant::{FromVariant, ObjectPath, StaticVariantType, ToVariant},
     },
 };
+use std::collections::HashMap;
 
 const BUS: &str = "org.freedesktop.DBus";
 const BUS_PATH: &str = "/org/freedesktop/DBus";
@@ -21,54 +21,6 @@ const ROOT: &str = "/org/freedesktop/login1";
 const MANAGER: &str = "org.freedesktop.login1.Manager";
 const SESSION: &str = "org.freedesktop.login1.Session";
 const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Event {
-    Locked(bool),
-    Sleep(bool),
-    Lost,
-}
-
-// Independent reasons to deny access. Only a fresh launch can repair a
-// broken observer. Unlocking the desktop never reopens a vault.
-pub struct Gate(AtomicU8);
-
-const STARTING: u8 = 8;
-
-impl Default for Gate {
-    fn default() -> Self {
-        Self(AtomicU8::new(STARTING))
-    }
-}
-
-impl Gate {
-    pub fn started(&self) {
-        self.0.fetch_and(!STARTING, Ordering::Release);
-    }
-
-    pub fn blocked(&self) -> bool {
-        self.0.load(Ordering::Acquire) != 0
-    }
-
-    pub fn observe(&self, event: Event) -> Option<VaultLifecycleEvent<'static>> {
-        const LOCKED: u8 = 1;
-        const SLEEPING: u8 = 2;
-        const LOST: u8 = 4;
-        let (bit, set, signal) = match event {
-            Event::Locked(true) => (LOCKED, true, Some(VaultLifecycleEvent::SessionLock)),
-            Event::Locked(false) => (LOCKED, false, None),
-            Event::Sleep(true) => (SLEEPING, true, Some(VaultLifecycleEvent::Suspend)),
-            Event::Sleep(false) => (SLEEPING, false, Some(VaultLifecycleEvent::Resume)),
-            Event::Lost => (LOST, true, Some(VaultLifecycleEvent::SessionLock)),
-        };
-        if set {
-            self.0.fetch_or(bit, Ordering::Release);
-        } else {
-            self.0.fetch_and(!bit, Ordering::Release);
-        }
-        signal
-    }
-}
 
 // FromVariant alone can accept extra tuple members and attempt to unpack
 // unrelated containers. Validate the entire wire signature before traversal.

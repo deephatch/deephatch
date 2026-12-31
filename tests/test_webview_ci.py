@@ -70,6 +70,14 @@ class HostedWebviewTests(unittest.TestCase):
             "--locked --lib --features gnome-session native_demo::gnome::'"
         ))
 
+    def test_gnome_local_observer_builds_without_sdk_or_desktop(self):
+        _, tail = WORKFLOW.split("      - name: Test GNOME local admission without a bus or backend\n")
+        self.assertEqual(tail.split("      - name: ", 1)[0].strip(), (
+            "if: runner.os == 'Linux'\n"
+            "        run: cargo +1.100.1 test --manifest-path src-tauri/Cargo.toml "
+            "--locked --offline --lib --features gnome-local-session"
+        ))
+
     def test_gnome_probe_has_private_home_bus_and_display(self):
         _, tail = WORKFLOW.split("sudo apt-get install -y --no-install-recommends gnome-shell", 1)
         step = tail.split("      - name: Run the locked WebView2", 1)[0]

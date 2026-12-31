@@ -45,6 +45,12 @@ mod mac;
 #[cfg(all(target_os = "linux", feature = "gnome-session"))]
 mod gnome;
 
+#[cfg(any(
+    all(target_os = "linux", feature = "gnome-session"),
+    all(test, feature = "native-local-host")
+))]
+mod gnome_gate;
+
 #[cfg(feature = "native-local-host")]
 mod local;
 #[cfg(feature = "native-local-host")]
@@ -177,6 +183,11 @@ struct DemoOwner {
 
 #[derive(Default)]
 struct DemoState {
+    #[cfg(any(
+        all(target_os = "linux", feature = "gnome-session"),
+        all(test, feature = "native-local-host")
+    ))]
+    gate: Option<gnome_gate::Gate>,
     owner: Mutex<DemoOwner>,
     generation: AtomicU64,
     #[cfg(feature = "native-local-host")]
@@ -222,11 +233,29 @@ impl DemoState {
         true
     }
 
+    fn session_allowed(&self) -> bool {
+        #[cfg(any(
+            all(target_os = "linux", feature = "gnome-session"),
+            all(test, feature = "native-local-host")
+        ))]
+        if let Some(gate) = &self.gate {
+            return !gate.blocked();
+        }
+        // An opted-in local backend must never fall back to focus alone.
+        #[cfg(feature = "gnome-local-session")]
+        if self.backend.is_some() {
+            return false;
+        }
+        true
+    }
+
     fn owner_for(&self, generation: u64, command: Command) -> Option<MutexGuard<'_, DemoOwner>> {
         let owner = self.owner.lock().ok()?;
         // A queued lock can always remove authority. Its optional non-null
         // session identifier is still checked by the owner.
-        (matches!(command, Command::Lock) || generation == self.generation()).then_some(owner)
+        (matches!(command, Command::Lock)
+            || (self.session_allowed() && generation == self.generation()))
+        .then_some(owner)
     }
 }
 
@@ -563,7 +592,15 @@ fn handle_invoke(invoke: Invoke) -> bool {
         return false;
     };
     let webview = invoke.message.webview();
-    let generation = webview.state::<DemoState>().generation();
+    let state = webview.state::<DemoState>();
+    let generation = state.generation();
+    // Reject a request received while blocked even if desktop unlock runs
+    // before the main-thread callback. Recheck under the owner mutex too.
+    #[cfg(all(target_os = "linux", feature = "gnome-session"))]
+    if !matches!(command, Command::Lock) && !gnome::allows(&state) {
+        invoke.resolver.reject(DENIED);
+        return true;
+    }
     let reject = invoke.resolver.clone();
     if webview
         .run_on_main_thread(move || {
@@ -585,11 +622,6 @@ fn handle_invoke(invoke: Invoke) -> bool {
             #[cfg(feature = "native-local-host")]
             if let (Some(backend), Command::Unlock) = (state.backend, command) {
                 local::begin(invoke, backend, generation, focused);
-                return;
-            }
-            #[cfg(all(target_os = "linux", feature = "gnome-session"))]
-            if !matches!(command, Command::Lock) && !gnome::allows(caller.app_handle()) {
-                invoke.resolver.reject(DENIED);
                 return;
             }
             let Some(mut owner) = state.owner_for(generation, command) else {
@@ -655,6 +687,11 @@ pub fn run() -> tauri::Result<()> {
 }
 
 fn launch(state: DemoState, context: tauri::Context<tauri::Wry>) -> tauri::Result<()> {
+    #[cfg(all(target_os = "linux", feature = "gnome-session"))]
+    let state = DemoState {
+        gate: Some(gnome_gate::Gate::default()),
+        ..state
+    };
     let builder = tauri::Builder::default()
         .manage(state)
         .invoke_handler(handle_invoke);
@@ -761,9 +798,16 @@ fn launch(state: DemoState, context: tauri::Context<tauri::Wry>) -> tauri::Resul
                     #[cfg(feature = "native-demo-smoke")]
                     smoke::focus_lost(app);
                 }
-                WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed => revoke(app, true),
+                WindowEvent::CloseRequested { .. } => revoke(app, true),
+                WindowEvent::Destroyed => {
+                    #[cfg(all(target_os = "linux", feature = "gnome-local-session"))]
+                    gnome::shutdown(app);
+                    revoke(app, true);
+                }
                 _ => {}
             },
+            #[cfg(all(target_os = "linux", feature = "gnome-local-session"))]
+            RunEvent::Exit => gnome::shutdown(app),
             RunEvent::Resumed => {
                 #[cfg(feature = "native-demo-smoke")]
                 smoke::signal(app, smoke::RESUME);

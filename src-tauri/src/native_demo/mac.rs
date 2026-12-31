@@ -65,12 +65,22 @@ fn register(app: &AppHandle, choice: &str) -> Option<&'static str> {
 
 pub(super) fn process(state: &DemoState, event: Event) -> bool {
     let signal = match event {
+        // NSWorkspaceWillPowerOffNotification is a logout or power-off
+        // request. Apply the lock policy even if logout is later cancelled.
+        Event::DidPowerOff => VaultLifecycleEvent::SessionLock,
         Event::DidSleep => VaultLifecycleEvent::Suspend,
         Event::DidWake => VaultLifecycleEvent::Resume,
         Event::DidScreenSleep => VaultLifecycleEvent::DisplaySleep,
         _ => return false,
     };
     state.process_lifecycle(signal)
+}
+
+fn power_notifications() -> NotificationListener {
+    NotificationListener::DidSleep
+        | NotificationListener::DidWake
+        | NotificationListener::DidScreenSleep
+        | NotificationListener::DidPowerOff
 }
 
 pub(super) fn observe_power(app: &AppHandle) -> std::io::Result<()> {
@@ -91,11 +101,7 @@ pub(super) fn observe_power(app: &AppHandle) -> std::io::Result<()> {
                 }
             }
         })?;
-    monitor.subscribe(
-        NotificationListener::DidSleep
-            | NotificationListener::DidWake
-            | NotificationListener::DidScreenSleep,
-    );
+    monitor.subscribe(power_notifications());
     OBSERVER.with(|slot| slot.replace(Some(monitor)));
     Ok(())
 }
@@ -137,9 +143,15 @@ mod tests {
     }
 
     #[test]
-    fn display_sleep_keeps_access_but_system_sleep_and_each_wake_revoke_it() {
+    fn display_sleep_keeps_access_but_system_power_events_revoke_it() {
+        assert!(power_notifications().contains(NotificationListener::DidPowerOff));
         let state = DemoState::default();
-        for event in [Event::DidSleep, Event::DidWake, Event::DidWake] {
+        for event in [
+            Event::DidSleep,
+            Event::DidWake,
+            Event::DidWake,
+            Event::DidPowerOff,
+        ] {
             let before = state.generation();
             let mut owner = state.owner.lock().unwrap();
             let token = owner.unlock().unwrap()["session"]
