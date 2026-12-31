@@ -60,6 +60,9 @@ jobs:
       - name: Test GNOME event decoding and revocation without connecting to logind
         if: runner.os == 'Linux'
         run: 'cargo +1.100.1 test --manifest-path src-tauri/Cargo.toml --locked --lib --features gnome-session native_demo::gnome::'
+      - name: Test GNOME local admission without a bus or backend
+        if: runner.os == 'Linux'
+        run: cargo +1.100.1 test --manifest-path src-tauri/Cargo.toml --locked --offline --lib --features gnome-local-session
       - name: Run the locked WebKitGTK preview on a virtual X11 display
         if: runner.os == 'Linux'
         env:

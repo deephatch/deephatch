@@ -125,6 +125,12 @@ pub(super) fn start_guard(app: &AppHandle) -> std::io::Result<()> {
 pub type Backend = fn(&str) -> Option<BrowseCollection>;
 
 pub fn run_local(backend: Backend) -> tauri::Result<()> {
+    if cfg!(all(
+        feature = "gnome-local-session",
+        not(target_os = "linux")
+    )) {
+        return Err(std::io::Error::other("GNOME local session requires Linux").into());
+    }
     launch(
         DemoState {
             backend: Some(backend),
@@ -178,6 +184,7 @@ impl DemoState {
         owner.authenticating = None;
         if started.elapsed() >= AUTH_LIMIT
             || !allowed
+            || !self.session_allowed()
             || !owner.document_ready
             || generation != self.generation()
             || owner.session.is_some()
@@ -210,7 +217,8 @@ pub(super) fn begin(invoke: Invoke, backend: Backend, generation: u64, focused: 
             // Borrow the raw bytes only for the blocking operation. The renderer
             // never receives SDK errors, wrapped keys, tokens or decrypted rows here.
             let collection = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                if caller.state::<DemoState>().generation() != generation {
+                let state = caller.state::<DemoState>();
+                if !state.session_allowed() || state.generation() != generation {
                     return None;
                 }
                 password(message.payload()).and_then(backend)
@@ -265,6 +273,91 @@ mod tests {
             notes: "Synthetic".into(),
         }])
         .ok()
+    }
+
+    #[cfg(feature = "gnome-local-session")]
+    #[test]
+    fn opted_in_backend_without_a_gate_cannot_admit_commands() {
+        let state = DemoState {
+            backend: Some(|_| None),
+            ..DemoState::default()
+        };
+        state.owner.lock().unwrap().document_ready = true;
+        assert!(!state.reserve_unlock(state.generation(), true));
+        assert!(state.owner_for(state.generation(), Command::Lock).is_some());
+    }
+
+    #[test]
+    fn gnome_startup_and_lost_observer_block_local_authentication() {
+        use crate::native_demo::gnome_gate::{Event, Gate};
+        let state = DemoState {
+            gate: Some(Gate::default()),
+            ..DemoState::default()
+        };
+        state.owner.lock().unwrap().document_ready = true;
+        let gate = state.gate.as_ref().unwrap();
+        let generation = state.generation();
+        assert!(!state.reserve_unlock(generation, true));
+        gate.observe(Event::Locked(true));
+        gate.started();
+        assert!(!state.reserve_unlock(generation, true));
+        gate.observe(Event::Locked(false));
+        assert!(state.reserve_unlock(generation, true));
+        // Refuse publication even before generation revocation runs.
+        gate.observe(Event::Lost);
+        assert!(state.finish_local(generation, true, collection()).is_none());
+        gate.started();
+        gate.observe(Event::Locked(false));
+        gate.observe(Event::Sleep(false));
+        assert!(!state.reserve_unlock(generation, true));
+        assert!(state.owner_for(generation, Command::Lock).is_some());
+    }
+
+    #[test]
+    fn gnome_events_invalidate_pending_workers_and_active_permits() {
+        use crate::native_demo::gnome_gate::{Event, Gate};
+        for event in [
+            Event::Locked(true),
+            Event::Sleep(true),
+            Event::Sleep(false),
+            Event::Lost,
+        ] {
+            let state = DemoState {
+                gate: Some(Gate::default()),
+                ..DemoState::default()
+            };
+            let gate = state.gate.as_ref().unwrap();
+            state.owner.lock().unwrap().document_ready = true;
+            gate.started();
+            let pending = state.generation();
+            assert!(state.reserve_unlock(pending, true));
+            assert!(gate.process(&state, event));
+            assert!(!state.reserve_unlock(state.generation(), true));
+            assert!(state.finish_local(pending, true, collection()).is_none());
+            assert!(!state.reserve_unlock(pending, true));
+            if event == Event::Lost {
+                gate.started();
+                assert!(!state.reserve_unlock(state.generation(), true));
+                continue;
+            }
+            if event == Event::Sleep(true) {
+                assert!(!gate.process(&state, Event::Locked(false)));
+                assert!(!state.reserve_unlock(state.generation(), true));
+                assert!(gate.process(&state, Event::Sleep(false)));
+            }
+            assert!(!gate.process(&state, Event::Locked(false)));
+            let fresh = state.generation();
+            assert!(state.reserve_unlock(fresh, true));
+            let (_, owner) = state.finish_local(fresh, true, collection()).unwrap();
+            let cancel = owner.vault.permit().unwrap().cancellation();
+            drop(owner);
+            let active = state.generation();
+            assert!(gate.process(&state, event));
+            assert!(cancel.is_cancelled());
+            assert!(state.owner_for(active, Command::Reveal).is_none());
+            assert!(gate.process(&state, Event::Lost));
+            assert!(!state.reserve_unlock(state.generation(), true));
+        }
     }
 
     fn locking_events() -> [VaultLifecycleEvent<'static>; 4] {
