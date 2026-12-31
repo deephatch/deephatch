@@ -272,6 +272,22 @@ mod tests {
         [SessionLock, Suspend, Resume, Resume]
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn workspace_logout_request_blocks_pending_local_publication() {
+        let state = DemoState::default();
+        state.owner.lock().unwrap().document_ready = true;
+        let pending = state.generation();
+        assert!(state.reserve_unlock(pending, true));
+        assert!(crate::native_demo::mac::process(
+            &state,
+            nsworkspace::Event::DidPowerOff
+        ));
+        assert!(!state.reserve_unlock(state.generation(), true));
+        assert!(state.finish_local(pending, true, collection()).is_none());
+        assert!(state.owner.lock().unwrap().vault.permit().is_none());
+    }
+
     #[test]
     fn native_worker_revokes_inflight_unlock_before_renderer_delivery() {
         let state = DemoState::default();

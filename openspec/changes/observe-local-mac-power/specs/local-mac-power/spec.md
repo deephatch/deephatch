@@ -2,7 +2,7 @@
 
 ### Requirement: Receive Mac workspace notifications independently of shortcuts
 
-The synthetic local Mac host SHALL subscribe to system sleep, system wake and display sleep even when global shortcut support is omitted.
+The synthetic local Mac host SHALL subscribe to system sleep, system wake, logout or power-off requests and display sleep even when global shortcut support is omitted.
 
 #### Scenario: Shortcut support is absent
 
@@ -22,6 +22,12 @@ On receipt of system sleep or any wake the native owner SHALL revoke the current
 
 - **WHEN** a further wake arrives after fresh authentication
 - **THEN** the new session loses access and queued commands from its generation are denied
+
+#### Scenario: Logout or power-off requested
+
+- **WHEN** either Mac observer build receives a workspace power-off notification
+- **THEN** it revokes current access and invalidates pending authentication before requesting renderer clearing
+- **AND** cancellation of logout does not restore the previous vault session
 
 #### Scenario: Display sleep alone
 
