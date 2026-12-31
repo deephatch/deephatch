@@ -195,6 +195,14 @@ impl DemoState {
         // Keep publication serialized with worker-thread revocation through
         // the synchronous reply, just like every other vault command.
         let result = owner.publish_collection(collection?)?;
+        // A workspace event may have blocked admission while waiting for
+        // this owner to finish building the index.
+        #[cfg(target_os = "macos")]
+        if !self.session_allowed() {
+            owner.lock();
+            self.advance();
+            return None;
+        }
         Some((result, owner))
     }
 }
@@ -280,7 +288,7 @@ mod tests {
     fn opted_in_backend_without_a_gate_cannot_admit_commands() {
         let state = DemoState {
             backend: Some(|_| None),
-            ..DemoState::default()
+            ..DemoState::ready_for_test()
         };
         state.owner.lock().unwrap().document_ready = true;
         assert!(!state.reserve_unlock(state.generation(), true));
@@ -292,7 +300,7 @@ mod tests {
         use crate::native_demo::gnome_gate::{Event, Gate};
         let state = DemoState {
             gate: Some(Gate::default()),
-            ..DemoState::default()
+            ..DemoState::ready_for_test()
         };
         state.owner.lock().unwrap().document_ready = true;
         let gate = state.gate.as_ref().unwrap();
@@ -324,7 +332,7 @@ mod tests {
         ] {
             let state = DemoState {
                 gate: Some(Gate::default()),
-                ..DemoState::default()
+                ..DemoState::ready_for_test()
             };
             let gate = state.gate.as_ref().unwrap();
             state.owner.lock().unwrap().document_ready = true;
@@ -367,8 +375,23 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
-    fn workspace_logout_request_blocks_pending_local_publication() {
+    fn workspace_loss_blocks_pending_and_future_local_authentication() {
         let state = DemoState::default();
+        state.owner.lock().unwrap().document_ready = true;
+        let pending = state.generation();
+        assert!(!state.reserve_unlock(pending, true));
+        state.power.started();
+        assert!(state.reserve_unlock(pending, true));
+        assert!(state.power.close(&state));
+        assert!(state.finish_local(pending, true, collection()).is_none());
+        assert!(!state.reserve_unlock(state.generation(), true));
+        assert!(state.owner.lock().unwrap().vault.permit().is_none());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn workspace_logout_request_blocks_pending_local_publication() {
+        let state = DemoState::ready_for_test();
         state.owner.lock().unwrap().document_ready = true;
         let pending = state.generation();
         assert!(state.reserve_unlock(pending, true));
@@ -383,7 +406,7 @@ mod tests {
 
     #[test]
     fn native_worker_revokes_inflight_unlock_before_renderer_delivery() {
-        let state = DemoState::default();
+        let state = DemoState::ready_for_test();
         state.owner.lock().unwrap().document_ready = true;
         for event in locking_events() {
             let pending = state.generation();
@@ -408,7 +431,7 @@ mod tests {
 
     #[test]
     fn reply_and_native_revocation_serialize_and_stale_work_cannot_reenter() {
-        let state = DemoState::default();
+        let state = DemoState::ready_for_test();
         state.owner.lock().unwrap().document_ready = true;
         for event in locking_events() {
             let pending = state.generation();
@@ -442,7 +465,7 @@ mod tests {
 
     #[test]
     fn display_sleep_alone_preserves_active_access_and_idle_deadline() {
-        let state = DemoState::default();
+        let state = DemoState::ready_for_test();
         state.owner.lock().unwrap().document_ready = true;
         assert!(state.reserve_unlock(0, true));
         let (reply, guard) = state.finish_local(0, true, collection()).unwrap();
@@ -479,7 +502,7 @@ mod tests {
 
     #[test]
     fn expired_session_cannot_be_renewed_and_a_new_unlock_gets_its_own_deadline() {
-        let state = DemoState::default();
+        let state = DemoState::ready_for_test();
         let mut owner = state.owner.lock().unwrap();
         owner.document_ready = true;
         let token = owner.publish_collection(collection().unwrap()).unwrap()["session"]
@@ -504,7 +527,7 @@ mod tests {
     #[test]
     fn deadline_or_inactivity_during_authentication_revokes_worker_authority() {
         for foreground in [true, false] {
-            let state = DemoState::default();
+            let state = DemoState::ready_for_test();
             state.owner.lock().unwrap().document_ready = true;
             assert!(state.reserve_unlock(0, true));
             let started = state.owner.lock().unwrap().authenticating.unwrap().1;
@@ -525,7 +548,7 @@ mod tests {
 
     #[test]
     fn late_completion_after_revoke_cannot_publish_or_overtake_a_retry() {
-        let state = DemoState::default();
+        let state = DemoState::ready_for_test();
         assert!(!state.reserve_unlock(0, true));
         state.owner.lock().unwrap().document_ready = true;
         assert!(!state.reserve_unlock(0, false));

@@ -258,6 +258,40 @@ test("hiding during reveal removes its content even if the response later arrive
 });
 
 
+test("repeated native locks clear local input, in-flight bytes and revealed details", async () => {
+  const late = deferred();
+  let password = new Uint8Array([1, 2]);
+  let cleared = 0;
+  let first = true;
+  const f = await fixture({
+    demo_unlock: () => {
+      if (!first) return { session: "fresh" };
+      first = false;
+      return late.promise;
+    },
+  }, false, { takePassword: () => password, clearPassword: () => cleared++ });
+  await f.started;
+  const pending = f.client.unlock();
+  f.revoke();
+  f.revoke();
+  assert.equal(cleared, 2);
+  assert.deepEqual([...password], [0, 0]);
+  late.resolve({ session: "stale" });
+  await pending;
+  assert.equal(f.state().phase, "locked");
+  password = new Uint8Array([3]);
+  await f.client.unlock();
+  await settled();
+  await f.client.select(notes[0].id);
+  await f.client.toggleReveal();
+  assert.equal(f.state().note, "Synthetic north detail");
+  f.revoke();
+  assert.equal(f.state().phase, "locked");
+  assert.equal(f.state().note, "");
+  assert.deepEqual(f.state().rows, []);
+  assert.equal(f.state().selected, null);
+});
+
 test("native timeout drops a pending unlock and ignores its late result", async () => {
   const gate = deferred();
   const f = await fixture({ demo_unlock: () => gate.promise });

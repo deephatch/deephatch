@@ -43,7 +43,7 @@ fn message_family_disambiguates_lock_and_resume() {
 
 #[test]
 fn lock_suspend_and_each_resume_revoke_active_and_pending_authority() {
-    let state = DemoState::default();
+    let state = DemoState::ready_for_test();
     state.owner.lock().unwrap().document_ready = true;
     for (message, code, parameter) in [
         (WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK, 42),
@@ -81,7 +81,7 @@ fn lock_suspend_and_each_resume_revoke_active_and_pending_authority() {
 
 #[test]
 fn foreign_sessions_unlock_and_power_settings_preserve_access() {
-    let state = DemoState::default();
+    let state = DemoState::ready_for_test();
     state.owner.lock().unwrap().document_ready = true;
     let ignored = [
         (WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK, 41),
@@ -140,7 +140,7 @@ fn apply(state: &mut &DemoState, event: VaultLifecycleEvent<'static>) {
 
 #[test]
 fn listener_loss_permanently_blocks_new_authentication() {
-    let state = DemoState::default();
+    let state = DemoState::ready_for_test();
     state.owner.lock().unwrap().document_ready = true;
     let source = Cell::new(Delivery::Healthy);
     let mut guard = Guard::new(Some(&source), &state, apply);
@@ -159,7 +159,7 @@ fn listener_loss_permanently_blocks_new_authentication() {
 
 #[test]
 fn absent_registration_and_lost_delivery_deny_work_before_publication() {
-    let state = DemoState::default();
+    let state = DemoState::ready_for_test();
     state.owner.lock().unwrap().document_ready = true;
     let mut missing = Guard::new(None::<&Cell<Delivery>>, &state, apply);
     assert!(
